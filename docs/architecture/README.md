@@ -30,3 +30,5 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0016](0016-a-supervisor-release-is-the-supervisors-version.md) | A supervisor release is the supervisor's version, published beside the harnesses under `supervisor/`, with an index | Accepted | #12, #14 |
 | [0017](0017-the-installer-is-written-here-and-published-by-releases.md) | The one-line installer is written here, checks against keys written into it, and is published by the releases repository | Accepted | #12, #14 |
 | [0018](0018-a-supervisor-reports-its-build-digest.md) | A supervisor reports its build digest; the platform labels it Official or Custom against the index, and nothing depends on the label | Accepted | #12, #14 |
+| [0019](0019-local-takes-the-assignments-bundle.md) | `local` takes the assignment's bundle, checking its SHA-256; the derived address and `--releases` go | Accepted | #7 |
+| [0020](0020-the-official-local-archive-carries-setup.md) | The official `local` archive carries Setup, added by the releases repository from a pinned gateway version; other archives place the launcher by hand | Accepted | #7 |
