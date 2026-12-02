@@ -5,14 +5,15 @@ namespace Cogito.Supervisor.Connection;
 /// <summary>
 /// Enrollment payload: the single-use token, this node's public key (base64 SPKI) and, from a node that reports one,
 /// the provider it runs harnesses on and what its kind means: whether it is bound to its machine, and whether its
-/// environment holds one harness (ADR-0012). Each is left out when it is null.
+/// environment holds one harness (ADR-0012), with its build digest (ADR-0018). Each is left out when it is null.
 /// </summary>
 public sealed record EnrollRequest(
     string EnrollmentToken,
     string PublicKey,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Provider = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? MachineBound = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HoldsOneHarness = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HoldsOneHarness = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Build = null);
 
 /// <summary>
 /// A signed heartbeat (also used for goodbye): a UTC timestamp and a base64 ECDSA signature, and on a heartbeat the
@@ -24,7 +25,8 @@ public sealed record SignedBeat(
     string Signature,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Os = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Architecture = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Version = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Version = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Build = null);
 
 /// <summary>Asking for the store key: the uncompressed P-256 point made for this request alone, base64url (ADR-0270).</summary>
 public sealed record ReleaseRequest(string EphemeralKey);

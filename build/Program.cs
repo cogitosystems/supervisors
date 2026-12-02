@@ -25,6 +25,12 @@ Target(
     () => Archive.BuildAsync(root, artifacts));
 
 Target(
+    "inputs",
+    "Gathers what a tag publishes for the releases repository into artifacts/inputs: the archives, install-<version>.sh and SHA256SUMS.",
+    dependsOn: ["archive"],
+    () => Inputs.GatherAsync(root, artifacts));
+
+Target(
     "smoke",
     "Runs each variant's archive for this machine with no key source, and expects it to refuse with exit code 2.",
     dependsOn: ["archive"],

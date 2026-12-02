@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.0
+# The supervisor protocol, version 1.1
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -13,7 +13,7 @@ served.
 
 | Page | What it covers |
 |---|---|
-| [enrolment-and-presence.md](enrolment-and-presence.md) | The connection key; `enroll`, `heartbeat`, `goodbye`; the host report; `machine_bound` and `holds_one_harness` |
+| [enrolment-and-presence.md](enrolment-and-presence.md) | The connection key; `enroll`, `heartbeat`, `goodbye`; the host report; `machine_bound` and `holds_one_harness`; `build` |
 | [work.md](work.md) | The event stream (`ready`, `work`, `preflight`); `work`; `work/{harness}/report`; `work/{harness}/key` |
 | [catalogue-and-preflight.md](catalogue-and-preflight.md) | `catalogue`; `preflight` |
 | [store-key.md](store-key.md) | `storekey`: the store key the platform holds and releases at every start |
@@ -64,7 +64,10 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.0`.** Nothing in a request names a version.
+- **This document is version `1.1`.** Nothing in a request names a version. `1.1` added the optional `build` to
+  enrolment and the host report ([enrolment-and-presence.md](enrolment-and-presence.md#the-build-build),
+  [ADR-0018](../docs/architecture/0018-a-supervisor-reports-its-build-digest.md)); `1.0` was the protocol as first
+  written down.
 - **Within a major version, changes are additive only:** new optional properties, new routes, new event types, new
   problem types. A required property is never added, and nothing is removed or changes meaning. A schema changes within a
   major version only by adding optional properties. A minor version (`1.1`) says what was added.

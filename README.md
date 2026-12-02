@@ -4,10 +4,50 @@ Supervisors for the Cogito² platform, used to manage harness deployments. A sup
 its signed event stream, and carries out each harness's work through its **provider**; today the one provider is
 `local`, which runs the machine's own harness under systemd. How the supervisor runs, installs and is configured is in
 [src/Cogito.Supervisor.Local/README.md](src/Cogito.Supervisor.Local/README.md). What a supervisor and the platform say
-to each other, and what it expects of the Setup it drives, is the [protocol](protocol/README.md), version 1.0.
+to each other, and what it expects of the Setup it drives, is the [protocol](protocol/README.md), version 1.1.
 
 The code was imported from cogito2 (#4), and is being made ready to publish under MIT: the epic is
 [#11](https://github.com/cogitosystems/supervisors/issues/11), and [docs/](docs/README.md) holds its specs and decisions.
+
+## Installing
+
+An official `local` supervisor installs on a Linux machine running systemd (x86_64 or aarch64) in one line, with the
+connection key you're shown when you add a supervisor in the web app:
+
+```bash
+curl -fsSL https://downloads.cogito2.ai/supervisor/install.sh | sudo sh -s -- --key <connection key>
+```
+
+The installer ([install/install.sh](install/install.sh)) reads `https://downloads.cogito2.ai/supervisor/index.json`,
+downloads the latest release for this machine, or the one `--version <v>` names, and checks it before anything in it
+runs: its SHA-256 against the index, its `SHA256SUMS.sig` against the bundle keys written into the installer (never a key
+served beside the archive), and every file against `SHA256SUMS`. It then puts it in `/opt/cogito-supervisor/<version>/`
+and runs its `supervisor.sh install`, with `--data` (by default `/var/lib/cogito/supervisor`) and any other argument you
+gave it, such as `--name`. It needs `curl`, `tar`, `openssl` and `sha256sum`, and refuses, having changed nothing, if a
+check fails or anything it needs is missing. Installing a newer version is an upgrade.
+
+### Checking an archive by hand
+
+An official archive is signed as a harness bundle is (ADR-0015), and checked with the same `openssl` steps. Take the
+public key from this repository, [`BundleKeys`](src/Cogito.Supervisor.Bundles/BundleKeys.cs), into `bundle.pem`, not only
+from the `bundle.pem` published beside the archive, which comes from the same host. Then:
+
+```bash
+curl -fsSLO https://downloads.cogito2.ai/supervisor/local/<version>/supervisor-local-<version>-linux-x64.tar.gz
+sha256sum supervisor-local-<version>-linux-x64.tar.gz      # as supervisor/index.json lists it
+mkdir supervisor && tar -xzf supervisor-local-<version>-linux-x64.tar.gz -C supervisor && cd supervisor
+openssl dgst -sha256 -verify ../bundle.pem -signature SHA256SUMS.sig SHA256SUMS   # Verified OK
+sha256sum -c --strict SHA256SUMS                                                    # every file OK
+```
+
+`sudo ./supervisor.sh install --data <folder> --key <connection key>` then installs it, as
+[src/Cogito.Supervisor.Local/README.md](src/Cogito.Supervisor.Local/README.md) describes.
+
+### Official or Custom
+
+A supervisor reports its version and its build, the SHA-256 of its executable ([protocol](protocol/enrolment-and-presence.md#the-build-build)).
+The platform shows it as **Official** when they match a release in the index for its kind and machine, and **Custom**
+otherwise, as a fork's or a local build's is. The label is for people: it grants nothing (ADR-0018).
 
 ## Layout
 
@@ -21,7 +61,8 @@ The code was imported from cogito2 (#4), and is being made ready to publish unde
 | `src/Cogito.Supervisor.Secrets`, `src/Cogito.Supervisor.Secrets.Azure` | the secret store and its key sources |
 | `src/Cogito.Supervisor.Bundles` | checking a harness bundle's signature and checksums, as Setup does |
 | `protocol/` | the supervisor protocol: its pages, JSON Schemas, samples and test vectors |
-| `tests/` | their unit tests; `Cogito.Supervisor.Protocol.Tests` checks the client against `protocol/`; `Cogito.Supervisor.EndToEnd` runs the supervisor end to end against a stand-in platform (below) |
+| `install/` | the installer, `install.sh`, which the build writes the bundle keys and the download host into |
+| `tests/` | their unit tests; `Cogito.Supervisor.Protocol.Tests` checks the client against `protocol/`; `Cogito.Supervisor.EndToEnd` runs the supervisor end to end against a stand-in platform (below); `Cogito.Supervisor.Install.Tests` runs the installer in a container against a stand-in download host |
 | `build/` | the build program |
 
 ## Building
@@ -39,12 +80,22 @@ comes from nuget.org, so restore needs no token. Then:
 | `build` | builds every project in Release |
 | `test` | runs every test project; the reports go to `artifacts/test-results`. On Linux this includes the end-to-end suite, which downloads the published echo harness once into `artifacts/echo/` |
 | `archive` | writes `artifacts/archives/supervisor-<variant>-<version>-<rid>.tar.gz` for each variant (`local`) on `linux-x64` and `linux-arm64`, logging each one's SHA-256 |
+| `inputs` | gathers what a tag publishes into `artifacts/inputs/`: the archives (each with an `inputs.json` naming its variant, version, runtime identifier and commit), `install-<version>.sh` with the bundle keys and `https://downloads.cogito2.ai` written in, and `SHA256SUMS` over them |
 | `smoke` | on Linux, runs each variant's archive for this machine with no key source, and expects it to refuse with exit code 2 |
 | `standalone` | fails if a project references or imports anything outside the repository, or restores a package from a source other than nuget.org |
 
-The version comes from this repository's tags (MinVer, from `0.1`). Nothing built here is released yet (#12).
+The version comes from this repository's tags (MinVer, from `0.1`). On Linux, `test` includes the installer's tests,
+which need Docker.
 
-CI (`.github/workflows/build.yml`) runs `./build.sh` on x64 and `./build.sh test smoke` natively on arm64.
+CI (`.github/workflows/build.yml`) runs `./build.sh default inputs` on x64 and `./build.sh test smoke` natively on arm64.
+
+## Releasing
+
+A `*.*.*` tag on `main` is a release's input (ADR-0014): once both jobs pass, CI's `inputs` job publishes the x64 job's
+`artifacts/inputs/` as a GitHub Release of the tag's name, unsigned, and fails if one exists. The private
+`cogitosystems/releases` composes it (adding Setup to `local`'s archive), signs it with the bundle key and publishes it
+to `https://downloads.cogito2.ai/supervisor/` with its index; releasing a version is a pull request there raising the
+pinned version (ADR-0016, ADR-0017).
 
 ## Testing end to end
 

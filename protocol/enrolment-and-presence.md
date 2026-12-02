@@ -34,6 +34,7 @@ Body: [`enroll-request`](schemas/enroll-request.schema.json). Not signed: the to
 | `provider` | The supervisor's kind: 1 to 32 lower-case letters, digits and single hyphens (`local`, `hetzner`, a fork's own). Absent, it is `local`. |
 | `machine_bound` | Whether the kind is bound to its machine (below). Optional. |
 | `holds_one_harness` | Whether an environment of the kind holds one harness (below). Optional. |
+| `build` | The build digest ([below](#the-build-build)). Optional; added in `1.1`. |
 
 A supervisor enrols when the platform says it isn't enrolled: at its first heartbeat (`409`), and when asking for its
 store key (`409`, [store-key.md](store-key.md)). Enrolling with the key already enrolled is harmless; enrolling a new key
@@ -83,10 +84,24 @@ Body: [`signed-beat`](schemas/signed-beat.schema.json), signed in the body ([sig
 | `timestamp_utc` | When it was signed: within five minutes of the platform's clock. |
 | `signature` | Over `{id}\n{timestamp}` ([signing.md](signing.md#a-beat)). |
 | `os`, `architecture`, `version` | The host report: the operating system as a person names it (`Ubuntu 24.04.3 LTS`), `x64` or `arm64`, and the supervisor program's version. Shown to its owners, never relied on, and not signed. |
+| `build` | Part of the host report: the build digest ([below](#the-build-build)). Optional; added in `1.1`. |
 
 A supervisor beats every **30 seconds**. The platform counts it connected while beats arrive within **90 seconds** of
 each other (cogito2 ADR-0216), and disconnected after. The host report goes with the first beat after the supervisor
 starts, or after a beat failed; it may go with every beat.
+
+### The build: `build`
+
+The SHA-256 of the supervisor's own executable (the file the running process was started from), 64 lower-case
+hexadecimal digits, computed once when it starts
+([ADR-0018](../docs/architecture/0018-a-supervisor-reports-its-build-digest.md)). It goes with enrolment and with the host
+report, and is left out when the executable can't be read.
+
+The platform labels a supervisor **Official** when its kind, `version` and `build` match a release in the supervisor
+index (`https://downloads.cogito2.ai/supervisor/index.json`, whose archives list `executable_sha256`) for its runtime
+identifier, and **Custom** otherwise, including when it sends no `build`. The label is shown to its owners and nothing
+depends on it: anything a program sends can be repeated by another, so it proves nothing. A platform that doesn't know
+`build` ignores it.
 
 | Answer | Meaning | What a supervisor does |
 |---|---|---|

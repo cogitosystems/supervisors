@@ -158,6 +158,7 @@ public sealed class HeartbeatServiceTests
             .First();
         await Assert.That(beat.Version).IsEqualTo("1.0.0");
         await Assert.That(beat.Os).IsEqualTo(HostReport.Current.Os);
+        await Assert.That(beat.Build).IsEqualTo(HostReport.Current.Build);
     }
 
     // A disabled supervisor (or a revoked harness) is refused its heartbeat: it stops, rather than keep asking (ADR-0255).

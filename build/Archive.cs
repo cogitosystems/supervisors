@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Build;
 
@@ -11,8 +13,9 @@ internal sealed record Variant(string Name, string Project);
 /// <summary>
 /// The supervisor archives (feature 0004 R4, feature 0003 R5): per variant and runtime identifier,
 /// <c>supervisor-&lt;variant&gt;-&lt;version&gt;-&lt;rid&gt;.tar.gz</c> holding <c>cogito-supervisor</c> (self-contained,
-/// one file), <c>appsettings.json</c> and <c>supervisor.sh</c>, the programs <c>0755</c> and the settings <c>0644</c>,
-/// every entry root's, whatever file system the build ran on. No Setup (feature 0004 D6).
+/// one file), <c>appsettings.json</c>, <c>supervisor.sh</c> and <c>inputs.json</c> (feature 0012 R1), the programs
+/// <c>0755</c> and the rest <c>0644</c>, every entry root's, whatever file system the build ran on. No Setup (feature
+/// 0004 D6).
 /// </summary>
 internal static class Archive
 {
@@ -32,13 +35,19 @@ internal static class Archive
     private const UnixFileMode Readable = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
 
     // each file of an archive, and whether it is a program
-    private static readonly (string Name, bool Program)[] Files = [(Program, true), ("appsettings.json", false), ("supervisor.sh", true)];
+    private static readonly (string Name, bool Program)[] Files =
+        [(Program, true), ("appsettings.json", false), ("supervisor.sh", true), (InputsFile, false)];
+
+    /// <summary>What the archive is, for the releases repository (feature 0012 R1, ADR-0014).</summary>
+    private const string InputsFile = "inputs.json";
 
     public static string PathOf(string artifacts, Variant variant, string version, string rid) =>
         Path.Join(artifacts, "archives", $"supervisor-{variant.Name}-{version}-{rid}.tar.gz");
 
     public static async Task BuildAsync(string root, string artifacts)
     {
+        var (commit, _) = await SimpleExec.Command.ReadAsync("git", ["rev-parse", "HEAD"], workingDirectory: root);
+        commit = commit.Trim();
         foreach (var variant in Variants)
         {
             var version = VersionOf(root, variant);
@@ -53,12 +62,28 @@ internal static class Archive
                 var project = Path.Join(root, "src", variant.Project, variant.Project + ".csproj");
                 await SimpleExec.Command.RunAsync("dotnet", ["publish", project, "-c", "Release", "-r", rid, "-o", output]);
 
+                await File.WriteAllTextAsync(Path.Join(output, InputsFile), InputsOf(variant, version, rid, commit));
+
                 var archive = PathOf(artifacts, variant, version, rid);
                 await PackAsync(output, archive);
                 Console.WriteLine($"Supervisor archive {archive}: SHA-256 {Sha256Of(archive)}");
             }
         }
     }
+
+    /// <summary>
+    /// <c>inputs.json</c>: <c>{ "kind": "supervisor", "variant", "version", "rid", "commit" }</c>, which the releases
+    /// repository reads to know what it composes (ADR-0014).
+    /// </summary>
+    public static string InputsOf(Variant variant, string version, string rid, string commit) =>
+        new JsonObject
+        {
+            ["kind"] = "supervisor",
+            ["variant"] = variant.Name,
+            ["version"] = version,
+            ["rid"] = rid,
+            ["commit"] = commit,
+        }.ToJsonString(new JsonSerializerOptions { WriteIndented = true, NewLine = "\n" }) + "\n";
 
     /// <summary>The version of the variant the target build built: MinVer's, from this repository's tags.</summary>
     public static string VersionOf(string root, Variant variant)

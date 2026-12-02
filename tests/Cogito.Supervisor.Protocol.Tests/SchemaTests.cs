@@ -75,6 +75,7 @@ public sealed class SchemaTests
         await Assert.That(body.RootElement.GetProperty("provider").GetString()).IsEqualTo("local");
         await Assert.That(body.RootElement.GetProperty("machine_bound").GetBoolean()).IsTrue();
         await Assert.That(body.RootElement.GetProperty("holds_one_harness").GetBoolean()).IsTrue();
+        await Assert.That(body.RootElement.GetProperty("build").GetString()).IsEqualTo(HostReport.Current.Build);
     }
 
     [Test]
@@ -101,7 +102,7 @@ public sealed class SchemaTests
         var host = HostReport.Current;
 
         // as the heartbeat service builds them: the host on a heartbeat, none on goodbye
-        await client.HeartbeatAsync(NodeId, new SignedBeat(now, identity.Sign(NodeId, now), host.Os, host.Architecture, host.Version), CancellationToken.None);
+        await client.HeartbeatAsync(NodeId, new SignedBeat(now, identity.Sign(NodeId, now), host.Os, host.Architecture, host.Version, host.Build), CancellationToken.None);
         await client.GoodbyeAsync(NodeId, new SignedBeat(now, identity.Sign(NodeId, now)), CancellationToken.None);
 
         await Assert.That(platform.Requests.Select(request => request.Path)).IsEquivalentTo([$"/supervisors/{NodeId}/heartbeat", $"/supervisors/{NodeId}/goodbye"]);

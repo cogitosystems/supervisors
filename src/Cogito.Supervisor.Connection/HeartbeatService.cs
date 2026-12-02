@@ -241,7 +241,7 @@ public sealed class HeartbeatService : BackgroundService
         if (!this.hostReported)
         {
             var host = HostReport.Current;
-            beat = beat with { Os = host.Os, Architecture = host.Architecture, Version = this.options.ReportedVersion ?? host.Version };
+            beat = beat with { Os = host.Os, Architecture = host.Architecture, Version = this.options.ReportedVersion ?? host.Version, Build = host.Build };
         }
 
         return await this.client.HeartbeatDetailedAsync(nodeId, beat, cancellationToken);

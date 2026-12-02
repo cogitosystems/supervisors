@@ -15,4 +15,9 @@
     <PackageReference Include="SimpleExec" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- the bundle keys, which the target inputs writes into the installer: one list (feature 0012 R4) -->
+    <ProjectReference Include="../src/Cogito.Supervisor.Bundles/Cogito.Supervisor.Bundles.csproj" />
+  </ItemGroup>
+
 </Project>

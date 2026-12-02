@@ -159,7 +159,8 @@ that already holds a `secrets.dat` and no `secrets.key`. On any other system `dp
 
 `./build.sh archive`, at the root of this repository, writes a **supervisor archive** for `linux-x64` and `linux-arm64`,
 `artifacts/archives/supervisor-local-<version>-<rid>.tar.gz`: the supervisor as one self-contained file (the machine needs no
-.NET), its `appsettings.json` and `supervisor.sh`, both programs executable. Nothing built here is released yet (#12).
+.NET), its `appsettings.json` and `supervisor.sh`, both programs executable, and its `inputs.json` (what it is, for the releases repository). Official archives, signed and
+carrying Setup, are published to `https://downloads.cogito2.ai/supervisor/` and installed in one line ([Installing](../../README.md#installing)).
 An archive carries no Setup yet (#7), so installing from it refuses until it does; extract it where a
 service can read it:
 

@@ -1,10 +1,12 @@
 # The build (feature 0004 R7): the same targets a developer runs, on x64 and natively on arm64. It holds no build logic
-# of its own (ADR-0003).
+# of its own (ADR-0003). A `*.*.*` tag on main also publishes the x64 job's inputs as a release of the tag's name, for
+# the releases repository to compose, sign and publish (feature 0012 R2, ADR-0014).
 name: build
 
 on:
   push:
     branches: [main, wip]
+    tags: ['*.*.*']
   pull_request:
 
 permissions:
@@ -26,13 +28,13 @@ jobs:
         with:
           global-json-file: global.json
 
-      - run: ./build.sh
+      - run: ./build.sh default inputs
 
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: archives
-          path: artifacts/archives/
+          name: inputs
+          path: artifacts/inputs/
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
@@ -59,3 +61,49 @@ jobs:
         with:
           name: test-results-arm64
           path: artifacts/test-results/
+
+  # A release of the tag's name holding what the x64 job built and tested: the archives, install-<version>.sh and
+  # SHA256SUMS, unsigned. Nothing here signs, and it needs no secret; a release that exists is never changed.
+  inputs:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: [x64, arm64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: The tag is on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$TAG is not on main: only a tag on main publishes inputs."; exit 1; }
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs
+          path: inputs
+
+      - name: The inputs are the tag's version
+        run: |
+          test -f "inputs/install-$TAG.sh" \
+            || { echo "::error::The build's inputs are not of version $TAG:"; ls inputs; exit 1; }
+
+      - name: There is no release of the tag yet
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::A release $TAG exists already, and a release is never changed: tag a new version."
+            exit 1
+          fi
+
+      - name: Publish the inputs
+        run: |
+          prerelease=false
+          case $TAG in *-*) prerelease=true ;; esac
+          gh release create "$TAG" inputs/* --verify-tag --title "$TAG" --prerelease="$prerelease" \
+            --notes "The supervisors' builds at $TAG ($GITHUB_SHA), unsigned: the inputs the releases repository composes, signs and publishes (ADR-0014)."

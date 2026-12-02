@@ -10,6 +10,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Cogito.Supervisor.Bundles.Tests" />
+    <!-- the build program writes the bundle keys into the installer (feature 0012 R4) -->
+    <InternalsVisibleTo Include="Build" />
   </ItemGroup>
 
 </Project>

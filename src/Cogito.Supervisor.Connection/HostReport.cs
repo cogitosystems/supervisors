@@ -1,17 +1,44 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 
 namespace Cogito.Supervisor.Connection;
 
 /// <summary>
 /// The machine a node runs on and the node's own version, which each heartbeat reports so that its owners can see
 /// them (spike #138). The operating system is named as a person would: a Linux distribution by its
-/// <c>PRETTY_NAME</c>, Windows and macOS by their version.
+/// <c>PRETTY_NAME</c>, Windows and macOS by their version. The build is the SHA-256 of the program's own executable,
+/// lower-case hex, which the platform matches against the supervisor index to label a supervisor Official or Custom
+/// (ADR-0018); none when the executable can't be read.
 /// </summary>
-public sealed record HostReport(string Os, string Architecture, string? Version)
+public sealed record HostReport(string Os, string Architecture, string? Version, string? Build = null)
 {
-    /// <summary>This process's machine, and the version of the program it runs.</summary>
-    public static HostReport Current { get; } = new(OperatingSystemName(), RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant(), ProgramVersion());
+    /// <summary>This process's machine, the version of the program it runs, and its executable's digest, computed once.</summary>
+    public static HostReport Current { get; } = new(
+        OperatingSystemName(), RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant(), ProgramVersion(), DigestOf(Environment.ProcessPath));
+
+    /// <summary>The SHA-256 of the file at <paramref name="path"/>, lower-case hex; none when there's no path or it can't be read.</summary>
+    public static string? DigestOf(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return Convert.ToHexStringLower(SHA256.HashData(stream));
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     private static string OperatingSystemName()
     {

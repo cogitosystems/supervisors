@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The installer (feature 0012 R3, R4; ADR-0017): written with test keys, and run as root in a container against a
+       stand-in download host. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cogito.Supervisor.Install.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="TUnit" />
+  </ItemGroup>
+
+  <!-- the build program's own writer, so that the installer tested is written as the one published -->
+  <ItemGroup>
+    <Compile Include="../../build/InstallScript.cs" Link="Build/InstallScript.cs" />
+    <Compile Include="../../build/Repository.cs" Link="Build/Repository.cs" />
+  </ItemGroup>
+
+</Project>

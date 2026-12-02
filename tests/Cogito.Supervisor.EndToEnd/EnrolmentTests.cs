@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using TUnit.Core.Enums;
 
 namespace Cogito.Supervisor.EndToEnd;
@@ -18,6 +19,13 @@ public sealed class EnrolmentTests : EndToEndTest
         await Assert.That(enrolment.GetProperty("machine_bound").GetBoolean()).IsFalse();
         await Assert.That(enrolment.GetProperty("holds_one_harness").GetBoolean()).IsFalse();
         await Assert.That(enrolment.GetProperty("public_key").GetString()).IsEqualTo(this.Platform.Supervisor.Enrolled);
+
+        // the build digest of the executable it runs as, at enrolment and in the beat carrying its host (ADR-0018); every
+        // body the stand-in took was valid against its schema
+        var build = Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(SupervisorRun.Executable)));
+        await Assert.That(enrolment.GetProperty("build").GetString()).IsEqualTo(build);
+        var host = this.SupervisorSent("heartbeat").First(beat => beat.Taken && beat.Body!.Value.TryGetProperty("os", out _)).Body!.Value;
+        await Assert.That(host.GetProperty("build").GetString()).IsEqualTo(build);
     }
 
     [Test]

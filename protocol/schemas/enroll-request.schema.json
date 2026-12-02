@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/enroll-request.schema.json",
   "title": "Enrolment request",
-  "description": "POST /supervisors/{id}/enroll. Not signed: the single-use token is the proof. Protocol 1.0.",
+  "description": "POST /supervisors/{id}/enroll. Not signed: the single-use token is the proof. Protocol 1.1: `build` added.",
   "type": "object",
   "required": ["enrollment_token", "public_key"],
   "properties": {
@@ -29,6 +29,11 @@
     "holds_one_harness": {
       "description": "Whether an environment of the kind holds one harness (ADR-0012). Absent: the platform reads it from the kind's name.",
       "type": "boolean"
+    },
+    "build": {
+      "description": "The build digest: the SHA-256 of the supervisor's own executable, lower-case hex (ADR-0018). Shown as Official or Custom, never relied on. Added in 1.1; absent when the executable can't be read.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
     }
   }
 }

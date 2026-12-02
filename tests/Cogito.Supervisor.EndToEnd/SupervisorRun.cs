@@ -29,15 +29,18 @@ public sealed partial class SupervisorRun : IAsyncDisposable
 
     public bool HasExited => this.process.HasExited;
 
+    /// <summary>
+    /// The executable the variant runs as: the dotnet the suite runs on, which runs the variant's build, and whose digest
+    /// the variant reports as its build (ADR-0018).
+    /// </summary>
+    public static string Executable { get; } = Path.Join(
+        Path.GetFullPath(Path.Join(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..")),
+        OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+
     /// <summary>Starts the variant with <paramref name="arguments"/>.</summary>
     public static SupervisorRun Start(IEnumerable<string> arguments)
     {
-        // the dotnet the suite runs on, which runs the variant's build
-        var dotnet = Path.Join(
-            Path.GetFullPath(Path.Join(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..")),
-            OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
-
-        var start = new ProcessStartInfo(dotnet)
+        var start = new ProcessStartInfo(Executable)
         {
             // its settings, the catalogue its environment declares, are beside it
             WorkingDirectory = Path.GetDirectoryName(Repository.Variant)!,

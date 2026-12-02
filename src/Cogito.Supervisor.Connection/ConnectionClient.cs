@@ -38,7 +38,7 @@ public sealed partial class ConnectionClient
 
     /// <summary>
     /// Enrolls this node (FR1): POSTs the token, the public key and the provider the connector names, if any, with what
-    /// its kind means (ADR-0012).
+    /// its kind means (ADR-0012) and the program's build digest (ADR-0018).
     /// Answers <see cref="EnrollOutcome.Enrolled"/> on a 2xx, <see cref="EnrollOutcome.Refused"/> on a 403 and
     /// <see cref="EnrollOutcome.WrongKind"/> on a 409 that says the node's environment is of another kind, or is a
     /// machine it cannot join (ADR-0339); throws
@@ -52,7 +52,7 @@ public sealed partial class ConnectionClient
     public async Task<EnrollAnswer> EnrollDetailedAsync(string nodeId, string token, string publicKeySpki, CancellationToken cancellationToken)
     {
         var request = this.connector.Provider is { } provider
-            ? new EnrollRequest(token, publicKeySpki, provider, this.connector.MachineBound, this.connector.HoldsOneHarness)
+            ? new EnrollRequest(token, publicKeySpki, provider, this.connector.MachineBound, this.connector.HoldsOneHarness, HostReport.Current.Build)
             : new EnrollRequest(token, publicKeySpki);
         using var response = await this.http.PostAsJsonAsync(
             $"{this.segment}/{nodeId}/enroll", request, ConnectionJsonContext.Default.EnrollRequest, cancellationToken);

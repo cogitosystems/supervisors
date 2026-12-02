@@ -27,10 +27,10 @@ public sealed class WireCasingTests
     [Test]
     public async Task AHeartbeatCarriesItsHostInSnakeCase()
     {
-        var beat = new SignedBeat(DateTimeOffset.UnixEpoch, "signature", "Debian GNU/Linux 13 (trixie)", "x64", "0.1.0");
+        var beat = new SignedBeat(DateTimeOffset.UnixEpoch, "signature", "Debian GNU/Linux 13 (trixie)", "x64", "0.1.0", new string('a', 64));
         var json = JsonSerializer.Serialize(beat, ConnectionJsonContext.Default.SignedBeat);
 
-        await Assert.That(Names(json)).IsEquivalentTo(["timestamp_utc", "signature", "os", "architecture", "version"]);
+        await Assert.That(Names(json)).IsEquivalentTo(["timestamp_utc", "signature", "os", "architecture", "version", "build"]);
     }
 
     [Test]
