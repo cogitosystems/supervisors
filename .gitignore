@@ -1,0 +1,12 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+artifacts/
+TestResults/
+
+# IDEs
+.vs/
+.idea/
+*.user
+*.suo
+.DS_Store

@@ -1,0 +1,161 @@
+using System.Runtime.InteropServices;
+using Cogito.Supervisor.Host.Catalogue;
+using Microsoft.Extensions.Configuration;
+
+namespace Cogito.Supervisor.Host.Tests.Catalogue;
+
+// The catalogue a supervisor declares (feature 0244, R1 to R3; ADR-0459, ADR-0460): its configuration, the machine a
+// machine-bound provider offers, and how the configuration narrows a provider's types.
+public sealed class CatalogueTests
+{
+    private static readonly SizeSpecification Two = new(2, 4096, 40, null, "arm64", "Ubuntu 24.04");
+
+    private static readonly SizeSpecification Four = new(4, 8192, 80, null, "arm64", "Ubuntu 24.04");
+
+    private static readonly SizeSpecification Eight = new(8, 16384, 160, null, "x64", "Ubuntu 24.04");
+
+    [Test]
+    public async Task AMachineBoundSupervisorDeclaresDefaultUnlessItNamesAnother()
+    {
+        var unnamed = CatalogueOptions.Read(Configuration(), machineBound: true);
+        var named = CatalogueOptions.Read(Configuration(("Catalogue:Environment", "pi-2")), machineBound: true);
+
+        await Assert.That(unnamed.Environments.Select(environment => environment.Key)).IsEquivalentTo(["default"]);
+        await Assert.That(named.Environments.Select(environment => environment.Key)).IsEquivalentTo(["pi-2"]);
+        await Assert.That(named.Environments.Single().Sizes).IsEmpty();
+    }
+
+    [Test]
+    public async Task ACloudSupervisorDeclaresTheEnvironmentsAndSizesItLists()
+    {
+        var options = CatalogueOptions.Read(
+            Configuration(
+                ("Catalogue:Environments:0:Key", "fsn1"),
+                ("Catalogue:Environments:0:DisplayName", "Falkenstein"),
+                ("Catalogue:Environments:0:Tier", "standard"),
+                ("Catalogue:Environments:0:Sizes:0:Key", "small"),
+                ("Catalogue:Environments:0:Sizes:0:DisplayName", "Small"),
+                ("Catalogue:Environments:0:Sizes:0:Type", "cax11"),
+                ("Catalogue:Environments:0:Sizes:1:Key", "medium"),
+                ("Catalogue:Environments:0:Sizes:1:Type", "cax21"),
+                ("Catalogue:Environments:0:Sizes:1:Default", "true"),
+                ("Catalogue:Environments:1:Key", "nbg1")),
+            machineBound: false);
+
+        await Assert.That(options.Environments.Select(environment => environment.Key)).IsEquivalentTo(["fsn1", "nbg1"]);
+        var fsn1 = options.Environments[0];
+        await Assert.That(fsn1.DisplayName).IsEqualTo("Falkenstein");
+        await Assert.That(fsn1.Tier).IsEqualTo("standard");
+        await Assert.That(fsn1.Sizes).IsEquivalentTo(new[]
+        {
+            new ConfiguredSize("small", "Small", null, "cax11", false),
+            new ConfiguredSize("medium", null, null, "cax21", true),
+        });
+    }
+
+    [Test]
+    [Arguments("machine-bound with a list", true, "Catalogue:Environments:0:Key", "fsn1", "one environment, its machine")]
+    [Arguments("cloud with none", false, "Catalogue:Environment", "default", "list at least one")]
+    [Arguments("a key that is not a slug", true, "Catalogue:Environment", "Pi 2", "a key is 1 to 63")]
+    public async Task AConfigurationThatIsNoCatalogueSaysWhy(string what, bool machineBound, string key, string value, string why)
+    {
+        var refusal = await Assert.That(() => CatalogueOptions.Read(Configuration((key, value)), machineBound)).Throws<CatalogueException>();
+
+        await Assert.That(refusal!.Message).Contains(why);
+    }
+
+    [Test]
+    public async Task AKeyRepeatedOrTwoDefaultsAreRefused()
+    {
+        var repeated = await Assert.That(() => CatalogueOptions.Read(
+            Configuration(("Catalogue:Environments:0:Key", "fsn1"), ("Catalogue:Environments:1:Key", "fsn1")),
+            machineBound: false)).Throws<CatalogueException>();
+        var defaults = await Assert.That(() => CatalogueOptions.Read(
+            Configuration(
+                ("Catalogue:Environments:0:Key", "fsn1"),
+                ("Catalogue:Environments:0:Sizes:0:Key", "small"),
+                ("Catalogue:Environments:0:Sizes:0:Type", "cax11"),
+                ("Catalogue:Environments:0:Sizes:0:Default", "true"),
+                ("Catalogue:Environments:0:Sizes:1:Key", "large"),
+                ("Catalogue:Environments:0:Sizes:1:Type", "cax31"),
+                ("Catalogue:Environments:0:Sizes:1:Default", "true")),
+            machineBound: false)).Throws<CatalogueException>();
+
+        await Assert.That(repeated!.Message).Contains("listed twice");
+        await Assert.That(defaults!.Message).Contains("more than one size Default");
+    }
+
+    // Scenario: Configured sizes narrow the provider's types.
+    [Test]
+    public async Task ConfiguredSizesNarrowTheProvidersTypesAndAMissingOneIsReported()
+    {
+        var configured = new CatalogueOptions(
+        [
+            new ConfiguredEnvironment(
+                "fsn1",
+                "Falkenstein",
+                null,
+                [new ConfiguredSize("small", "Small", "standard", "a", false), new ConfiguredSize("large", "Large", null, "z", false)]),
+        ]);
+
+        var composed = CatalogueComposer.Compose(configured, Types(("fsn1", [new("a", Two), new("b", Four), new("c", Eight)])));
+
+        var fsn1 = composed.Body.Environments.Single();
+        await Assert.That(fsn1.DisplayName).IsEqualTo("Falkenstein");
+        await Assert.That(fsn1.Sizes.Select(size => size.Key)).IsEquivalentTo(["small"]);
+        await Assert.That(fsn1.Sizes[0].Vcpu).IsEqualTo(2);
+        await Assert.That(fsn1.Sizes[0].Tier).IsEqualTo("standard");
+        await Assert.That(fsn1.Sizes[0].Default).IsTrue();
+        await Assert.That(composed.Missing).IsEquivalentTo(["fsn1/large (z)"]);
+    }
+
+    // Scenario: With no sizes configured every type is offered.
+    [Test]
+    public async Task WithNoSizesConfiguredEveryTypeIsOfferedByItsNameAndTheSmallestIsTheDefault()
+    {
+        var configured = new CatalogueOptions([new ConfiguredEnvironment("fsn1", null, null, [])]);
+
+        var composed = CatalogueComposer.Compose(configured, Types(("fsn1", [new("Standard_B4", Four), new("Standard_B2", Two)])));
+
+        var sizes = composed.Body.Environments.Single().Sizes;
+        await Assert.That(sizes.Select(size => (size.Key, size.DisplayName))).IsEquivalentTo(new (string Key, string? DisplayName)[] { ("standard-b4", "Standard_B4"), ("standard-b2", "Standard_B2") });
+        await Assert.That(sizes.Single(size => size.Default).Key).IsEqualTo("standard-b2");
+        await Assert.That(composed.Missing).IsEmpty();
+    }
+
+    [Test]
+    public async Task TheDefaultIsTheOneMarkedElseTheFirstListed()
+    {
+        var marked = new CatalogueOptions([new ConfiguredEnvironment("fsn1", null, null, [new("large", null, null, "c", false), new("small", null, null, "a", true)])]);
+        var first = new CatalogueOptions([new ConfiguredEnvironment("fsn1", null, null, [new("large", null, null, "c", false), new("small", null, null, "a", false)])]);
+        var types = Types(("fsn1", [new("a", Two), new("c", Eight)]));
+
+        await Assert.That(CatalogueComposer.Compose(marked, types).Body.Environments[0].Sizes.Single(size => size.Default).Key).IsEqualTo("small");
+        await Assert.That(CatalogueComposer.Compose(first, types).Body.Environments[0].Sizes.Single(size => size.Default).Key).IsEqualTo("large");
+    }
+
+    // Scenario: A self-hosted supervisor declares its machine.
+    [Test]
+    public async Task TheMachineIsItsOwnSpecification()
+    {
+        var folder = Path.GetTempPath();
+        var drive = new DriveInfo(Path.GetPathRoot(folder)!);
+
+        var machine = HostSpecification.Read(folder);
+
+        await Assert.That(machine.Vcpu).IsEqualTo(System.Environment.ProcessorCount);
+        await Assert.That(machine.MemoryMib).IsGreaterThan(0);
+        await Assert.That(machine.DiskGib).IsEqualTo((int)(drive.TotalSize / (1024L * 1024 * 1024)));
+        await Assert.That(machine.DiskFreeGib).IsNotNull();
+        await Assert.That(machine.Architecture).IsEqualTo(HostSpecification.ArchitectureOf(RuntimeInformation.OSArchitecture));
+        await Assert.That(machine.Os).IsEqualTo(RuntimeInformation.OSDescription);
+        await Assert.That(HostSpecification.ArchitectureOf(Architecture.Arm64)).IsEqualTo("arm64");
+        await Assert.That(HostSpecification.ArchitectureOf(Architecture.X64)).IsEqualTo("x64");
+    }
+
+    private static IConfiguration Configuration(params (string Key, string Value)[] values) =>
+        new ConfigurationBuilder().AddInMemoryCollection(values.Select(value => KeyValuePair.Create(value.Key, (string?)value.Value))).Build();
+
+    private static Dictionary<string, IReadOnlyList<ProviderType>> Types(params (string Environment, ProviderType[] Types)[] environments) =>
+        environments.ToDictionary(environment => environment.Environment, environment => (IReadOnlyList<ProviderType>)environment.Types);
+}

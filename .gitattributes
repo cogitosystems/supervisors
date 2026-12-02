@@ -1,0 +1,6 @@
+# Line endings: LF for all text files, so archives and shell scripts are the same from any machine
+* text=auto eol=lf
+*.cmd text eol=crlf
+
+*.png binary
+*.ico binary

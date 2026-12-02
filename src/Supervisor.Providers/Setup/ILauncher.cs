@@ -1,0 +1,35 @@
+namespace Cogito.Supervisor.Providers.Setup;
+
+/// <summary>What a run of the launcher answered: Setup's exit code, and what it and <c>sudo</c> wrote, both streams together.</summary>
+public sealed record LauncherResult(int ExitCode, string Output)
+{
+    /// <summary>The exit code reported when <c>sudo</c> itself cannot be run, as a shell reports a program it cannot find.</summary>
+    public const int NotFound = 127;
+
+    public bool Succeeded => this.ExitCode == 0;
+
+    /// <summary>The lines it wrote, trimmed, none empty.</summary>
+    public IReadOnlyList<string> Lines => this.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>
+    /// Whether <c>sudo</c> refused to run the launcher, rather than the launcher failing: it is not there, the user has
+    /// no rule naming it, or the rule asks for a password, which <c>sudo -n</c> never prompts for.
+    /// </summary>
+    public bool RefusedBySudo =>
+        this.ExitCode == NotFound
+        || this.Lines.Any(line => line.StartsWith("sudo:", StringComparison.Ordinal) || line.StartsWith("sudo-rs:", StringComparison.Ordinal));
+}
+
+/// <summary>
+/// The one way the <c>local</c> provider reaches root (ADR-0278, ADR-0340): <c>sudo -n</c> running the launcher,
+/// <c>/usr/local/sbin/cogito-gateway-setup</c>, the installed Setup, with a target and its options. A connection key goes
+/// on its standard input alone.
+/// </summary>
+public interface ILauncher
+{
+    /// <summary>The launcher's path, which the supervisor's sudoers rule names.</summary>
+    string Path { get; }
+
+    /// <summary>Runs the launcher with <paramref name="arguments"/>, <paramref name="standardInput"/> on its standard input.</summary>
+    Task<LauncherResult> RunAsync(IReadOnlyList<string> arguments, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken);
+}

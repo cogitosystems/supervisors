@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Cogito2.Shared.Connection/Cogito2.Shared.Connection.csproj" />
+    <Project Path="src/Cogito2.Shared.Sealing/Cogito2.Shared.Sealing.csproj" />
+    <Project Path="src/Cogito2.Shared.Secrets.Azure/Cogito2.Shared.Secrets.Azure.csproj" />
+    <Project Path="src/Cogito2.Shared.Secrets/Cogito2.Shared.Secrets.csproj" />
+    <Project Path="src/Supervisor.Host/Supervisor.Host.csproj" />
+    <Project Path="src/Supervisor.Providers/Supervisor.Providers.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Cogito2.Shared.Connection.Tests/Cogito2.Shared.Connection.Tests.csproj" />
+    <Project Path="tests/Cogito2.Shared.Sealing.Tests/Cogito2.Shared.Sealing.Tests.csproj" />
+    <Project Path="tests/Cogito2.Shared.Secrets.Tests/Cogito2.Shared.Secrets.Tests.csproj" />
+    <Project Path="tests/Supervisor.Host.Tests/Supervisor.Host.Tests.csproj" />
+  </Folder>
+</Solution>

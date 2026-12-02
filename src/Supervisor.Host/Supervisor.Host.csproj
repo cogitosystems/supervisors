@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cogito.Supervisor.Host</RootNamespace>
+    <UserSecretsId>cogito-supervisor-host</UserSecretsId>
+    <!-- Nothing the supervisor does depends on a culture (it formats and parses invariantly), so it needs no ICU on the
+         machine: a minimal Linux image without libicu would otherwise fail fast before Main writes a line. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!-- A supervisor archive is one self-contained file beside its settings and supervisor.sh, so the machine needs no
+       .NET (feature 0009). It is published for a runtime identifier; an ordinary build names none. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Serilog.Extensions.Hosting" />
+    <PackageReference Include="Serilog.Sinks.File" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Cogito.Extensions.Secrets" />
+    <ProjectReference Include="../Cogito2.Shared.Connection/Cogito2.Shared.Connection.csproj" />
+    <ProjectReference Include="../Cogito2.Shared.Secrets/Cogito2.Shared.Secrets.csproj" />
+    <ProjectReference Include="../Cogito2.Shared.Secrets.Azure/Cogito2.Shared.Secrets.Azure.csproj" />
+    <ProjectReference Include="../Supervisor.Providers/Supervisor.Providers.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Cogito.Supervisor.Providers" />
+    <Using Include="Cogito.Supervisor.Providers.Setup" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Supervisor.Host.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.Development.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="supervisor.sh" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
