@@ -15,6 +15,8 @@ internal static class Archive
 {
     public const string Program = "Supervisor.Host";
 
+    private const string Project = "Cogito.Supervisor.Host";
+
     public static readonly string[] Rids = ["linux-x64", "linux-arm64"];
 
     private const UnixFileMode Runnable =
@@ -43,7 +45,7 @@ internal static class Archive
 
             await SimpleExec.Command.RunAsync(
                 "dotnet",
-                ["publish", Path.Join(root, "src", Program, Program + ".csproj"), "-c", "Release", "-r", rid, "-o", output]);
+                ["publish", Path.Join(root, "src", Project, Project + ".csproj"), "-c", "Release", "-r", rid, "-o", output]);
 
             var archive = PathOf(artifacts, version, rid);
             await PackAsync(output, archive);
@@ -54,7 +56,7 @@ internal static class Archive
     /// <summary>The version of the supervisor the target build built: MinVer's, from this repository's tags.</summary>
     public static string VersionOf(string root)
     {
-        var assembly = Path.Join(root, "src", Program, "bin", "Release", "net10.0", Program + ".dll");
+        var assembly = Path.Join(root, "src", Project, "bin", "Release", "net10.0", Program + ".dll");
         if (!File.Exists(assembly))
         {
             throw new BuildException($"{assembly} is not built: the archive's version is read off the Release build (the target build).");

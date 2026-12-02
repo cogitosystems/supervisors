@@ -1,0 +1,256 @@
+using System.Collections.Concurrent;
+using Cogito.Supervisor.Host.Preflight;
+using Cogito.Supervisor.Host.Providers;
+using Cogito.Supervisor.Connection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Cogito.Supervisor.Host.Work;
+
+/// <summary>
+/// The supervisor's work (ADR-0300, ADR-0305): it holds its signed event stream, reads its assignments on <c>ready</c>
+/// and on each <c>work</c>, carries out each assignment it is not already carrying out through its provider (several at
+/// once, as assigned), and reports the end: done when the provider's action returned, failed with why when it did not.
+/// It acts on nothing it was not assigned, and decides nothing: an assignment it loses (<c>409</c>) it stops acting on.
+/// A stream that ends is opened again at once, and one that fails after a backoff. Its <c>preflight</c>, and an action
+/// reported failed, ask <see cref="PreflightSignal"/> for a preflight (ADR-0329). While the platform refuses the supervisor
+/// and it waits (<see cref="IRefusalState"/>, ADR-0333) it holds no stream and takes no work, and carries on once it is
+/// accepted again.
+/// </summary>
+public sealed class WorkService(
+    ConnectionClient client,
+    IHarnessProvider provider,
+    IOptions<ConnectionOptions> options,
+    TimeProvider clock,
+    ILogger<WorkService> logger,
+    PreflightSignal? preflight = null,
+    IRefusalState? refusals = null) : BackgroundService
+{
+    private static readonly TimeSpan InitialBackoff = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
+
+    // what is being carried out, by harness: an assignment arriving again while its work runs is the same work
+    private readonly ConcurrentDictionary<string, Task> running = new(StringComparer.Ordinal);
+
+    // the epoch of an assignment seen while an earlier one's work for the same harness was still under way
+    private readonly ConcurrentDictionary<string, int> newer = new(StringComparer.Ordinal);
+
+    private readonly SemaphoreSlim taking = new(1, 1);
+
+    /// <summary>The work under way, for the tests and for a graceful stop.</summary>
+    internal IReadOnlyCollection<Task> Running => [.. this.running.Values];
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var nodeId = options.Value.NodeId;
+        if (string.IsNullOrEmpty(nodeId))
+        {
+            logger.LogError("No NodeId configured; the supervisor cannot be given work.");
+            return;
+        }
+
+        logger.LogInformation("Supervisor {NodeId} takes work with the {Provider} provider.", nodeId, provider.Kind);
+
+        var backoff = InitialBackoff;
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                // a supervisor the platform refuses, waiting to be let back in, takes no work (ADR-0333)
+                if (refusals is not null)
+                {
+                    await refusals.WaitUntilAcceptedAsync(stoppingToken);
+                }
+
+                if (await this.ListenAsync(nodeId, stoppingToken))
+                {
+                    backoff = InitialBackoff;
+                    continue;
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception) when (exception is HttpRequestException or IOException)
+            {
+                logger.LogWarning("Supervisor {NodeId}'s stream for work failed: {Reason}", nodeId, exception.Message);
+            }
+
+            try
+            {
+                await Task.Delay(backoff, clock, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+
+            backoff = backoff * 2 < MaxBackoff ? backoff * 2 : MaxBackoff;
+        }
+
+        // what is under way finishes its step, or is cut short by the stop, and its assignment lapses (ADR-0295)
+        await Task.WhenAll(this.running.Values.Select(work => work.ContinueWith(_ => { }, TaskScheduler.Default)));
+    }
+
+    /// <summary>Holds the stream until it ends, and answers whether it was opened.</summary>
+    private async Task<bool> ListenAsync(string nodeId, CancellationToken cancellationToken)
+    {
+        using var response = await client.OpenEventsAsync(nodeId, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            // not yet enrolled (409), or disabled (403), which the heartbeat acts on: ask again after the backoff
+            logger.LogDebug("Supervisor {NodeId}'s stream for work was answered {Status}.", nodeId, (int)response.StatusCode);
+            return false;
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        await foreach (var name in EventStream.ReadAsync(stream, cancellationToken))
+        {
+            if (refusals?.Current is not null)
+            {
+                // refused since the stream opened: let it go, and wait to be let back in
+                return true;
+            }
+
+            if (name is EventStream.Ready or EventStream.Work)
+            {
+                await this.TakeAsync(nodeId, cancellationToken);
+            }
+            else if (name == EventStream.Preflight)
+            {
+                // an owner asked it to check itself (ADR-0329)
+                preflight?.Request();
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Reads the assignments and starts each that is not under way.</summary>
+    internal async Task TakeAsync(string nodeId, CancellationToken cancellationToken)
+    {
+        if (await client.GetWorkAsync(nodeId, cancellationToken) is not { } assignments)
+        {
+            logger.LogWarning("Supervisor {NodeId}'s work could not be read; it is read again at the next event.", nodeId);
+            return;
+        }
+
+        // only the stream's loop and the end of a piece of work take work, one at a time
+        await this.taking.WaitAsync(cancellationToken);
+        try
+        {
+            foreach (var assignment in assignments)
+            {
+                if (this.running.ContainsKey(assignment.Harness))
+                {
+                    // the harness was assigned again while the work of an earlier assignment runs: that work will be
+                    // refused at its next report, and the work is read again once it ends, so the newer is not lost
+                    this.newer[assignment.Harness] = assignment.Epoch;
+                    continue;
+                }
+
+                var work = Task.Run(() => this.CarryOutAsync(nodeId, assignment, cancellationToken), CancellationToken.None);
+                this.running[assignment.Harness] = work;
+                _ = work.ContinueWith(_ => this.EndedAsync(nodeId, assignment, work, cancellationToken), TaskScheduler.Default).Unwrap();
+            }
+        }
+        finally
+        {
+            this.taking.Release();
+        }
+    }
+
+    /// <summary>A piece of work ended: it is no longer under way, and a newer assignment seen meanwhile is taken.</summary>
+    private async Task EndedAsync(string nodeId, WorkAssignment assignment, Task work, CancellationToken cancellationToken)
+    {
+        this.running.TryRemove(new KeyValuePair<string, Task>(assignment.Harness, work));
+
+        if (this.newer.TryRemove(assignment.Harness, out var epoch) && epoch > assignment.Epoch && !cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                await this.TakeAsync(nodeId, cancellationToken);
+            }
+            catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+            {
+                // the next event on the stream reads the work again
+                logger.LogDebug(exception, "The work was not read again after harness {Harness}'s ended.", assignment.Harness);
+            }
+        }
+    }
+
+    private async Task CarryOutAsync(string nodeId, WorkAssignment assignment, CancellationToken cancellationToken)
+    {
+        var reporter = new WorkReporter(client, nodeId, assignment);
+        logger.LogInformation(
+            "Carrying out {Action} of harness {Harness} at epoch {Epoch} (generation {Generation}, {Run}).",
+            assignment.Action,
+            assignment.Harness,
+            assignment.Epoch,
+            assignment.Target?.Generation,
+            assignment.Target?.Run);
+
+        string outcome;
+        string? message = null;
+        try
+        {
+            await this.ActAsync(reporter, cancellationToken);
+            outcome = "done";
+        }
+        catch (AssignmentLostException lost)
+        {
+            logger.LogWarning("Stopped acting on harness {Harness}: {Reason}", assignment.Harness, lost.Message);
+            return;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (WorkFailedException failed)
+        {
+            outcome = "failed";
+            message = failed.Message;
+        }
+        catch (Exception exception)
+        {
+            // whatever the provider met, the attempt failed: the platform backs off and tries again (ADR-0295)
+            logger.LogWarning(exception, "{Action} of harness {Harness} failed.", assignment.Action, assignment.Harness);
+            outcome = "failed";
+            message = exception.Message;
+        }
+
+        var ended = await reporter.EndAsync(outcome, message, cancellationToken);
+
+        // a failed action may be the supervisor's own want, which its next preflight says (ADR-0329)
+        if (outcome == "failed")
+        {
+            preflight?.Request();
+        }
+
+        logger.Log(
+            outcome == "done" ? LogLevel.Information : LogLevel.Warning,
+            "{Action} of harness {Harness} at epoch {Epoch}: {Outcome}{Message} (the platform {Ended}).",
+            assignment.Action,
+            assignment.Harness,
+            assignment.Epoch,
+            outcome,
+            message is null ? string.Empty : $", {message}",
+            ended == ReportOutcome.Taken ? "took it" : $"answered {ended}");
+    }
+
+    private Task ActAsync(IWorkReporter work, CancellationToken cancellationToken) =>
+        work.Assignment.Action switch
+        {
+            WorkAssignment.Deploy => provider.DeployAsync(work, cancellationToken),
+            WorkAssignment.Update => provider.UpdateAsync(work, cancellationToken),
+            WorkAssignment.Restart => provider.RestartAsync(work, cancellationToken),
+            WorkAssignment.Stop => provider.StopAsync(work, cancellationToken),
+            WorkAssignment.Start => provider.StartAsync(work, cancellationToken),
+            WorkAssignment.Remove => provider.RemoveAsync(work, cancellationToken),
+
+            // an action this supervisor does not know is a protocol it is behind (ADR-0304, #175)
+            _ => throw new WorkFailedException($"This supervisor does not know the action '{work.Assignment.Action}'."),
+        };
+}

@@ -7,7 +7,6 @@
   <!-- Families that ship in lockstep. Bump the variable, not the individual entries. -->
   <PropertyGroup Label="SharedVersions">
     <MicrosoftExtensionsVersion>10.0.14</MicrosoftExtensionsVersion>
-    <CogitoExtensionsVersion>0.10.0</CogitoExtensionsVersion>
   </PropertyGroup>
   <ItemGroup Label="Microsoft.Extensions">
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="$(MicrosoftExtensionsVersion)" />
@@ -28,10 +27,6 @@
   <ItemGroup Label="Observability">
     <PackageVersion Include="Serilog.Extensions.Hosting" Version="10.0.0" />
     <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
-  </ItemGroup>
-  <!-- The one package from the private feed, until #1 removes it (build/Standalone.cs allows it). -->
-  <ItemGroup Label="Cogito Systems">
-    <PackageVersion Include="Cogito.Extensions.Secrets" Version="$(CogitoExtensionsVersion)" />
   </ItemGroup>
   <ItemGroup Label="Build and packaging">
     <PackageVersion Include="Bullseye" Version="6.3.0" />

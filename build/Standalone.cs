@@ -12,10 +12,10 @@ namespace Build;
 internal static class Standalone
 {
     /// <summary>
-    /// The packages that may come from another source: the private feed's, until feature 0001 (#1) removes the last of
-    /// them, and the repository can go public (#13).
+    /// The packages that may come from another source. Empty since feature 0001 removed the private feed's last package:
+    /// a public repository restores from nuget.org alone (#13).
     /// </summary>
-    public static readonly string[] AllowList = ["Cogito.Extensions.Secrets"];
+    public static readonly string[] AllowList = [];
 
     private const string NuGetOrg = "https://api.nuget.org/v3/index.json";
 
@@ -65,7 +65,7 @@ internal static class Standalone
             throw new BuildException($"The repository does not stand alone:\n  {string.Join("\n  ", failures.Distinct())}");
         }
 
-        Console.WriteLine($"The {projects.Count} projects stand alone: every reference and import is in the repository, and every package is from nuget.org or the allow-list ({string.Join(", ", AllowList)}).");
+        Console.WriteLine($"The {projects.Count} projects stand alone: every reference and import is in the repository, and every package is from nuget.org or the allow-list.");
     }
 
     private static async Task<Evaluation> EvaluateAsync(string project)
