@@ -330,7 +330,7 @@ the enrolment and refusal scenarios); 4–6 follow.
 
 | Task | Owner | Status |
 |------|-------|--------|
-| Open a provisional issue: official supervisors are released by `cogitosystems/releases`, and the platform labels supervisors Official or Custom (epic notes E13) | Owner, at link-back | Pending |
+| Open a provisional issue: official supervisors are released by `cogitosystems/releases`, and the platform labels supervisors Official or Custom (epic notes E13) | Owner, at link-back | Done (#14) |
 
 ## Open Questions
 
