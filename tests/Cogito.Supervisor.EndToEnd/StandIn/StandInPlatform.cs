@@ -48,6 +48,7 @@ public sealed partial class StandInPlatform : IAsyncDisposable
     private readonly ConcurrentQueue<Received> received = new();
     private readonly ConcurrentQueue<string> failures = new();
     private volatile bool away;
+    private volatile bool disabled;
 
     private StandInPlatform(WebApplication app)
     {
@@ -92,6 +93,23 @@ public sealed partial class StandInPlatform : IAsyncDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Whether its supervisor is disabled: every request it makes is refused, <c>403</c>
+    /// <c>urn:cogito2:supervisor:disabled</c>, before anything else is looked at (refusals.md), until it is enabled again.
+    /// </summary>
+    public bool Disabled
+    {
+        get => this.disabled;
+        set => this.disabled = value;
+    }
+
+    /// <summary>
+    /// Whether a signed request from an identity it didn't enrol is expected, as from a supervisor whose data folder was
+    /// lost: it is answered <c>401</c>, as any whose signature doesn't verify is, and not counted a failure, since the
+    /// two can't be told apart.
+    /// </summary>
+    public bool Strangers { get; set; }
 
     public static async Task<StandInPlatform> StartAsync()
     {
@@ -154,6 +172,12 @@ public sealed partial class StandInPlatform : IAsyncDisposable
     private static JsonObject Problem(HttpStatusCode status, string type, string detail) =>
         new() { ["type"] = type, ["title"] = "Refused", ["status"] = (int)status, ["detail"] = detail };
 
+    private static Answer Disabling =>
+        new(
+            HttpStatusCode.Forbidden,
+            Problem(HttpStatusCode.Forbidden, "urn:cogito2:supervisor:disabled", "This supervisor is disabled. Enable it in the web app."),
+            Problem: true);
+
     private async Task AnswerAsync(HttpContext context)
     {
         if (this.away)
@@ -198,6 +222,13 @@ public sealed partial class StandInPlatform : IAsyncDisposable
         var route = harness is null ? string.Join('/', path[2..]) : $"work/{path[4]}";
         void Seen(HttpStatusCode status) =>
             this.received.Enqueue(new Received(node.Routes, node.Id, route, harness, Parsed(body), (int)status, DateTimeOffset.UtcNow));
+
+        if (node == this.Supervisor && this.Disabled)
+        {
+            Seen(HttpStatusCode.Forbidden);
+            await this.WriteAsync(context, Disabling);
+            return;
+        }
 
         if (route == "events")
         {
@@ -320,7 +351,11 @@ public sealed partial class StandInPlatform : IAsyncDisposable
 
         if (SignatureCheck.Request(node, purpose, request, body) is { } why)
         {
-            this.Fail(node, route, why);
+            if (!this.Strangers)
+            {
+                this.Fail(node, route, why);
+            }
+
             return new Answer(HttpStatusCode.Unauthorized);
         }
 

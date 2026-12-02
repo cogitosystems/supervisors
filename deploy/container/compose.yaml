@@ -1,0 +1,30 @@
+# A worked example (feature 0008 R5): one supervisor of a container variant, run unattended. Each container variant's
+# README adds what its provider needs; azure and aws are to come (#9, #10).
+#
+#   VARIANT=<variant> VERSION=<version> docker compose up -d
+#
+# with initial-key.env beside this file holding the connection key the web app shows when you add the supervisor:
+#
+#   Connection__InitialKey=<connection key>
+#
+# It's read only while the volume holds no connection (ADR-0023), so it may stay; a connection key is used once.
+# README.md says how to start it, give it a new key, and what a refusal looks like.
+
+services:
+  supervisor:
+    image: ghcr.io/cogitosystems/supervisor-${VARIANT:?name the container variant}:${VERSION:?name a released version}
+    # Refused, the supervisor stays up and waits (OnRefusal=wait), so a restart is only for a crash or a reboot.
+    restart: unless-stopped
+    env_file:
+      - initial-key.env
+    # The variant's own settings, as its README names them, go here in the environment. The store's key is released by
+    # the platform at each start (KeySource=cogito2, the image's); a variant may name another source, as keyvault.
+    # environment:
+    #   KeySource: keyvault
+    #   KeySourceUri: https://<vault>.vault.azure.net/secrets/<secret>
+    volumes:
+      # its secret store, identity and logs: lose it and the supervisor must be given a new key
+      - supervisor:/data
+
+volumes:
+  supervisor:

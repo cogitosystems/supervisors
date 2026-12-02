@@ -53,6 +53,8 @@ public static class SupervisorProgram
 
         // `--data <folder>` keeps each supervisor's secret store and logs apart, so that several run on one machine;
         // `--key <connection key>` gives it a key without asking, and replaces one it already holds (#138);
+        // `Connection:InitialKey` gives it one only while it holds none, for a runtime that starts it with the same
+        // settings every time (ADR-0023);
         // `--key-source <source>` says where the store's key comes from, and is required (ADR-0263).
         builder.Configuration.AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true);
         if (builder.Environment.IsDevelopment())
@@ -154,9 +156,10 @@ public static class SupervisorProgram
                     StoreKeySource.Cogito2 => released = new ReleasedStoreKey(
                         connector,
                         checking ? null : GivenKey(builder.Configuration["Connection:Key"]),
-                        checking ? () => null : AskIfThereIsAConsole,
+                        checking ? () => null : () => InitialKey(builder.Configuration) ?? AskIfThereIsAConsole(),
                         logger,
-                        onRefusal: checking ? OnRefusal.Exit : onRefusal),
+                        onRefusal: checking ? OnRefusal.Exit : onRefusal,
+                        refusedRetry: builder.Configuration.GetValue<TimeSpan?>("Connection:RefusedRetry")),
                     _ => null,
                 });
 
@@ -250,7 +253,16 @@ public static class SupervisorProgram
         using var host = builder.Build();
 
         var store = host.Services.GetRequiredService<ISecretsStore>();
-        connection = released?.Connection ?? Connection(builder.Configuration["Connection:Key"], store);
+        try
+        {
+            connection = released?.Connection ?? Connection(builder.Configuration["Connection:Key"], () => InitialKey(builder.Configuration), store);
+        }
+        catch (StoreKeyException ex)
+        {
+            // an initial key that is not one: said as the key source cogito2 says it, before the store opens
+            output.WriteLine(ex.Message);
+            return NoStoreKey;
+        }
 
         output.WriteLine($"Supervisor {connection.NodeId} is connecting to {connection.PlatformBaseUrl}.");
 
@@ -312,9 +324,10 @@ public static class SupervisorProgram
 
     /// <summary>
     /// The key given with <c>--key</c>, which is saved; or else the one saved by an earlier run; or else, on the first
-    /// run, one asked for. A supervisor that has connected once therefore needs nothing more than its data folder.
+    /// run, the initial key (ADR-0023) or one asked for. A supervisor that has connected once therefore needs nothing
+    /// more than its data folder.
     /// </summary>
-    private static ConnectionKey Connection(string? configuredKey, ISecretsStore store)
+    private static ConnectionKey Connection(string? configuredKey, Func<ConnectionKey?> initialKey, ISecretsStore store)
     {
         ConnectionKey? given = null;
         if (!string.IsNullOrWhiteSpace(configuredKey) && !ConnectionKey.TryParse(configuredKey, out given))
@@ -323,7 +336,25 @@ public static class SupervisorProgram
         }
 
         return SavedConnection.LoadOrSave(given, store.Get, store.Set, ConnectionPrefix)
-            ?? SavedConnection.LoadOrSave(Ask(), store.Get, store.Set, ConnectionPrefix)!;
+            ?? SavedConnection.LoadOrSave(initialKey() ?? Ask(), store.Get, store.Set, ConnectionPrefix)!;
+    }
+
+    /// <summary>
+    /// <c>Connection:InitialKey</c> (ADR-0023), read only while no connection is held: none when it isn't set. It is
+    /// never logged, nor repeated when it isn't a connection key.
+    /// </summary>
+    /// <exception cref="StoreKeyException">What was set is not a connection key.</exception>
+    private static ConnectionKey? InitialKey(IConfiguration configuration)
+    {
+        var initial = configuration["Connection:InitialKey"];
+        if (string.IsNullOrWhiteSpace(initial))
+        {
+            return null;
+        }
+
+        return ConnectionKey.TryParse(initial, out var key)
+            ? key
+            : throw new StoreKeyException("Connection:InitialKey is not a connection key: copy it again from the web app.");
     }
 
     /// <summary>The key given with <c>--key</c>, for the source that needs it before the store opens.</summary>
@@ -349,7 +380,7 @@ public static class SupervisorProgram
         if (Console.IsInputRedirected)
         {
             throw new InvalidOperationException(
-                "This supervisor has no connection key: run it once interactively, or pass its key with --key <key>.");
+                "This supervisor has no connection key: run it once interactively, pass its key with --key <key>, or set Connection:InitialKey.");
         }
 
         Console.WriteLine("This supervisor has not connected before. Add a supervisor in the web app, then paste its connection key.");

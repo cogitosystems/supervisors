@@ -62,8 +62,9 @@ otherwise, as a fork's or a local build's is. The label is for people: it grants
 | `src/Cogito.Supervisor.Bundles` | checking a harness bundle's signature and checksums, as Setup does |
 | `protocol/` | the supervisor protocol: its pages, JSON Schemas, samples and test vectors |
 | `install/` | the installer, `install.sh`, which the build writes the bundle keys and the download host into |
-| `tests/` | their unit tests; `Cogito.Supervisor.Protocol.Tests` checks the client against `protocol/`; `Cogito.Supervisor.EndToEnd` runs the supervisor end to end against a stand-in platform (below); `Cogito.Supervisor.Install.Tests` runs the installer in a container against a stand-in download host |
-| `build/` | the build program |
+| `deploy/container/` | a worked example of a container variant's supervisor, run unattended with Docker Compose |
+| `tests/` | their unit tests; `Cogito.Supervisor.Protocol.Tests` checks the client against `protocol/`; `Cogito.Supervisor.EndToEnd` runs the supervisor end to end against a stand-in platform (below); `Cogito.Supervisor.Install.Tests` runs the installer in a container against a stand-in download host; `Cogito.Supervisor.Image.Tests` runs the test variant's image against the stand-in platform |
+| `build/` | the build program, and `container/Dockerfile`, every container variant's image |
 
 ## Building
 
@@ -78,13 +79,15 @@ comes from nuget.org, so restore needs no token. Then:
 | Target | What it does |
 |---|---|
 | `build` | builds every project in Release |
-| `test` | runs every test project; the reports go to `artifacts/test-results`. On Linux this includes the end-to-end suite, which downloads the published echo harness once into `artifacts/echo/` |
+| `test` | runs every test project; the reports go to `artifacts/test-results`. On Linux this includes the end-to-end suite, which downloads the published echo harness once into `artifacts/echo/`, and the image tests, for which it first builds the test variant's image |
 | `archive` | writes `artifacts/archives/supervisor-<variant>-<version>-<rid>.tar.gz` for each variant (`local`) on `linux-x64` and `linux-arm64`, logging each one's SHA-256 |
 | `inputs` | gathers what a tag publishes into `artifacts/inputs/`: the archives (each with an `inputs.json` naming its variant, version, runtime identifier and commit), `install-<version>.sh` with the bundle keys and `https://downloads.cogito2.ai` written in, and `SHA256SUMS` over them |
 | `smoke` | on Linux, runs each variant's archive for this machine with no key source, and expects it to refuse with exit code 2 |
+| `image` | builds a container variant's image for this machine's architecture and loads it as `supervisor-<variant>:<version>`, reporting its size: `--variant <project>`, a project folder listed in `build/Image.cs` (`ContainerVariants`, or the test variant `tests/Cogito.Supervisor.EndToEnd.Variant`) |
+| `images-push` | builds each container variant's image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/<owner>/supervisor-<variant>:<version>`; with none listed, as today, it pushes nothing and says so |
 | `standalone` | fails if a project references or imports anything outside the repository, or restores a package from a source other than nuget.org |
 
-The version comes from this repository's tags (MinVer, from `0.1`). On Linux, `test` includes the installer's tests,
+The version comes from this repository's tags (MinVer, from `0.1`). On Linux, `test` includes the installer's and the image's tests,
 which need Docker.
 
 CI (`.github/workflows/build.yml`) runs `./build.sh default inputs` on x64 and `./build.sh test smoke` natively on arm64.
@@ -97,6 +100,10 @@ A `*.*.*` tag on `main` is a release's input (ADR-0014): once both jobs pass, CI
 to `https://downloads.cogito2.ai/supervisor/` with its index; releasing a version is a pull request there raising the
 pinned version (ADR-0016, ADR-0017).
 
+The same tag pushes each container variant's image, both architectures in one manifest, to
+`ghcr.io/cogitosystems/supervisor-<variant>:<version>` (CI's `images` job, `./build.sh images-push`; ADR-0021). There
+is no container variant yet (`azure` and `aws` are #9 and #10), so no image is pushed; the test variant's never is.
+
 ## Testing end to end
 
 `tests/Cogito.Supervisor.EndToEnd` (ADR-0013) runs the supervisor as a process against a stand-in platform: an
@@ -104,7 +111,12 @@ in-process server speaking `protocol/`, which checks every body against its sche
 tests drive. The supervisor is `tests/Cogito.Supervisor.EndToEnd.Variant`, a variant whose provider `echo-test` runs the
 published echo harness (cogito2's gateway and echo runtime) as processes of its own, so the gateways it deploys connect
 to the stand-in too. It needs no login and no secret, only one download of the echo bundle, and runs on Linux; on
-Windows its tests are skipped. The test variant is never archived.
+Windows its tests are skipped. The test variant is never archived or pushed.
+
+`tests/Cogito.Supervisor.Image.Tests` runs the test variant's image the way a container runtime would, unattended,
+against the same stand-in: enrolling once with `Connection__InitialKey`, restarting, refused, on a new volume, and
+reporting the digest of the executable it carries. The containers share the test's network, to reach the stand-in
+on the loopback. How a container variant's supervisor is deployed is [deploy/container/](deploy/container/README.md).
 
 ## Adding a provider
 
@@ -114,4 +126,6 @@ building it), and a
 thin executable whose `Main` calls `SupervisorProgram.Run(args, <registration>, Console.Out)`. The host names no
 provider and asks the registration for everything (ADR-0008), so a fork adds a provider as two projects of its own and
 edits no code here: it lists them in `Supervisors.slnx`, to be built and tested, and its variant in `build/Archive.cs`,
-to be archived. `local` is the example: `src/Cogito.Supervisor.Providers.Local` and `src/Cogito.Supervisor.Local`.
+to be archived, or, for a variant run as an image, in `ContainerVariants` in `build/Image.cs`, to be pushed with each
+tag. `local` is the example: `src/Cogito.Supervisor.Providers.Local` and `src/Cogito.Supervisor.Local`; a variant's
+project names its program `cogito-supervisor` and publishes it self-contained, as one file, as `local`'s does.

@@ -18,6 +18,7 @@
     <Project Path="tests/Cogito.Supervisor.Sealing.Tests/Cogito.Supervisor.Sealing.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Secrets.Tests/Cogito.Supervisor.Secrets.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Host.Tests/Cogito.Supervisor.Host.Tests.csproj" />
+    <Project Path="tests/Cogito.Supervisor.Image.Tests/Cogito.Supervisor.Image.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Install.Tests/Cogito.Supervisor.Install.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Protocol.Tests/Cogito.Supervisor.Protocol.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Providers.Local.Tests/Cogito.Supervisor.Providers.Local.Tests.csproj" />

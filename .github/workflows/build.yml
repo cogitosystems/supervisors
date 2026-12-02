@@ -1,6 +1,7 @@
 # The build (feature 0004 R7): the same targets a developer runs, on x64 and natively on arm64. It holds no build logic
 # of its own (ADR-0003). A `*.*.*` tag on main also publishes the x64 job's inputs as a release of the tag's name, for
-# the releases repository to compose, sign and publish (feature 0012 R2, ADR-0014).
+# the releases repository to compose, sign and publish (feature 0012 R2, ADR-0014), and pushes each container variant's
+# image to GHCR (feature 0008 R4, ADR-0021). On Linux the test target builds and tests the test variant's image.
 name: build
 
 on:
@@ -107,3 +108,41 @@ jobs:
           case $TAG in *-*) prerelease=true ;; esac
           gh release create "$TAG" inputs/* --verify-tag --title "$TAG" --prerelease="$prerelease" \
             --notes "The supervisors' builds at $TAG ($GITHUB_SHA), unsigned: the inputs the releases repository composes, signs and publishes (ADR-0014)."
+
+  # Each container variant's image, linux/amd64 and linux/arm64 in one manifest, pushed to GHCR as
+  # ghcr.io/<owner>/supervisor-<variant>:<tag> (feature 0008 R4, ADR-0021). The build program lists the container
+  # variants; while it lists none, this pushes nothing and says so. The test variant's image is built and tested by both
+  # jobs' test target, and never pushed.
+  images:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: [x64, arm64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # MinVer reads the version from the tags
+
+      - name: The tag is on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$TAG is not on main: only a tag on main pushes images."; exit 1; }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      # a builder that builds both platforms into one manifest; nothing is emulated, since the image only copies files
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - run: ./build.sh images-push

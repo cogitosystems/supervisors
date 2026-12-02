@@ -23,6 +23,9 @@ Outside Development it also needs `--key-source <source>`: see [The store key](#
 
 On its first run it asks for a connection key, which an owner of an organization, or a person for themselves,
 gets by adding a supervisor on the account's Supervisors page, in a new environment or one the account has; `--key <key>` gives it one without asking, and replaces one it already holds.
+`Connection:InitialKey` (`Connection__InitialKey` in the environment) gives it one only while it holds none, and is
+ignored once it does: for a runtime that starts it with the same settings every time, as a container's does (ADR-0023,
+[deploy/container/](../../deploy/container/README.md)). `--key` wins over it.
 The key, the supervisor's private key and its logs (`logs/supervisor-YYYYMMDD.log`, kept for 14 days) stay in the
 data folder, so later runs need nothing but `--data` and the key source, and each supervisor on one machine needs a
 folder of its own. Its connection settings bind from the configuration section `Connection` (it was `Platform` before cogito2 ADR-0261): the heartbeat interval,

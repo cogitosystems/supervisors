@@ -26,7 +26,7 @@ is done.
 | `409` with no problem type | It hasn't enrolled the identity it signed with. | Enrol ([enrolment-and-presence.md](enrolment-and-presence.md)), then ask again. |
 | `403` | Refused ([refusals.md](refusals.md)). | Exit `3` or `5`, or wait. |
 | `404` | No supervisor has that id. | Stop. |
-| `400`, `401` | The point, the signature or the clock was refused. | Stop. |
+| `400`, `401` | The point, the signature or the clock was refused. | Stop; one that waits (`--on-refusal wait`) logs it and asks again after its refusal retry, since its identity may be one the platform never enrolled, as after its data folder was lost. |
 | `5xx`, no answer | | Try again, backing off. |
 
 A supervisor asks at every start, before its store opens. With no key it can't start, and exits `2`

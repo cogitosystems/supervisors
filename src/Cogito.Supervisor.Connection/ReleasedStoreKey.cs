@@ -24,7 +24,8 @@ public sealed class RefusedStoreKeyException(string message, int exitCode) : Sto
 /// A refusal stops the host with the beat's exit codes (ADR-0334): 3 for one that can be undone, 5 for one for good, and 4
 /// for a supervisor in an environment of another kind. Under <see cref="OnRefusal.Wait"/> (ADR-0333) a refusal is logged
 /// instead and asked about again after the refusal retry, before the host is built; one for good is never asked about
-/// again. A platform that cannot be reached is tried for <see cref="DefaultRetry"/> and then
+/// again. So, unattended, are a connection key the platform refuses at enrolment and a request for the key it rejects, as
+/// a node whose data folder was lost meets them (ADR-0023): exiting would only have its runtime start it again. A platform that cannot be reached is tried for <see cref="DefaultRetry"/> and then
 /// exit code 2, after which a service manager starts the node again.
 /// </para>
 /// <para>
@@ -202,8 +203,20 @@ public sealed class ReleasedStoreKey : IStoreKeySource, IDisposable
                 case ReleaseOutcome.NotFound:
                     throw new StoreKeyException($"{nodeId} is unknown to the platform at {connection.PlatformBaseUrl}; give it a new connection key with --key.");
 
-                case ReleaseOutcome.Rejected:
+                case ReleaseOutcome.Rejected when onRefusal == OnRefusal.Exit:
                     throw new StoreKeyException($"The platform refused the request for the store key of {nodeId}: its signature or this machine's clock is wrong.");
+
+                case ReleaseOutcome.Rejected:
+                    // Unattended, as a container whose volume was lost, and with it the identity the platform enrolled
+                    // (ADR-0023): the platform can't tell a new identity from a bad signature. It waits for a person, as
+                    // a refused supervisor does, rather than exit for its runtime to start it again and again.
+                    logger.LogError(
+                        "The platform refused the request for the store key of {NodeId}: this identity isn't the one it enrolled (was its data folder lost?), or this machine's clock is wrong. Give it a new connection key with --key. It asks again in {Retry}.",
+                        nodeId,
+                        waitFor);
+                    await Task.Delay(waitFor, clock, cancellationToken);
+                    giveUpAt = clock.GetUtcNow() + patience;
+                    continue;
             }
 
             // unreachable, or enrolment could not reach it: try again until the time is up
@@ -241,8 +254,17 @@ public sealed class ReleasedStoreKey : IStoreKeySource, IDisposable
         }
         catch (EnrollmentException exception)
         {
-            throw new StoreKeyException(
-                $"{connection.NodeId} could not enrol: its connection key was refused, used already or has expired. Give it a new one with --key.", exception);
+            var message = $"{connection.NodeId} could not enrol: its connection key was refused, used already or has expired. Give it a new one with --key.";
+            if (onRefusal == OnRefusal.Exit)
+            {
+                throw new StoreKeyException(message, exception);
+            }
+
+            // unattended, as a container whose volume was lost and whose initial key is spent (ADR-0023): it waits for a
+            // person, as a refused supervisor does, rather than exit for its runtime to start it again and again
+            logger.LogError("{Message} It asks again in {Retry}.", message, refusedRetry);
+            await Task.Delay(refusedRetry, clock, cancellationToken);
+            return null;
         }
         catch (HttpRequestException)
         {
@@ -327,7 +349,7 @@ public sealed class ReleasedStoreKey : IStoreKeySource, IDisposable
 
         saved?.Identity.Dispose();
         this.Connection = this.given ?? this.ask() ?? throw new StoreKeyException(
-            "The key source cogito2 has no connection key: run it once interactively, or pass its key with --key <key>.");
+            "The key source cogito2 has no connection key: run it once interactively, pass its key with --key <key>, or set Connection:InitialKey.");
         this.Identity = IdentityKey.Create();
         return true;
     }

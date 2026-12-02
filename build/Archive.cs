@@ -7,7 +7,10 @@ using System.Text.Json.Nodes;
 
 namespace Build;
 
-/// <summary>A variant (ADR-0009): its name, as its archive is named, and its executable project under <c>src/</c>.</summary>
+/// <summary>
+/// A variant (ADR-0009): its name, as its archive or image is named, and the folder of its executable project, from the
+/// repository's root.
+/// </summary>
 internal sealed record Variant(string Name, string Project);
 
 /// <summary>
@@ -23,7 +26,7 @@ internal static class Archive
     public const string Program = "cogito-supervisor";
 
     /// <summary>The variants, each a provider with an executable project of its own (ADR-0009).</summary>
-    public static readonly Variant[] Variants = [new("local", "Cogito.Supervisor.Local")];
+    public static readonly Variant[] Variants = [new("local", "src/Cogito.Supervisor.Local")];
 
     public static readonly string[] Rids = ["linux-x64", "linux-arm64"];
 
@@ -46,21 +49,13 @@ internal static class Archive
 
     public static async Task BuildAsync(string root, string artifacts)
     {
-        var (commit, _) = await SimpleExec.Command.ReadAsync("git", ["rev-parse", "HEAD"], workingDirectory: root);
-        commit = commit.Trim();
+        var commit = await CommitAsync(root);
         foreach (var variant in Variants)
         {
             var version = VersionOf(root, variant);
             foreach (var rid in Rids)
             {
-                var output = Path.Join(artifacts, "publish", variant.Name, rid);
-                if (Directory.Exists(output))
-                {
-                    Directory.Delete(output, recursive: true);
-                }
-
-                var project = Path.Join(root, "src", variant.Project, variant.Project + ".csproj");
-                await SimpleExec.Command.RunAsync("dotnet", ["publish", project, "-c", "Release", "-r", rid, "-o", output]);
+                var output = await PublishAsync(root, artifacts, variant, rid);
 
                 await File.WriteAllTextAsync(Path.Join(output, InputsFile), InputsOf(variant, version, rid, commit));
 
@@ -69,6 +64,31 @@ internal static class Archive
                 Console.WriteLine($"Supervisor archive {archive}: SHA-256 {Sha256Of(archive)}");
             }
         }
+    }
+
+    /// <summary>
+    /// Publishes <paramref name="variant"/> for <paramref name="rid"/> into <c>artifacts/publish/&lt;variant&gt;/&lt;rid&gt;</c>
+    /// with its project's own publish settings (self-contained, one file), answering the folder: the one step that makes
+    /// a variant's executable, whether an archive or an image carries it (ADR-0022).
+    /// </summary>
+    public static async Task<string> PublishAsync(string root, string artifacts, Variant variant, string rid)
+    {
+        var output = Path.Join(artifacts, "publish", variant.Name, rid);
+        if (Directory.Exists(output))
+        {
+            Directory.Delete(output, recursive: true);
+        }
+
+        var project = Path.Join(root, variant.Project, Path.GetFileName(variant.Project) + ".csproj");
+        await SimpleExec.Command.RunAsync("dotnet", ["publish", project, "-c", "Release", "-r", rid, "-o", output]);
+        return output;
+    }
+
+    /// <summary>The commit built.</summary>
+    public static async Task<string> CommitAsync(string root)
+    {
+        var (commit, _) = await SimpleExec.Command.ReadAsync("git", ["rev-parse", "HEAD"], workingDirectory: root);
+        return commit.Trim();
     }
 
     /// <summary>
@@ -86,12 +106,13 @@ internal static class Archive
         }.ToJsonString(new JsonSerializerOptions { WriteIndented = true, NewLine = "\n" }) + "\n";
 
     /// <summary>The version of the variant the target build built: MinVer's, from this repository's tags.</summary>
-    public static string VersionOf(string root, Variant variant)
+    /// <param name="rid">The runtime identifier it was published for, whose build is read instead; none for the target build's.</param>
+    public static string VersionOf(string root, Variant variant, string? rid = null)
     {
-        var assembly = Path.Join(root, "src", variant.Project, "bin", "Release", "net10.0", Program + ".dll");
+        var assembly = Path.Join(root, variant.Project, "bin", "Release", "net10.0", rid ?? string.Empty, Program + ".dll");
         if (!File.Exists(assembly))
         {
-            throw new BuildException($"{assembly} is not built: the archive's version is read off the Release build (the target build).");
+            throw new BuildException($"{assembly} is not built: the version is read off the Release build (the target build, or the publish).");
         }
 
         var version = FileVersionInfo.GetVersionInfo(assembly).ProductVersion

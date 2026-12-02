@@ -28,7 +28,7 @@
   <ItemGroup>
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>Variant</_Parameter1>
-      <_Parameter2>$(MSBuildThisFileDirectory)../Cogito.Supervisor.EndToEnd.Variant/bin/$(Configuration)/$(TargetFramework)/Cogito.Supervisor.EndToEnd.Variant.dll</_Parameter2>
+      <_Parameter2>$(MSBuildThisFileDirectory)../Cogito.Supervisor.EndToEnd.Variant/bin/$(Configuration)/$(TargetFramework)/cogito-supervisor.dll</_Parameter2>
     </AssemblyAttribute>
   </ItemGroup>
 

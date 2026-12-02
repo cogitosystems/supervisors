@@ -257,6 +257,65 @@ public sealed class ReleasedStoreKeyTests : IDisposable
         await Assert.That(await reading.WaitAsync(Eventually.Deadline)).IsEquivalentTo(this.platform.StoreKey);
     }
 
+    // Under --on-refusal wait a connection key the platform refuses at enrolment, a spent initial key on a new volume
+    // (ADR-0023), is waited on and asked about again after the retry, rather than exited on; given a key it takes, the
+    // node carries on.
+    [Test]
+    public async Task UnderWaitAKeyThePlatformRefusesIsAskedAboutAgainAfterTheRetry()
+    {
+        var clock = new WatchedClock();
+        using var source = new ReleasedStoreKey(
+            Connector.Gateway, Key("a-spent-token"), () => null, this.logger, () => this.platform, clock, onRefusal: OnRefusal.Wait, refusedRetry: TimeSpan.FromHours(1));
+
+        var reading = Task.Run(() => source.Read(this.folder));
+        await Until(() => this.platform.Enrolments >= 1, "the first enrolment");
+        await clock.AdvanceWhenWaitingAsync(1, TimeSpan.FromMinutes(59));
+
+        await Assert.That(this.platform.Enrolments).IsEqualTo(1);
+        await Assert.That(reading.IsCompleted).IsFalse();
+        await Assert.That(this.logger.Messages).Contains(message => message.Contains("used already") && message.Contains("asks again"));
+
+        // the platform takes the token from now on, as if the key had been issued again
+        this.platform.Token = "a-spent-token";
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        await Assert.That(await reading.WaitAsync(Eventually.Deadline)).IsEquivalentTo(this.platform.StoreKey);
+        await Assert.That(this.platform.Enrolments).IsEqualTo(2);
+        await Assert.That(File.Exists(IdentityFile.PathIn(this.folder))).IsTrue();
+    }
+
+    // Under --on-refusal wait a node whose data folder was lost, so whose new identity isn't the one the platform
+    // enrolled, is rejected asking for its key, and waits and asks again rather than exit (ADR-0023).
+    [Test]
+    public async Task UnderWaitARejectedRequestForTheKeyIsAskedAgainAfterTheRetry()
+    {
+        using (var first = this.Source(Key()))
+        {
+            first.Read(this.folder);
+        }
+
+        // the identity its new data folder makes, which the platform never enrolled
+        var releases = this.platform.Releases;
+        var clock = new WatchedClock();
+        using var identity = IdentityKey.Create();
+        using var stop = new CancellationTokenSource();
+        var releasing = ReleasedStoreKey.ReleaseAsync(
+            Connector.Gateway, Key(), identity, this.logger, () => this.platform, clock, cancellationToken: stop.Token, onRefusal: OnRefusal.Wait, refusedRetry: TimeSpan.FromHours(1));
+
+        await clock.AdvanceWhenWaitingAsync(1, TimeSpan.FromMinutes(59));
+        await Assert.That(this.platform.Releases).IsEqualTo(releases + 1);
+        await Assert.That(releasing.IsCompleted).IsFalse();
+        await Assert.That(this.logger.Messages).Contains(message => message.Contains("data folder lost") && message.Contains("asks again"));
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await Until(() => clock.Timers >= 2, "the second wait");
+        await Assert.That(this.platform.Releases).IsEqualTo(releases + 2);
+        await Assert.That(releasing.IsCompleted).IsFalse();
+
+        await stop.CancelAsync();
+        await Assert.That(async () => await releasing).Throws<OperationCanceledException>();
+    }
+
     // Under --on-refusal wait a refusal for good is not asked about again.
     [Test]
     public async Task UnderWaitARefusalForGoodAtTheStartAsksNoMore()

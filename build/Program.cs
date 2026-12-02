@@ -7,6 +7,15 @@ var root = Repository.Root();
 var solution = Path.Join(root, "Supervisors.slnx");
 var artifacts = Path.Join(root, "artifacts");
 
+// `--variant <project>`, the container variant the target image builds (feature 0008 R3), is the build program's
+// option, not Bullseye's
+string? variant = null;
+if (Array.IndexOf(args, "--variant") is var at and >= 0)
+{
+    variant = at + 1 < args.Length ? args[at + 1] : null;
+    args = [.. args[..at], .. args[Math.Min(at + 2, args.Length)..]];
+}
+
 Target(
     "build",
     "Builds every project in Release.",
@@ -14,9 +23,17 @@ Target(
 
 Target(
     "test",
-    "Runs every test project, writing their reports to artifacts/test-results.",
+    "Runs every test project, writing their reports to artifacts/test-results; on Linux, it first builds the test variant's image, which the image tests run.",
     dependsOn: ["build"],
-    () => RunAsync("dotnet", ["test", "--solution", solution, "-c", "Release", "--no-build", "--results-directory", Path.Join(artifacts, "test-results"), "--report-trx"]));
+    async () =>
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            await Image.BuildAsync(root, artifacts, Image.TestVariant);
+        }
+
+        await RunAsync("dotnet", ["test", "--solution", solution, "-c", "Release", "--no-build", "--results-directory", Path.Join(artifacts, "test-results"), "--report-trx"]);
+    });
 
 Target(
     "archive",
@@ -35,6 +52,16 @@ Target(
     "Runs each variant's archive for this machine with no key source, and expects it to refuse with exit code 2.",
     dependsOn: ["archive"],
     () => Smoke.RunAsync(root, artifacts));
+
+Target(
+    "image",
+    "Builds a container variant's image for this machine and loads it as supervisor-<variant>:<version>: --variant <project>.",
+    () => Image.BuildAsync(root, artifacts, Image.Named(variant)));
+
+Target(
+    "images-push",
+    "Builds each container variant's image for linux/amd64 and linux/arm64 and pushes it to ghcr.io; with none, pushes nothing.",
+    () => Image.PushAsync(root, artifacts));
 
 Target(
     "standalone",
