@@ -1,0 +1,103 @@
+using System.Diagnostics;
+using System.Formats.Tar;
+using System.IO.Compression;
+using System.Security.Cryptography;
+
+namespace Build;
+
+/// <summary>
+/// The supervisor archives (feature 0004 R4): per runtime identifier, <c>supervisor-&lt;version&gt;-&lt;rid&gt;.tar.gz</c>
+/// holding <c>Supervisor.Host</c> (self-contained, one file), <c>appsettings.json</c> and <c>supervisor.sh</c>, the
+/// programs <c>0755</c> and the settings <c>0644</c>, every entry root's, whatever file system the build ran on. No
+/// Setup (feature 0004 D6).
+/// </summary>
+internal static class Archive
+{
+    public const string Program = "Supervisor.Host";
+
+    public static readonly string[] Rids = ["linux-x64", "linux-arm64"];
+
+    private const UnixFileMode Runnable =
+        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+        | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
+        | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+
+    private const UnixFileMode Readable = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
+
+    // each file of an archive, and whether it is a program
+    private static readonly (string Name, bool Program)[] Files = [(Program, true), ("appsettings.json", false), ("supervisor.sh", true)];
+
+    public static string PathOf(string artifacts, string version, string rid) =>
+        Path.Join(artifacts, "archives", $"supervisor-{version}-{rid}.tar.gz");
+
+    public static async Task BuildAsync(string root, string artifacts)
+    {
+        var version = VersionOf(root);
+        foreach (var rid in Rids)
+        {
+            var output = Path.Join(artifacts, "publish", rid);
+            if (Directory.Exists(output))
+            {
+                Directory.Delete(output, recursive: true);
+            }
+
+            await SimpleExec.Command.RunAsync(
+                "dotnet",
+                ["publish", Path.Join(root, "src", Program, Program + ".csproj"), "-c", "Release", "-r", rid, "-o", output]);
+
+            var archive = PathOf(artifacts, version, rid);
+            await PackAsync(output, archive);
+            Console.WriteLine($"Supervisor archive {archive}: SHA-256 {Sha256Of(archive)}");
+        }
+    }
+
+    /// <summary>The version of the supervisor the target build built: MinVer's, from this repository's tags.</summary>
+    public static string VersionOf(string root)
+    {
+        var assembly = Path.Join(root, "src", Program, "bin", "Release", "net10.0", Program + ".dll");
+        if (!File.Exists(assembly))
+        {
+            throw new BuildException($"{assembly} is not built: the archive's version is read off the Release build (the target build).");
+        }
+
+        var version = FileVersionInfo.GetVersionInfo(assembly).ProductVersion
+            ?? throw new BuildException($"{assembly} has no informational version.");
+        return version.Split('+')[0];
+    }
+
+    private static async Task PackAsync(string folder, string archive)
+    {
+        var time = DateTimeOffset.UtcNow;
+        Directory.CreateDirectory(Path.GetDirectoryName(archive)!);
+        await using var output = File.Create(archive);
+        await using var gzip = new GZipStream(output, CompressionLevel.Optimal);
+        await using var tar = new TarWriter(gzip, TarEntryFormat.Pax, leaveOpen: false);
+
+        foreach (var (name, program) in Files)
+        {
+            var path = Path.Join(folder, name);
+            if (!File.Exists(path))
+            {
+                throw new BuildException($"{folder} holds no {name}: the publish did not write it.");
+            }
+
+            await using var contents = File.OpenRead(path);
+            await tar.WriteEntryAsync(new PaxTarEntry(TarEntryType.RegularFile, name)
+            {
+                Mode = program ? Runnable : Readable,
+                ModificationTime = time,
+                Uid = 0,
+                Gid = 0,
+                UserName = "root",
+                GroupName = "root",
+                DataStream = contents,
+            });
+        }
+    }
+
+    private static string Sha256Of(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexStringLower(SHA256.HashData(stream));
+    }
+}

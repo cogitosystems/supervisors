@@ -1,0 +1,67 @@
+# The build (feature 0004 R7): the same targets a developer runs, on x64 and natively on arm64. It holds no build logic
+# of its own (ADR-0003).
+name: build
+
+on:
+  push:
+    branches: [main, wip]
+  pull_request:
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  x64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # MinVer reads the version from the tags
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      # the private feed's token, for Cogito.Extensions.Secrets until #1 removes it, is read by restore alone
+      - run: ./build.sh
+        env:
+          NuGetPackageSourceCredentials_cogitosystems: Username=${{ vars.NUGET_AUTH_ACTOR }};Password=${{ secrets.NUGET_AUTH_TOKEN }}
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: archives
+          path: artifacts/archives/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-x64
+          path: artifacts/test-results/
+
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - run: ./build.sh test smoke
+        env:
+          NuGetPackageSourceCredentials_cogitosystems: Username=${{ vars.NUGET_AUTH_ACTOR }};Password=${{ secrets.NUGET_AUTH_TOKEN }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-arm64
+          path: artifacts/test-results/
