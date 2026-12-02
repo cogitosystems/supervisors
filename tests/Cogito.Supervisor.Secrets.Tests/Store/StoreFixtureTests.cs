@@ -2,8 +2,8 @@ namespace Cogito.Supervisor.Secrets.Tests;
 
 /// <summary>
 /// The copied store opens what the package wrote (feature 0001, R3; ADR-0004): <c>Fixtures/secrets.dat</c> was written
-/// by <c>Cogito.Extensions.Secrets</c> 0.10.0 with a supervisor's four entries, under the test key in
-/// <c>Fixtures/secrets.key</c>, which guards nothing else.
+/// by the package the store was copied from, at the commit its headers name (0.10.0), with a supervisor's four entries,
+/// under the test key in <c>Fixtures/secrets.key</c>, which guards nothing else.
 /// </summary>
 public sealed class StoreFixtureTests : DataFolderTest
 {

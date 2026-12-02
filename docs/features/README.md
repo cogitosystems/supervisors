@@ -11,7 +11,7 @@ order they're refined in.
 
 | # | Feature | Status | Issue |
 |---|---------|--------|-------|
-| [0001](0001-the-supervisors-depend-only-on-public-libraries.md) | The supervisors depend only on public libraries | Ready | [#1](https://github.com/cogitosystems/supervisors/issues/1) |
+| [0001](0001-the-supervisors-depend-only-on-public-libraries.md) | The supervisors depend only on public libraries | Complete | [#1](https://github.com/cogitosystems/supervisors/issues/1) |
 | [0002](0002-the-supervisor-protocol-is-published-and-versioned.md) | The supervisor protocol is published and versioned | Ready | [#2](https://github.com/cogitosystems/supervisors/issues/2) |
 | [0003](0003-providers-register-at-one-seam.md) | Providers register at one seam a fork can extend | Ready | [#3](https://github.com/cogitosystems/supervisors/issues/3) |
 | [0004](0004-the-supervisors-are-built-and-tested-here.md) | The supervisors are built and tested here (the move) | Complete | [#4](https://github.com/cogitosystems/supervisors/issues/4) |

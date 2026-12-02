@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #1 |
 | ADRs   | ADR-0004, ADR-0005, ADR-0006, ADR-0007 |
 
@@ -296,7 +296,7 @@ No code (ADR-0001, ADR-0005). One process change in cogito2, as a non-developmen
 | Delete the repository variable `NUGET_AUTH_ACTOR` and secret `NUGET_AUTH_TOKEN` | Owner | After implementation |
 | cogito2's bundle-key rotation names this repository's `BundleKeys.cs` | Owner | Pending |
 | The epic (#11) says `Cogito.Extensions.Secrets` is the one `extensions` library made public (ADR-0004) | At link-back | Pending |
-| Record the `extensions` and cogito2 commits copied from | Implementer | At implementation |
+| Record the `extensions` and cogito2 commits copied from | Implementer | Done: cogitosystems/extensions@073cbdd (0.10.0), cogitosystems/cogito2@54d2323 |
 
 ## Open Questions
 
@@ -328,6 +328,16 @@ Walked 2026-12-02 with the owner.
 | Observability | Met | Unchanged |
 | Failure modes | Met | Wrong key, a store already open, a tampered or unknown-key bundle: each refused with a stated reason |
 | Non-development tasks | Met | Non-Development Tasks |
+
+## Implementation Notes
+
+- **The host's program keeps its name.** `Cogito.Supervisor.Host` sets `AssemblyName` `Supervisor.Host`, so the
+  archive, `supervisor.sh` and installed systemd units are unchanged (Compatibility: the command line is). Feature
+  0003 renames the program once, to `cogito-supervisor`.
+- **The bundle check's surface.** `IBundleVerifier.Verify(folder)` returns the id of the key that signed, where Setup
+  logged it. `BundleLayout` leaves `Current` and `SetupLocation` behind, and `Checksums` leaves `Matches`: they serve
+  only the running Setup and its staging.
+- **Single writer** is tested in one process: the lock is the OS's, on the file, whichever process holds it.
 
 ## References
 
