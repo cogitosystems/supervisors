@@ -19,3 +19,6 @@ The fixed points a supervisor design is argued against. A spec that breaks one s
    or test infrastructure. What it needs, it holds; the platform is reached only through the published protocol, and
    Setup only through a released bundle. Exceptions are temporary, named, and have an issue that removes them (today:
    `Cogito.Extensions.Secrets` from the private feed, removed by #1).
+8. **As simple as it can be.** No argument, option, setting or abstraction unless it's strictly necessary. Nothing is
+   kept only for compatibility when a reinstall will do, and a choice the variant or the environment already makes is
+   not asked again.
