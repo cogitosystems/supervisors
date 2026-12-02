@@ -306,7 +306,7 @@ Walked 2026-12-02 with the owner.
     one.
   - `--variant <project>` is taken out of the arguments before Bullseye's. It must name a project in
     `Image.ContainerVariants` (empty) or `Image.TestVariant` (`echo-test`); the variant's name makes the tag.
-  - `image` reports the image's size. The test variant's is 93 MB on x64 (chiseled `runtime-deps` and one file).
+  - `image` reports the image's size. The test variant's (chiseled `runtime-deps` and one file) was 93 MB on x64 under Docker Desktop. In CI it was 41 MB on x64 and 99 MB on arm64: engines report sizes differently.
 - **The test variant is named as variants are.** It's `cogito-supervisor`, self-contained and single-file when published
   for a rid, as `local`'s project is, so a fork's container variant needs nothing else. The end-to-end suite's path to it
   changed with its name.
