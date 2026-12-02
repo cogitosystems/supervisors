@@ -18,5 +18,5 @@ order they're refined in.
 | [0005](0005-the-supervisors-are-tested-end-to-end-without-cogito2s-source.md) | The supervisors are tested end to end without cogito2's source | Complete | [#5](https://github.com/cogitosystems/supervisors/issues/5) |
 | [0007](0007-supervisors-take-their-bundle-from-the-assignment.md) | Supervisors take their bundle from the assignment | Ready | [#7](https://github.com/cogitosystems/supervisors/issues/7) |
 | [0008](0008-a-public-supervisor-image-runs-unattended.md) | A public supervisor image runs unattended | Ready | [#8](https://github.com/cogitosystems/supervisors/issues/8) |
-| [0012](0012-official-supervisors-are-released-by-the-releases-repository.md) | Official supervisors are released by the releases repository (with #14's label) | Ready | [#12](https://github.com/cogitosystems/supervisors/issues/12), [#14](https://github.com/cogitosystems/supervisors/issues/14) |
+| [0012](0012-official-supervisors-are-released-by-the-releases-repository.md) | Official supervisors are released by the releases repository (with #14's label) | Complete | [#12](https://github.com/cogitosystems/supervisors/issues/12), [#14](https://github.com/cogitosystems/supervisors/issues/14) |
 | 0013 | The supervisors repository is made public | Provisional | [#13](https://github.com/cogitosystems/supervisors/issues/13) |
