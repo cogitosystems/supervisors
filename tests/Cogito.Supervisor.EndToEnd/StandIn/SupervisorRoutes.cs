@@ -1,0 +1,136 @@
+using System.Buffers.Text;
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Cogito.Supervisor.Connection;
+using Cogito.Supervisor.Sealing;
+using Microsoft.AspNetCore.Http;
+
+namespace Cogito.Supervisor.EndToEnd.StandIn;
+
+/// <summary>The supervisor's routes beyond enrolment and presence: its work (work.md), its catalogue and its preflight.</summary>
+public sealed partial class StandInPlatform
+{
+    /// <summary>The environment and size every assignment is placed on: the variant's one environment, and its one size.</summary>
+    public const string Environment = "echo";
+
+    private readonly ConcurrentDictionary<string, StandInAssignment> assignments = new(StringComparer.Ordinal);
+    private int epochs;
+
+    private Answer? EnrolmentRefusal { get; set; }
+
+    /// <summary>A new connection key for its supervisor, as its owner is shown one when it is added.</summary>
+    public string IssueSupervisorKey() => this.Supervisor.IssueKey(this.Address);
+
+    /// <summary>Refuses every enrolment of its supervisor from now on, with a problem (refusals.md).</summary>
+    public void RefuseEnrolment(HttpStatusCode status, string type, string detail) =>
+        this.EnrolmentRefusal = new Answer(status, Problem(status, type, detail), Problem: true);
+
+    /// <summary>
+    /// Assigns <paramref name="harness"/> to its supervisor at a new epoch, replacing any live assignment of it, and says
+    /// <c>work</c> on its stream. The bundle is the one released for <paramref name="version"/>, if any.
+    /// </summary>
+    public StandInAssignment Assign(string harness, string action, string? version, int generation = 1, string run = "running")
+    {
+        var bundle = version is null ? null : this.ReleaseOf(version);
+        var assignment = new StandInAssignment(
+            harness, Interlocked.Increment(ref this.epochs), action, version, generation, run, bundle?.Address, bundle?.Sha256);
+        this.assignments[harness] = assignment;
+        this.Supervisor.Raise(EventNames.Work);
+        return assignment;
+    }
+
+    private Answer SupervisorRoute(StandInNode node, string route, string? harness, HttpRequest request, byte[] body) =>
+        route switch
+        {
+            "work" => this.Verified(node, route, Purposes.Work, request, body) ?? this.Work(),
+            "work/report" => this.Verified(node, route, Purposes.WorkReport, request, body)
+                ?? this.Checked(node, route, "work-report", body)
+                ?? this.Report(harness!, body),
+            "work/key" => this.Verified(node, route, Purposes.ConnectionKey, request, body)
+                ?? this.Checked(node, route, "connection-key-request", body)
+                ?? this.ReleaseConnectionKey(harness!, body),
+            "catalogue" => this.Verified(node, route, Purposes.Catalogue, request, body)
+                ?? this.Checked(node, route, "catalogue", body)
+                ?? new Answer(HttpStatusCode.NoContent),
+            "preflight" => this.Verified(node, route, Purposes.Preflight, request, body)
+                ?? this.Checked(node, route, "preflight-report", body)
+                ?? new Answer(HttpStatusCode.NoContent),
+            _ => new Answer(HttpStatusCode.NotFound),
+        };
+
+    private Answer Work()
+    {
+        var assignments = new JsonArray();
+        foreach (var assignment in this.assignments.Values.OrderBy(assignment => assignment.Epoch))
+        {
+            assignments.Add(new JsonObject
+            {
+                ["harness"] = assignment.Harness,
+                ["epoch"] = assignment.Epoch,
+                ["expires_at"] = DateTimeOffset.UtcNow.AddMinutes(10).ToString("O"),
+                ["action"] = assignment.Action,
+                ["keep_data"] = false,
+                ["version"] = assignment.Version,
+                ["target"] = new JsonObject { ["generation"] = assignment.Generation, ["run"] = assignment.Run },
+                ["runtime"] = "echo",
+                ["bundles"] = assignment.Address is null
+                    ? null
+                    : new JsonArray(new JsonObject { ["rid"] = EchoBundle.Rid, ["address"] = assignment.Address, ["sha256"] = assignment.Sha256 }),
+                ["environment"] = Environment,
+                ["size"] = Environment,
+            });
+        }
+
+        return new Answer(HttpStatusCode.OK, Own("work-assignments", new JsonObject { ["assignments"] = assignments }));
+    }
+
+    private Answer Report(string harness, byte[] body)
+    {
+        using var report = JsonDocument.Parse(body);
+        if (this.assignments.GetValueOrDefault(harness) is not { } assignment)
+        {
+            return new Answer(HttpStatusCode.NotFound);
+        }
+
+        if (assignment.Epoch != report.RootElement.GetProperty("epoch").GetInt32())
+        {
+            return AssignmentLost(assignment);
+        }
+
+        // the report that ends it ends it: work no longer answers it
+        if (report.RootElement.TryGetProperty("outcome", out var outcome) && outcome.ValueKind == JsonValueKind.String)
+        {
+            this.assignments.TryRemove(new KeyValuePair<string, StandInAssignment>(harness, assignment));
+        }
+
+        return new Answer(HttpStatusCode.NoContent);
+    }
+
+    private Answer ReleaseConnectionKey(string harness, byte[] body)
+    {
+        using var ask = JsonDocument.Parse(body);
+        if (this.assignments.GetValueOrDefault(harness) is not { } assignment)
+        {
+            return new Answer(HttpStatusCode.NotFound);
+        }
+
+        if (assignment.Epoch != ask.RootElement.GetProperty("epoch").GetInt32())
+        {
+            return AssignmentLost(assignment);
+        }
+
+        // asking issues a new key, and retires the identity the harness had (work.md)
+        var key = this.Harness(harness).IssueKey(this.Address);
+        var ephemeral = Base64Url.DecodeFromChars(ask.RootElement.GetProperty("ephemeral_key").GetString());
+        return Released(Hpke.Seal(ephemeral, SealingInfo.ConnectionKey(Tenant, Guid.ParseExact(harness, "N")), [], Encoding.UTF8.GetBytes(key)));
+    }
+
+    private static Answer AssignmentLost(StandInAssignment assignment) =>
+        new(
+            HttpStatusCode.Conflict,
+            Problem(HttpStatusCode.Conflict, ConnectionClient.AssignmentLostProblemType, $"Harness {assignment.Harness} is assigned at epoch {assignment.Epoch} now."),
+            Problem: true);
+}

@@ -1,0 +1,88 @@
+using TUnit.Core.Enums;
+
+namespace Cogito.Supervisor.EndToEnd;
+
+/// <summary>Work (work.md): a harness deployed that connects, and its plan followed, restarted and updated.</summary>
+[RunOn(OS.Linux)]
+public sealed class WorkTests : EndToEndTest
+{
+    [Test]
+    public async Task AHarnessDeployedIsAGatewayThatConnects()
+    {
+        this.Start();
+
+        var harness = await this.DeployAsync();
+
+        var phases = this.Platform.Reports(harness).Select(report => report.GetProperty("phase").GetString()).ToList();
+        await Assert.That(phases).Contains("provisioning");
+        await Assert.That(phases[^1]).IsEqualTo("started");
+        await Assert.That(this.SupervisorSent("work/key").Count(release => release.Taken)).IsEqualTo(1);
+        await Assert.That(this.GatewaySent(harness, "enroll").Count(enrolment => enrolment.Taken)).IsEqualTo(1);
+        await Assert.That(this.GatewayOf(harness)).IsNotNull();
+        await Assert.That(this.RuntimeOf(harness)).IsNotNull();
+    }
+
+    [Test]
+    public async Task ItFollowsThePlan()
+    {
+        this.Start();
+        var harness = await this.DeployAsync();
+        var gateway = this.GatewayOf(harness)!.Value;
+        var runtime = this.RuntimeOf(harness)!.Value;
+
+        // stopped: the gateway says goodbye, and its processes end
+        await this.DoneAsync(this.Platform.Assign(harness, "stop", EchoBundle.Version, run: "stopped"), "stopped");
+        await this.EventuallyAsync(() => this.GatewaySent(harness, "goodbye").Any(goodbye => goodbye.Taken), "the gateway's goodbye");
+        await Assert.That(Leftovers.RunsFrom(gateway, this.FolderOf(harness))).IsFalse();
+        await Assert.That(Leftovers.RunsFrom(runtime, this.FolderOf(harness))).IsFalse();
+
+        // running again: it beats again
+        var since = DateTimeOffset.UtcNow;
+        await this.DoneAsync(this.Platform.Assign(harness, "start", EchoBundle.Version), "started");
+        await this.BeatsAsync(since, harness);
+        gateway = this.GatewayOf(harness)!.Value;
+        runtime = this.RuntimeOf(harness)!.Value;
+
+        // no longer assigned: its processes end, and its folder is gone
+        await this.DoneAsync(this.Platform.Assign(harness, "remove", EchoBundle.Version, run: "absent"), "gone");
+        await Assert.That(Leftovers.RunsFrom(gateway, this.Harnesses)).IsFalse();
+        await Assert.That(Leftovers.RunsFrom(runtime, this.Harnesses)).IsFalse();
+        await Assert.That(Directory.Exists(this.FolderOf(harness))).IsFalse();
+    }
+
+    [Test]
+    public async Task ARestartIsANewProcess()
+    {
+        this.Start();
+        var harness = await this.DeployAsync();
+        var gateway = this.GatewayOf(harness)!.Value;
+
+        var since = DateTimeOffset.UtcNow;
+        await this.DoneAsync(this.Platform.Assign(harness, "restart", EchoBundle.Version, generation: 2), "started");
+
+        await this.BeatsAsync(since, harness);
+        var restarted = this.GatewayOf(harness);
+        await Assert.That(restarted).IsNotNull();
+        await Assert.That(restarted!.Value).IsNotEqualTo(gateway);
+        await Assert.That(Leftovers.RunsFrom(gateway, this.FolderOf(harness))).IsFalse();
+    }
+
+    [Test]
+    public async Task AnUpdateRunsTheNewVersionOnTheSameData()
+    {
+        this.Start();
+        var harness = await this.DeployAsync();
+
+        // 1.0.1 is echo 1.0.0's bundle at another address: what's checked is where it runs from
+        this.Platform.Release("1.0.1", await EchoBundle.PathAsync(), EchoBundle.Sha256);
+        var since = DateTimeOffset.UtcNow;
+        await this.DoneAsync(this.Platform.Assign(harness, "update", "1.0.1"), "started");
+
+        await this.BeatsAsync(since, harness);
+        var gateway = this.GatewayOf(harness);
+        await Assert.That(gateway).IsNotNull();
+        await Assert.That(Leftovers.ExecutableOf(gateway!.Value)).StartsWith(Path.Join(this.FolderOf(harness), "versions", "1.0.1") + "/");
+        await Assert.That(this.GatewaySent(harness, "enroll").Count(enrolment => enrolment.Taken)).IsEqualTo(1);
+        await Assert.That(this.SupervisorSent("work/key").Count(release => release.Taken)).IsEqualTo(1);
+    }
+}

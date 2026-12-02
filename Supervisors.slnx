@@ -13,6 +13,8 @@
   <Folder Name="/tests/">
     <Project Path="tests/Cogito.Supervisor.Bundles.Tests/Cogito.Supervisor.Bundles.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Connection.Tests/Cogito.Supervisor.Connection.Tests.csproj" />
+    <Project Path="tests/Cogito.Supervisor.EndToEnd/Cogito.Supervisor.EndToEnd.csproj" />
+    <Project Path="tests/Cogito.Supervisor.EndToEnd.Variant/Cogito.Supervisor.EndToEnd.Variant.csproj" />
     <Project Path="tests/Cogito.Supervisor.Sealing.Tests/Cogito.Supervisor.Sealing.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Secrets.Tests/Cogito.Supervisor.Secrets.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Host.Tests/Cogito.Supervisor.Host.Tests.csproj" />

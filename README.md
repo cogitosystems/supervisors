@@ -21,7 +21,7 @@ The code was imported from cogito2 (#4), and is being made ready to publish unde
 | `src/Cogito.Supervisor.Secrets`, `src/Cogito.Supervisor.Secrets.Azure` | the secret store and its key sources |
 | `src/Cogito.Supervisor.Bundles` | checking a harness bundle's signature and checksums, as Setup does |
 | `protocol/` | the supervisor protocol: its pages, JSON Schemas, samples and test vectors |
-| `tests/` | their unit tests; `Cogito.Supervisor.Protocol.Tests` checks the client against `protocol/` |
+| `tests/` | their unit tests; `Cogito.Supervisor.Protocol.Tests` checks the client against `protocol/`; `Cogito.Supervisor.EndToEnd` runs the supervisor end to end against a stand-in platform (below) |
 | `build/` | the build program |
 
 ## Building
@@ -37,7 +37,7 @@ comes from nuget.org, so restore needs no token. Then:
 | Target | What it does |
 |---|---|
 | `build` | builds every project in Release |
-| `test` | runs every test project; the reports go to `artifacts/test-results` |
+| `test` | runs every test project; the reports go to `artifacts/test-results`. On Linux this includes the end-to-end suite, which downloads the published echo harness once into `artifacts/echo/` |
 | `archive` | writes `artifacts/archives/supervisor-<variant>-<version>-<rid>.tar.gz` for each variant (`local`) on `linux-x64` and `linux-arm64`, logging each one's SHA-256 |
 | `smoke` | on Linux, runs each variant's archive for this machine with no key source, and expects it to refuse with exit code 2 |
 | `standalone` | fails if a project references or imports anything outside the repository, or restores a package from a source other than nuget.org |
@@ -45,6 +45,15 @@ comes from nuget.org, so restore needs no token. Then:
 The version comes from this repository's tags (MinVer, from `0.1`). Nothing built here is released yet (#12).
 
 CI (`.github/workflows/build.yml`) runs `./build.sh` on x64 and `./build.sh test smoke` natively on arm64.
+
+## Testing end to end
+
+`tests/Cogito.Supervisor.EndToEnd` (ADR-0013) runs the supervisor as a process against a stand-in platform: an
+in-process server speaking `protocol/`, which checks every body against its schema and every signature, and which the
+tests drive. The supervisor is `tests/Cogito.Supervisor.EndToEnd.Variant`, a variant whose provider `echo-test` runs the
+published echo harness (cogito2's gateway and echo runtime) as processes of its own, so the gateways it deploys connect
+to the stand-in too. It needs no login and no secret, only one download of the echo bundle, and runs on Linux; on
+Windows its tests are skipped. The test variant is never archived.
 
 ## Adding a provider
 
