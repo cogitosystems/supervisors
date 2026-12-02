@@ -1,0 +1,29 @@
+using Microsoft.Extensions.Configuration;
+
+namespace Cogito.Supervisor.Providers;
+
+/// <summary>
+/// A provider, as the host asks it everything it needs before and around <see cref="IHarnessProvider"/> (ADR-0008): its
+/// kind, the command-line switches it reads, whether its catalogue is this machine, checking its options, and building
+/// it. A variant gives the host one (ADR-0009); the host names no provider.
+/// </summary>
+public abstract class ProviderRegistration
+{
+    /// <summary>The provider's kind, which its <see cref="IHarnessProvider.Kind"/> reports.</summary>
+    public abstract string Kind { get; }
+
+    /// <summary>The command-line switches it reads, each mapped to its configuration key: <c>--releases</c> to <c>Releases</c>.</summary>
+    public virtual IReadOnlyDictionary<string, string> Switches { get; } = new Dictionary<string, string>();
+
+    /// <summary>Whether it is bound to this machine, which is then its catalogue's one environment (ADR-0459).</summary>
+    public virtual bool MachineBound => false;
+
+    /// <summary>Checks its options before any store opens.</summary>
+    /// <exception cref="ProviderOptionsException">They are not ones it can run with; the message says why, to a person.</exception>
+    public virtual void Validate(IConfiguration configuration)
+    {
+    }
+
+    /// <summary>Builds the provider: for <c>check</c> before the host exists, and for the run.</summary>
+    public abstract IHarnessProvider Create(ProviderContext context);
+}

@@ -5,17 +5,22 @@ using System.Security.Cryptography;
 
 namespace Build;
 
+/// <summary>A variant (ADR-0009): its name, as its archive is named, and its executable project under <c>src/</c>.</summary>
+internal sealed record Variant(string Name, string Project);
+
 /// <summary>
-/// The supervisor archives (feature 0004 R4): per runtime identifier, <c>supervisor-&lt;version&gt;-&lt;rid&gt;.tar.gz</c>
-/// holding <c>Supervisor.Host</c> (self-contained, one file), <c>appsettings.json</c> and <c>supervisor.sh</c>, the
-/// programs <c>0755</c> and the settings <c>0644</c>, every entry root's, whatever file system the build ran on. No
-/// Setup (feature 0004 D6).
+/// The supervisor archives (feature 0004 R4, feature 0003 R5): per variant and runtime identifier,
+/// <c>supervisor-&lt;variant&gt;-&lt;version&gt;-&lt;rid&gt;.tar.gz</c> holding <c>cogito-supervisor</c> (self-contained,
+/// one file), <c>appsettings.json</c> and <c>supervisor.sh</c>, the programs <c>0755</c> and the settings <c>0644</c>,
+/// every entry root's, whatever file system the build ran on. No Setup (feature 0004 D6).
 /// </summary>
 internal static class Archive
 {
-    public const string Program = "Supervisor.Host";
+    /// <summary>Every variant's binary (feature 0003 D4).</summary>
+    public const string Program = "cogito-supervisor";
 
-    private const string Project = "Cogito.Supervisor.Host";
+    /// <summary>The variants, each a provider with an executable project of its own (ADR-0009).</summary>
+    public static readonly Variant[] Variants = [new("local", "Cogito.Supervisor.Local")];
 
     public static readonly string[] Rids = ["linux-x64", "linux-arm64"];
 
@@ -29,34 +34,36 @@ internal static class Archive
     // each file of an archive, and whether it is a program
     private static readonly (string Name, bool Program)[] Files = [(Program, true), ("appsettings.json", false), ("supervisor.sh", true)];
 
-    public static string PathOf(string artifacts, string version, string rid) =>
-        Path.Join(artifacts, "archives", $"supervisor-{version}-{rid}.tar.gz");
+    public static string PathOf(string artifacts, Variant variant, string version, string rid) =>
+        Path.Join(artifacts, "archives", $"supervisor-{variant.Name}-{version}-{rid}.tar.gz");
 
     public static async Task BuildAsync(string root, string artifacts)
     {
-        var version = VersionOf(root);
-        foreach (var rid in Rids)
+        foreach (var variant in Variants)
         {
-            var output = Path.Join(artifacts, "publish", rid);
-            if (Directory.Exists(output))
+            var version = VersionOf(root, variant);
+            foreach (var rid in Rids)
             {
-                Directory.Delete(output, recursive: true);
+                var output = Path.Join(artifacts, "publish", variant.Name, rid);
+                if (Directory.Exists(output))
+                {
+                    Directory.Delete(output, recursive: true);
+                }
+
+                var project = Path.Join(root, "src", variant.Project, variant.Project + ".csproj");
+                await SimpleExec.Command.RunAsync("dotnet", ["publish", project, "-c", "Release", "-r", rid, "-o", output]);
+
+                var archive = PathOf(artifacts, variant, version, rid);
+                await PackAsync(output, archive);
+                Console.WriteLine($"Supervisor archive {archive}: SHA-256 {Sha256Of(archive)}");
             }
-
-            await SimpleExec.Command.RunAsync(
-                "dotnet",
-                ["publish", Path.Join(root, "src", Project, Project + ".csproj"), "-c", "Release", "-r", rid, "-o", output]);
-
-            var archive = PathOf(artifacts, version, rid);
-            await PackAsync(output, archive);
-            Console.WriteLine($"Supervisor archive {archive}: SHA-256 {Sha256Of(archive)}");
         }
     }
 
-    /// <summary>The version of the supervisor the target build built: MinVer's, from this repository's tags.</summary>
-    public static string VersionOf(string root)
+    /// <summary>The version of the variant the target build built: MinVer's, from this repository's tags.</summary>
+    public static string VersionOf(string root, Variant variant)
     {
-        var assembly = Path.Join(root, "src", Project, "bin", "Release", "net10.0", Program + ".dll");
+        var assembly = Path.Join(root, "src", variant.Project, "bin", "Release", "net10.0", Program + ".dll");
         if (!File.Exists(assembly))
         {
             throw new BuildException($"{assembly} is not built: the archive's version is read off the Release build (the target build).");

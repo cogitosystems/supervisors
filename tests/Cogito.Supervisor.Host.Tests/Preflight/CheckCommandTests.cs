@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Cogito.Supervisor.Host.Preflight;
+using Cogito.Supervisor.Host.Tests.Fakes;
 using Cogito.Supervisor.Connection.Tests;
 using Cogito.Supervisor.Secrets;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -7,7 +8,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Cogito.Supervisor.Host.Tests.Preflight;
 
 /// <summary>
-/// <c>Supervisor.Host check</c> (feature 0169, R9; ADR-0332): it opens the store, runs the preflight, prints every check
+/// <c>cogito-supervisor check</c> (feature 0169, R9; ADR-0332): it opens the store, runs the preflight, prints every check
 /// and exits 0, or 6 when a check failed, or 2 for a store key that does not open the store; it neither enrols nor reports.
 /// </summary>
 public sealed class CheckCommandTests : IDisposable
@@ -63,56 +64,15 @@ public sealed class CheckCommandTests : IDisposable
         await Assert.That(output.ToString()).DoesNotContain("failed ");
     }
 
-    // Only local is built here: any other provider, process among them, is unknown, and nothing is checked or sent.
-    [Test]
-    public async Task AProviderThatIsNotLocalIsUnknownAndSendsNothing()
-    {
-        var (exitCode, output) = this.Check("--provider", "process");
-
-        await Assert.That(exitCode).IsEqualTo(Program.NoProvider);
-        await Assert.That(output).Contains("There is no provider 'process': the providers are local.");
-        await Assert.That(this.platform.Paths).IsEmpty();
-    }
-
-    // The provider local, the default, on a machine where it cannot run: here, with no launcher (feature 0171, R7). Its
-    // releases are a folder, so that nothing is asked of the network.
-    [Test]
-    public async Task TheLocalProviderWithoutItsLauncherExitsSixSayingSo()
-    {
-        var (exitCode, output) = this.Check("--releases", this.folder);
-
-        await Assert.That(exitCode).IsEqualTo(CheckCommand.Failed);
-        await Assert.That(output).Contains("  failed  setup: ");
-        await Assert.That(output).Contains("  passed  releases: ");
-        await Assert.That(output).DoesNotContain("  failed  provider: ");
-    }
-
     [Test]
     public async Task AStoreKeyThatIsNotOneExitsWithTwo()
     {
         var output = new StringWriter();
-        var exitCode = Program.Run(
+        var exitCode = FakeRegistration.Run(
             ["check", "--environment", "Production", "--data", this.Data, "--key-source", "configuration", "--StoreKey", "certainly-not-one"],
             output);
 
-        await Assert.That(exitCode).IsEqualTo(Program.NoStoreKey);
+        await Assert.That(exitCode).IsEqualTo(SupervisorProgram.NoStoreKey);
         await Assert.That(output.ToString()).DoesNotContain("certainly-not-one");
-    }
-
-    private (int ExitCode, string Output) Check(params string[] args)
-    {
-        var output = new StringWriter();
-        var exitCode = Program.Run(
-            [
-                "check",
-                "--environment", "Production",
-                "--data", this.Data,
-                "--key-source", "configuration",
-                "--StoreKey", this.key,
-                "--Connection:PlatformBaseUrl", this.server.Address.AbsoluteUri,
-                .. args,
-            ],
-            output);
-        return (exitCode, output.ToString());
     }
 }

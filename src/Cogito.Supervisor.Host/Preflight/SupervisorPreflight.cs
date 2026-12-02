@@ -1,5 +1,4 @@
 using Cogito.Supervisor.Host.Catalogue;
-using Cogito.Supervisor.Host.Providers;
 using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Host.Preflight;

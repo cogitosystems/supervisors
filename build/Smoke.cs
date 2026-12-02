@@ -6,8 +6,8 @@ using SimpleExec;
 namespace Build;
 
 /// <summary>
-/// The smoke run (feature 0004 R5): this machine's archive is extracted, and its supervisor, given a data folder and no
-/// key source, must refuse with exit code 2 within a minute, which proves it starts on this machine.
+/// The smoke run (feature 0004 R5): each variant's archive for this machine is extracted, and its supervisor, given a
+/// data folder and no key source, must refuse with exit code 2 within a minute, which proves it starts on this machine.
 /// </summary>
 internal static class Smoke
 {
@@ -17,14 +17,22 @@ internal static class Smoke
 
     public static async Task RunAsync(string root, string artifacts)
     {
+        foreach (var variant in Archive.Variants)
+        {
+            await RunAsync(root, artifacts, variant);
+        }
+    }
+
+    private static async Task RunAsync(string root, string artifacts, Variant variant)
+    {
         var rid = ThisMachine();
-        var archive = Archive.PathOf(artifacts, Archive.VersionOf(root), rid);
+        var archive = Archive.PathOf(artifacts, variant, Archive.VersionOf(root, variant), rid);
         if (!File.Exists(archive))
         {
             throw new BuildException($"There is no {archive}: the target archive writes it.");
         }
 
-        var work = Path.Join(artifacts, "smoke");
+        var work = Path.Join(artifacts, "smoke", variant.Name);
         if (Directory.Exists(work))
         {
             Directory.Delete(work, recursive: true);
@@ -67,15 +75,15 @@ internal static class Smoke
         }
         catch (OperationCanceledException)
         {
-            throw new BuildException($"The supervisor on {rid} did not exit within {Limit.TotalSeconds} s with no key source.");
+            throw new BuildException($"The {variant.Name} supervisor on {rid} did not exit within {Limit.TotalSeconds} s with no key source.");
         }
 
         if (exitCode != NoKeySource)
         {
-            throw new BuildException($"The supervisor on {rid} exited {exitCode} with no key source, not {NoKeySource}:\n{output}{error}");
+            throw new BuildException($"The {variant.Name} supervisor on {rid} exited {exitCode} with no key source, not {NoKeySource}:\n{output}{error}");
         }
 
-        Console.WriteLine($"The supervisor on {rid} started and refused with exit code {exitCode}: no key source.");
+        Console.WriteLine($"The {variant.Name} supervisor on {rid} started and refused with exit code {exitCode}: no key source.");
     }
 
     private static bool IsSetting(string name) =>

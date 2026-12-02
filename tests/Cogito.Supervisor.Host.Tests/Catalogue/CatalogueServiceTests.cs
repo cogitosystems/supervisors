@@ -1,6 +1,7 @@
 using System.Net;
 using Cogito.Supervisor.Host.Catalogue;
 using Cogito.Supervisor.Host.Preflight;
+using Cogito.Supervisor.Host.Tests.Fakes;
 using Cogito.Supervisor.Host.Tests.Preflight;
 using Cogito.Supervisor.Connection;
 using Cogito.Supervisor.Connection.Tests;
@@ -81,12 +82,12 @@ public sealed class CatalogueServiceTests : IAsyncDisposable
 
     // Scenario: A misconfigured catalogue stops the supervisor.
     [Test]
-    public async Task ALocalSupervisorConfiguredWithAListOfEnvironmentsExitsWithTwo()
+    public async Task AMachineBoundSupervisorConfiguredWithAListOfEnvironmentsExitsWithTwo()
     {
         var output = new StringWriter();
 
-        var exitCode = Program.Run(
-            ["--environment", "Production", "--data", this.folder, "--provider", "local", "--Catalogue:Environments:0:Key", "fsn1"],
+        var exitCode = FakeRegistration.Run(
+            ["--environment", "Production", "--data", this.folder, "--Catalogue:Environments:0:Key", "fsn1"],
             output);
 
         await Assert.That(exitCode).IsEqualTo(2);

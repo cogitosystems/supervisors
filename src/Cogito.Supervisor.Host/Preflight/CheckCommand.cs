@@ -1,4 +1,3 @@
-using Cogito.Supervisor.Host.Providers;
 using Cogito.Supervisor.Connection;
 using Cogito.Supervisor.Secrets;
 using Microsoft.Extensions.Logging;
@@ -6,12 +5,12 @@ using Microsoft.Extensions.Logging;
 namespace Cogito.Supervisor.Host.Preflight;
 
 /// <summary>
-/// <c>Supervisor.Host check --data &lt;folder&gt; --key-source &lt;source&gt; [--provider …]</c> (R9,
+/// <c>cogito-supervisor check --data &lt;folder&gt; --key-source &lt;source&gt;</c> (R9,
 /// ADR-0332): opens the store, runs the preflight, prints every check and exits <see cref="Passed"/> when none failed or
 /// <see cref="Failed"/> when one did. It starts no host, neither enrols nor reports, and changes nothing. Handed off by
-/// <see cref="Program"/> before any host is built, as <c>install</c> is.
+/// <see cref="SupervisorProgram"/> before any host is built.
 /// </summary>
-internal static class CheckCommand
+public static class CheckCommand
 {
     public const string Verb = "check";
 
@@ -21,12 +20,12 @@ internal static class CheckCommand
     /// <summary>The exit code when a check failed; <c>check</c>'s alone, the running host never exits with it.</summary>
     public const int Failed = 6;
 
-    public static bool Handles(string[] args) => args.Length > 0 && args[0] == Verb;
+    internal static bool Handles(string[] args) => args.Length > 0 && args[0] == Verb;
 
     /// <param name="source">The store key's source, already settled.</param>
     /// <param name="released">The key source <c>cogito2</c>, whose identity and connection live beside the store, or none.</param>
     /// <param name="configuredPlatform">The platform's address as configuration gives it, ahead of the saved connection's.</param>
-    public static async Task<int> RunAsync(
+    internal static async Task<int> RunAsync(
         IStoreKeySource source,
         ReleasedStoreKey? released,
         string dataDirectory,
@@ -44,12 +43,12 @@ internal static class CheckCommand
         catch (StoreKeyException exception)
         {
             output.WriteLine(exception.Message);
-            return exception is RefusedStoreKeyException refused ? refused.ExitCode : Program.NoStoreKey;
+            return exception is RefusedStoreKeyException refused ? refused.ExitCode : SupervisorProgram.NoStoreKey;
         }
 
         using (store)
         {
-            var connection = released?.Connection ?? SavedConnection.LoadOrSave(null, store.Get, store.Set, Program.ConnectionPrefix);
+            var connection = released?.Connection ?? SavedConnection.LoadOrSave(null, store.Get, store.Set, SupervisorProgram.ConnectionPrefix);
             var platform = !string.IsNullOrWhiteSpace(configuredPlatform) && Uri.TryCreate(configuredPlatform, UriKind.Absolute, out var configured)
                 ? configured
                 : connection?.PlatformBaseUrl;
@@ -59,7 +58,7 @@ internal static class CheckCommand
                 provider,
                 dataDirectory,
                 () => platform,
-                () => Program.IdentityOf(store, released),
+                () => SupervisorProgram.IdentityOf(store, released),
                 new PreflightMachine(),
                 http,
                 TimeProvider.System,

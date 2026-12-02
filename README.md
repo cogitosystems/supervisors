@@ -3,7 +3,7 @@
 Supervisors for the Cogito² platform, used to manage harness deployments. A supervisor enrols with the platform, holds
 its signed event stream, and carries out each harness's work through its **provider**; today the one provider is
 `local`, which runs the machine's own harness under systemd. How the supervisor runs, installs and is configured is in
-[src/Cogito.Supervisor.Host/README.md](src/Cogito.Supervisor.Host/README.md).
+[src/Cogito.Supervisor.Local/README.md](src/Cogito.Supervisor.Local/README.md).
 
 The code was imported from cogito2 (#4), and is being made ready to publish under MIT: the epic is
 [#11](https://github.com/cogitosystems/supervisors/issues/11), and [docs/](docs/README.md) holds its specs and decisions.
@@ -12,8 +12,10 @@ The code was imported from cogito2 (#4), and is being made ready to publish unde
 
 | Folder | What it holds |
 |---|---|
-| `src/Cogito.Supervisor.Host` | the supervisor (its program is `Supervisor.Host`) |
-| `src/Cogito.Supervisor.Providers` | what a provider implements, and the decisions Setup is driven by |
+| `src/Cogito.Supervisor.Host` | the supervisor, as a library a variant runs with its one provider |
+| `src/Cogito.Supervisor.Providers` | what a provider implements and registers, and the decisions Setup is driven by |
+| `src/Cogito.Supervisor.Providers.Local` | the provider `local`, and its install as a systemd service |
+| `src/Cogito.Supervisor.Local` | `local`'s variant: its `Main`, settings and `supervisor.sh`; its program is `cogito-supervisor` |
 | `src/Cogito.Supervisor.Connection`, `src/Cogito.Supervisor.Sealing` | connecting to the platform, and sealing what it sends |
 | `src/Cogito.Supervisor.Secrets`, `src/Cogito.Supervisor.Secrets.Azure` | the secret store and its key sources |
 | `src/Cogito.Supervisor.Bundles` | checking a harness bundle's signature and checksums, as Setup does |
@@ -34,10 +36,19 @@ comes from nuget.org, so restore needs no token. Then:
 |---|---|
 | `build` | builds every project in Release |
 | `test` | runs every test project; the reports go to `artifacts/test-results` |
-| `archive` | writes `artifacts/archives/supervisor-<version>-<rid>.tar.gz` for `linux-x64` and `linux-arm64`, logging each one's SHA-256 |
-| `smoke` | on Linux, runs this machine's archive with no key source, and expects it to refuse with exit code 2 |
+| `archive` | writes `artifacts/archives/supervisor-<variant>-<version>-<rid>.tar.gz` for each variant (`local`) on `linux-x64` and `linux-arm64`, logging each one's SHA-256 |
+| `smoke` | on Linux, runs each variant's archive for this machine with no key source, and expects it to refuse with exit code 2 |
 | `standalone` | fails if a project references or imports anything outside the repository, or restores a package from a source other than nuget.org |
 
 The version comes from this repository's tags (MinVer, from `0.1`). Nothing built here is released yet (#12).
 
 CI (`.github/workflows/build.yml`) runs `./build.sh` on x64 and `./build.sh test smoke` natively on arm64.
+
+## Adding a provider
+
+Each provider is a **variant** (ADR-0009): a library holding its `IHarnessProvider` and a `ProviderRegistration`
+(its kind, its command-line switches, whether it is bound to this machine, checking its options, building it), and a
+thin executable whose `Main` calls `SupervisorProgram.Run(args, <registration>, Console.Out)`. The host names no
+provider and asks the registration for everything (ADR-0008), so a fork adds a provider as two projects of its own and
+edits no code here: it lists them in `Supervisors.slnx`, to be built and tested, and its variant in `build/Archive.cs`,
+to be archived. `local` is the example: `src/Cogito.Supervisor.Providers.Local` and `src/Cogito.Supervisor.Local`.

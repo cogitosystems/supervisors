@@ -1,7 +1,6 @@
 using System.Net;
 using Cogito.Supervisor.Host.Catalogue;
 using Cogito.Supervisor.Host.Preflight;
-using Cogito.Supervisor.Host.Providers;
 using Cogito.Supervisor.Host.Work;
 using Cogito.Supervisor.Connection;
 using Cogito.Supervisor.Connection.Tests;

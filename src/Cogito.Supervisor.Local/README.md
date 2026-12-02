@@ -1,0 +1,355 @@
+# Supervisor
+
+`cogito-supervisor`, the supervisor's `local` variant: a .NET Generic Host that runs as a **supervisor**: it enrols
+with the control plane, then heartbeats to stay present.
+
+Structurally this mirrors the harness's gateway, and both hold a copy of the same client library (cogito2
+ADR-0261; here `Cogito.Supervisor.Connection`) for identity, enrollment and heartbeat. The difference is not cosmetic: on the control-plane side a supervisor is a
+**separate principal over its own id space**, with its own records, repository and endpoints. A harness credential
+cannot act on a supervisor.
+
+See cogito2 feature 0006, cogito2 ADR-0008 and cogito2 ADR-0014 before changing how either enrols.
+
+Source is under `src/`, its tests under `tests/`: this executable, `Cogito.Supervisor.Local`, is a `Main` that runs the
+host library `Cogito.Supervisor.Host` with the provider `local` from `Cogito.Supervisor.Providers.Local`, and dispatches
+`install` and `uninstall` to it (feature 0003); the providers' shared abstractions, their registration and the decisions
+Setup is driven by are in `Cogito.Supervisor.Providers` (cogito2 ADR-0471, cogito2 ADR-0474).
+
+```bash
+dotnet run --project src/Cogito.Supervisor.Local -- --data <folder>
+```
+
+Outside Development it also needs `--key-source <source>`: see [The store key](#the-store-key).
+
+On its first run it asks for a connection key, which an owner of an organization, or a person for themselves,
+gets by adding a supervisor on the account's Supervisors page, in a new environment or one the account has; `--key <key>` gives it one without asking, and replaces one it already holds.
+The key, the supervisor's private key and its logs (`logs/supervisor-YYYYMMDD.log`, kept for 14 days) stay in the
+data folder, so later runs need nothing but `--data` and the key source, and each supervisor on one machine needs a
+folder of its own. Its connection settings bind from the configuration section `Connection` (it was `Platform` before cogito2 ADR-0261): the heartbeat interval,
+and `Connection:Key`, which `--key` sets.
+
+## Its work: deploying harnesses
+
+The platform decides what each harness should be, and gives each harness's work to one supervisor of its
+environment (cogito2 feature 0008, cogito2 ADR-0300):
+the supervisor holds a signed event stream (`GET /supervisors/{id}/events`), reads its assignments on `ready` and on
+each `work`, carries out each one through its **provider**, and reports each phase and how it ended. It decides
+nothing of its own: an assignment it loses (`409`, `urn:cogito2:supervisor:assignment-lost`) it stops acting on.
+
+Its provider is its variant's (ADR-0009): this one's is `local`, the machine's one harness, installed and run under
+systemd by Setup from the released bundle of its version, through the launcher (below). The provider is the kind it
+reports when it enrols, which its environment adopts (cogito2 ADR-0305). A variant takes no `--provider`.
+
+### The provider `local`
+
+With `local` (cogito2 feature 0171), the machine holds one harness (cogito2 ADR-0281), set up by Setup, the program released with every
+harness version (cogito2's `gateway/README.md`, *Setting up a machine*). The supervisor reaches root only by running the
+**launcher**, `/usr/local/sbin/cogito-gateway-setup`, with `sudo -n`, through the one sudoers rule its install writes
+(cogito2 ADR-0340). Every
+action first runs the launcher's `status`, which says what the machine holds (the version installed, whether it is
+connected and as which harness, whether the gateway runs; cogito2 ADR-0343),
+and decides each step from that, so each is safe to repeat:
+
+| Action | The machine | What it runs |
+|---|---|---|
+| deploy | runs the harness at the version | nothing |
+| deploy | is connected as the harness (its kept data, or an older version) | the bundle; `install --bundle` or `upgrade --bundle` |
+| deploy | is not connected | the bundle; the harness's connection key; `install --bundle <b> --key -`, the key on standard input |
+| deploy | is connected as another harness, or one Setup cannot name | `purge` (its kept data is lost, until cogitosystems/cogito2#174), then as *not connected* |
+| update | holds the harness | the bundle unless it is at the version; `upgrade --bundle`; `start` or `stop` |
+| restart, stop, start | holds the harness | that target |
+| remove | holds the harness | `uninstall` (keeping its data) or `purge` |
+| remove | holds none of it | nothing |
+
+A disabled harness is installed and then stopped. An action for a harness the machine does not hold fails, naming what
+it holds. The connection key is fetched only for a machine that is not connected (a fetch is a new key, cogito2 ADR-0298), and
+reaches the launcher's standard input alone. One action runs at a time.
+
+**Bundles** (cogito2 ADR-0342).
+The version is the one the platform's owner made current (cogito2 spec 0007): with none, a deploy fails saying so. The bundle is
+`{releases}/download/{v}/gateway-{v}-{rid}.tar.gz`, `{releases}` being `--releases` (configuration `Releases`), by
+default `https://github.com/cogitosystems/releases/releases`, and `{rid}` this machine's (`linux-x64` or
+`linux-arm64`). A download goes to `<data>/bundles/` and is deleted once installed. `--releases <folder>` reads
+`<folder>/gateway-{v}-{rid}.tar.gz` instead, for a machine offline or bundles already downloaded. The supervisor checks
+nothing in a bundle: the launcher checks its signature before anything in it runs (cogito2 ADR-0282).
+
+Its preflight has two checks: `setup` (`sudo -n` runs the launcher's `check`, which passes) and `releases` (the
+address answers within 10 s, or the folder is there).
+
+An environment of kind `local` is **one machine** (cogito2 ADR-0339):
+the first supervisor to enrol with that kind holds it, a second supervisor is refused when it is added and when it
+enrols (`409`, problem type `urn:cogito2:supervisor:machine-taken`; it prints the platform's words and exits **4**),
+and a `local` environment holds one harness (a second is refused, and an environment holding two cannot become `local`:
+`urn:cogito2:supervisor:too-many-harnesses`). Each Pi, VM or desktop is its own environment. Deleting the supervisor
+frees the machine, and one added in its place deploys the harness afresh.
+
+
+## The store key
+
+The supervisor keeps its secrets (its private key and its saved connection) in an encrypted file, `secrets.dat` in
+its data folder. The file is opened with a **store key**, 32 random bytes, and the supervisor must be told where
+that key comes from: `--key-source <source>` (or the configuration value `KeySource`, so a container can set it as
+an environment variable). There is no default and nothing is detected
+(cogito2 ADR-0263): a supervisor that
+guessed, and found nothing, would make a new, empty store.
+
+| `--key-source` | The key is | For |
+|---|---|---|
+| `systemd` | the systemd credential `store-key` (`$CREDENTIALS_DIRECTORY/store-key`), which the unit loads with `LoadCredentialEncrypted=` | Linux, as a service: [Installing on Linux](#installing-on-linux) sets it up |
+| `dpapi` | made on the first start and kept as `secrets.key` in the data folder, protected by DPAPI for the current Windows user | Windows, for development |
+| `keyvault` | an Azure Key Vault secret, named with `--key-source-uri`, read as the workload identity | a container or VM in [Azure](#azure) |
+| `configuration` | the configuration value `StoreKey`, the base64 of 32 bytes | development (user secrets), and orchestrators that inject secrets as environment variables |
+| `cogito2` | held by Cogito² and released to the supervisor at every start | a host with nothing to seal a key with: [A weak host](#a-weak-host) |
+
+No source keeps the key in plaintext on disk, and it is never logged or printed. With no source named, no key, or a
+key that does not open the store, the supervisor does not start: it says why, naming the source, and exits with
+code **2**. It logs the source it used at each start.
+
+A supervisor is throwaway: if its store key is lost, delete the supervisor on the Supervisors page and add it again.
+
+`EncryptionKey`, which held the key before, is no longer read; a supervisor that still has it set says so in its log.
+
+### A weak host
+
+A Raspberry Pi without a TPM, a bare container or a VM with no cloud identity has nothing to seal a key with. The
+platform makes a store key for every supervisor when it is added, and holds it
+(cogito2 ADR-0276); on such a host
+the supervisor asks for it at **every start**, exactly as a gateway does, so disabling or deleting the supervisor
+stops its next start. Nobody reads or sets a supervisor's key.
+
+```bash
+cogito-supervisor --data <folder> --key-source cogito2 --key <connection key>     # the first start
+cogito-supervisor --data <folder> --key-source cogito2                            # every start after
+```
+
+- The request is signed with the supervisor's identity key, and the answer is sealed to a key made for that request
+  (cogito2 ADR-0270).
+  Because the key must be asked for before the store can open, the identity key and the connection live **beside**
+  the store, in `<data>/identity.json` (`0600`), not in it. That file is the one exception to *no plaintext secrets at
+  rest*: an identity key protected only by file permissions
+  (cogito2 ADR-0266). The supervisor warns of it
+  at every start.
+- It cannot start while the platform is unreachable: it tries for a minute, then stops with exit code 2, and its
+  service manager starts it again. A refusal stops it with the heartbeat's exit codes: 3 refused until allowed, 4 another
+  kind, 5 refused for good (see [Kind, and being refused](#kind-and-being-refused)).
+- On a host that can seal, nothing changes: `supervisor.sh install` seals a key the supervisor makes, and the key the
+  platform holds for it goes unused.
+
+### Development
+
+`appsettings.Development.json` names the source `configuration`, so `dotnet run` needs only a key in the user-secrets
+store `cogito-supervisor-host`:
+
+```powershell
+$key = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+dotnet user-secrets set StoreKey $key --id cogito-supervisor-host
+```
+
+On Windows there is also nothing to set up at all with DPAPI:
+
+```powershell
+cogito-supervisor --data .\sv --key-source dpapi
+```
+
+The first start writes `.\sv\secrets.key`, which only the Windows account that made it, on that machine, can open:
+the folder copied to another account or machine opens nothing (exit code 2). It will not make a new key for a folder
+that already holds a `secrets.dat` and no `secrets.key`. On any other system `dpapi` is refused.
+
+### Archives
+
+`./build.sh archive`, at the root of this repository, writes a **supervisor archive** for `linux-x64` and `linux-arm64`,
+`artifacts/archives/supervisor-local-<version>-<rid>.tar.gz`: the supervisor as one self-contained file (the machine needs no
+.NET), its `appsettings.json` and `supervisor.sh`, both programs executable. Nothing built here is released yet (#12).
+An archive carries no Setup yet (#7), so installing from it refuses until it does; extract it where a
+service can read it:
+
+```bash
+sudo mkdir -p /opt/cogito/supervisor
+sudo tar -xzf supervisor-local-<version>-<rid>.tar.gz -C /opt/cogito/supervisor --no-same-owner
+```
+
+### Installing on Linux
+
+On a Linux machine with systemd 250 or later, the supervisor installs itself as a service
+(cogito2 ADR-0264). Put its folder where a service can
+read it (not under `/home` or `/root`; `/opt/cogito/supervisor`, say), add a supervisor in the web app, and run:
+
+```bash
+cd /opt/cogito/supervisor
+sudo ./supervisor.sh install --data /var/lib/cogito/supervisor --key <connection key>
+```
+
+A folder built by hand rather than extracted from a supervisor archive needs `chmod +x supervisor.sh cogito-supervisor`
+first.
+
+Without `--key` it asks for the connection key. `--releases <address|folder>` is passed into the unit. It first refuses (exit 2, nothing written) a machine without `sudo`, `visudo` or
+`/etc/sudoers.d`, or a folder without the archive's `setup/Cogito2.Gateway.Setup`. As root it:
+
+1. creates the system user `cogito-supervisor`;
+2. makes a store key, opens the store in the data folder with it and saves the connection there;
+3. seals the key with `systemd-creds` to `/etc/credstore.encrypted/cogito-supervisor-store-key`, with the machine's
+   TPM where there is one;
+4. places the launcher `/usr/local/sbin/cogito-gateway-setup` (root's, `0755`) from `setup/`, **only when
+   there is none**, since one there was placed by an installed version, which outranks the archive; and writes
+   `/etc/sudoers.d/cogito-supervisor` (`0440`), checked with `visudo -cf` before it is moved into place, holding the one
+   rule `cogito-supervisor ALL=(root) NOPASSWD: /usr/local/sbin/cogito-gateway-setup`: the supervisor's user may run
+   that one root-owned program, which runs only root-owned versions staged from signed bundles, and nothing else;
+5. writes `/etc/systemd/system/cogito-supervisor.service`, which runs the supervisor as that user with
+   `--key-source systemd` and its `--releases`, if given, confined to its data folder, and not restarted on the exit codes that
+   need a person (`RestartPreventExitStatus=2 3 4 5`). It leaves out `NoNewPrivileges` and
+   `ProtectSystem`, which would stop `sudo` and Setup
+   (cogito2 ADR-0341); it keeps
+   its own user, `ProtectHome`, `PrivateTmp` and `ReadWritePaths`. `systemd-analyze security` scores it lower than
+   a unit with them, deliberately;
+6. gives the data folder to that user alone;
+7. runs its [preflight](#its-preflight) as the service would (`systemd-run` as that user, with the sealed key and its
+   options) and prints it, before the service starts and takes the store's lock (cogitosystems/cogito2#169): a failed check is printed and
+   does not fail the install. Its `setup` line says whether sudo runs the launcher;
+8. enables and starts the service.
+
+It then says whether the TPM was used. The key is in no file, argument, unit or environment variable in plaintext.
+
+- **Your own store key.** `--store-key -` reads the key (the base64 of 32 bytes) from standard input, so that it is
+  in no shell history and no process list: `… | sudo ./supervisor.sh install --data … --key … --store-key -`. It is
+  how you install over a data folder you kept: an existing `secrets.dat` is opened only by the key it was made
+  with, and install refuses any other.
+- **Several on one machine.** Give each a `--name` (lower-case letters, digits and hyphens) and a folder of its own:
+  `--name edge-2` makes `cogito-edge-2.service`, the user `cogito-edge-2` and its own credential.
+- **Already installed.** Install refuses a name that has a unit or credential; uninstall it first.
+
+```bash
+sudo ./supervisor.sh uninstall [--name <name>] [--delete-data]
+```
+
+stops and disables the service and deletes its unit and its sealed key. The data folder is kept unless
+`--delete-data` is given; without the key it opens nothing, so keep it only if you hold the key yourself. A `local`
+supervisor's sudoers rule goes too, and the launcher with it unless a gateway is installed
+(`/etc/cogito/gateway/setup.json`), whose own Setup owns the launcher from then on. The gateway is never touched:
+`sudo cogito-gateway-setup uninstall` or `purge` removes it.
+
+#### Machines without a TPM
+
+Without a TPM (most Raspberry Pis, many virtual machines) `systemd-creds` seals the key with a secret kept on the
+same disk, and install says so. That stops a casual reader, not someone who has the disk. Such a machine is a
+*weak host* (cogito2 ADR-0266); for those,
+Cogito² will hold the key and release it at each start (cogitosystems/cogito2#167).
+
+### Azure
+
+A container has no systemd and no TPM; its anchor is its managed identity. Keep the key in a Key Vault of your own
+(cogito2 ADR-0265):
+
+```bash
+cogito-supervisor --data /data --key-source keyvault --key-source-uri https://<vault>.vault.azure.net/secrets/<name>
+```
+
+(or the environment variables `KeySource` and `KeySourceUri`). The supervisor signs in with
+`DefaultAzureCredential`: the managed identity in Azure, your Azure CLI sign-in on your own machine, and never an
+interactive prompt. You make the vault and grant the identity a role on it; the supervisor creates no vaults and
+assigns no roles. Either:
+
+- grant **Key Vault Secrets Officer**, and on its first start, with no store yet, the supervisor makes a key and
+  creates the secret; or
+- create the secret yourself, its value the base64 of 32 random bytes, and grant **Key Vault Secrets User**.
+
+The secret is read at every start, and nothing is kept beside `secrets.dat`: the volume alone opens nothing, and
+the vault alone holds no secrets. So a start needs the vault: if Key Vault or the identity cannot be reached, or the
+secret is missing while a store exists, the supervisor exits with code 2, naming the vault and the secret. Anyone
+who can read the secret can open the store.
+
+## Its preflight
+
+Before it is given work, a supervisor checks it has what it needs (cogito2 feature 0169,
+cogito2 ADR-0329).
+Each check reads, or writes a probe it deletes at once, and changes nothing:
+
+| Check | Passed | Warning | Failed |
+|---|---|---|---|
+| `platform` | `GET {platform}/health` answers `200` within 10 s | | unreachable, timed out or another answer |
+| `secret-store` | the store reads back the identity key (or holds none before its first connection) | | the read throws, or no key once it has connected |
+| `disk` | 5 GiB or more free on the data folder's volume | under 5 GiB | under 1 GiB |
+| `data-folder` | `<data>/harnesses` exists or is made, and a probe file is made and deleted there | | either fails |
+| `setup` (`local`) | `sudo -n` runs the launcher's `check`, which passes | | not Linux x64 or arm64, no launcher, sudo refuses it, or its `check` fails (its failing lines are in the message) |
+| `releases` (`local`) | `HEAD` on `--releases` answers below `500` within 10 s, or the folder is there | | otherwise |
+| `catalogue` | every size its configuration lists is one of the provider's types in its environment | | a configured size's type is not the provider's there (each is named) |
+
+Each check is bounded at 10 s; one that hangs or throws is failed with why. It runs **when it starts**, before it
+connects, and prints every check that did not pass (`  failed  setup: …`); it starts regardless. Once
+connected it runs and reports them to the platform every 15 minutes (`Preflight:Every`), when an owner presses
+*Check now*, and after an action it reports failed. The platform gives no work to a connected supervisor whose latest
+preflight has a failed check, and shows it **not ready** with its checks; a warning is shown and excludes nothing.
+
+`check` runs the preflight alone, with the settings it runs with, and starts nothing:
+
+```bash
+cogito-supervisor check --data <folder> --key-source <source> [--releases <address|folder>]
+```
+
+It prints every check and exits **0** when none failed, **6** when one did, or **2** when the store does not open. It
+neither enrols nor reports. A running supervisor holds its store, so stop it first, or press *Check now* in the web app.
+
+## Its catalogue: the environments and sizes it deploys into
+
+A supervisor is added to its account alone, and **its configuration declares the environments it deploys into**
+(cogito2 feature 0244, cogito2 ADR-0459 to cogito2 ADR-0462). Once it has enrolled it reports its **catalogue**, `POST /supervisors/{id}/catalogue`
+(signed for `cogito2-catalogue`), at every start and again whenever what it composes changes (it compares at every
+preflight run), retrying with the preflight's backoff. The platform joins it to the environment of its account, its
+kind and each key it declares, making any there is not, and takes it out of any it no longer declares.
+
+The section `Catalogue` says what it declares, and a configuration that is not a catalogue prints why and exits **2**:
+
+| Provider | Configuration | Declares |
+|---|---|---|
+| `local` (machine-bound) | `Catalogue:Environment` (optional, a slug; `default` when none) | one environment, its machine, offering one size, `default`, the machine as it is: its logical processors, memory, the data folder's volume total and free, architecture and operating system |
+| a cloud provider (cogitosystems/cogito2#173) | `Catalogue:Environments`: `[{ Key, DisplayName, Tier, Sizes: [{ Key, DisplayName, Tier, Type, Default }] }]` | each environment listed, offering the listed sizes whose provider `Type` it has there, or every type it has when none are listed |
+
+Keys are slugs (`[a-z0-9][a-z0-9-]{0,62}`). A machine-bound provider given `Environments`, a cloud one given none, a
+key repeated, or two sizes marked `Default` in one environment, is a configuration error. A size's specification is
+the provider's, never typed. An environment's default size is the one marked `Default`, else the first listed, else
+the smallest by vCPU, then memory, then disk. A harness made with no size named is made at it, and keeps the size it
+was made at for good; an assignment names the environment's key and the harness's size.
+
+**A second machine of one account names its own key**: two machine-bound supervisors of an account declaring the same
+key are one machine, and the second is refused (`409` `urn:cogito2:supervisor:machine-taken`, logged as an error):
+set `Catalogue:Environment` (for example `pi-2`) and start it again. A machine that replaces one, with the same
+configuration, takes over its environment and harnesses once the old supervisor is deleted.
+
+## Kind, and being refused
+
+When it enrols it reports the provider it runs harnesses on, `local`, which is the **kind** of every environment it
+declares (cogito2 ADR-0254, cogito2 ADR-0459). It is machine-bound: an environment of it is the first supervisor's machine (cogito2 ADR-0339).
+
+The platform **refuses** a supervisor it no longer accepts, and says why (cogito2 feature 0170, cogito2 ADR-0333, cogito2 ADR-0334), in this
+order: it was **deleted** (told so for a day, then unknown); its **tenant is not enabled**; its **account was removed**
+(an organization deleted); or it is **disabled**, because its account's plan bounds how many of its supervisors are
+enabled (cogito2 ADR-0255). By default the supervisor then **stops** rather than keep asking. Its saved connection and key
+still work, so once it is let back in a person starts it again with the same `--data` folder.
+
+| Exit code | Why it stopped | What to do |
+|---|---|---|
+| `2` | It has no store key, or the key does not open its store | See [The store key](#the-store-key): name the source, and give it the key the store was made with |
+| `3` | Refused until allowed: it is disabled, its tenant is not enabled, or its account was removed | Enable it on the Supervisors page (the plan may need room), or have the tenant enabled or the organization restored, then start it again |
+| `4` | Its environment is of another kind, or is another supervisor's machine, or holds more harnesses than its kind's one (the platform's words are printed) | Add a supervisor to an environment of its own kind, or to a new one |
+| `5` | Refused for good: it was deleted | Nothing lets it back in: remove it from the machine |
+
+It logs the reason, the exit code and what to do, and prints them. Under a service manager, do not restart it on those
+codes; the unit `install` writes has this, and for a unit of your own:
+
+```ini
+[Service]
+Restart=on-failure
+RestartPreventExitStatus=2 3 4 5
+```
+
+A unit installed before cogito2 feature 0170 holds `2 3 4`: install it again, or add `5`.
+
+**Run unattended**, under a runtime that starts it again whatever its exit code (a container under `always` or
+`unless-stopped`), give it `--on-refusal wait` (or the configuration value `OnRefusal=wait`). It then stays up when it
+is refused: it logs the refusal, takes no work and reports nothing, asks again an hour later, and carries on by itself
+once it is let back in. Refused for good, it asks no more and says so in its log once a day. The default is
+`--on-refusal exit`.
+
+An id the platform does not know (a supervisor deleted over a day ago) is not a refusal: it asks again, waiting longer
+each time, up to an hour.
+
+See the [repository's README](../../README.md) for prerequisites and the full build.

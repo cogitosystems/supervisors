@@ -6,7 +6,9 @@
     <Project Path="src/Cogito.Supervisor.Secrets.Azure/Cogito.Supervisor.Secrets.Azure.csproj" />
     <Project Path="src/Cogito.Supervisor.Secrets/Cogito.Supervisor.Secrets.csproj" />
     <Project Path="src/Cogito.Supervisor.Host/Cogito.Supervisor.Host.csproj" />
+    <Project Path="src/Cogito.Supervisor.Local/Cogito.Supervisor.Local.csproj" />
     <Project Path="src/Cogito.Supervisor.Providers/Cogito.Supervisor.Providers.csproj" />
+    <Project Path="src/Cogito.Supervisor.Providers.Local/Cogito.Supervisor.Providers.Local.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Cogito.Supervisor.Bundles.Tests/Cogito.Supervisor.Bundles.Tests.csproj" />
@@ -14,5 +16,6 @@
     <Project Path="tests/Cogito.Supervisor.Sealing.Tests/Cogito.Supervisor.Sealing.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Secrets.Tests/Cogito.Supervisor.Secrets.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Host.Tests/Cogito.Supervisor.Host.Tests.csproj" />
+    <Project Path="tests/Cogito.Supervisor.Providers.Local.Tests/Cogito.Supervisor.Providers.Local.Tests.csproj" />
   </Folder>
 </Solution>

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>The provider local (feature 0171): this machine's one harness, run by Setup through the launcher; its registration, and its install as a systemd service (#3).</Description>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cogito.Supervisor.Providers.Local</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Cogito.Supervisor.Host/Cogito.Supervisor.Host.csproj" />
+    <ProjectReference Include="../Cogito.Supervisor.Providers/Cogito.Supervisor.Providers.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Cogito.Supervisor.Providers.Setup" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cogito.Supervisor.Providers.Local.Tests" />
+  </ItemGroup>
+
+</Project>

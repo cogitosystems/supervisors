@@ -20,13 +20,13 @@ Target(
 
 Target(
     "archive",
-    "Writes a supervisor archive per runtime identifier to artifacts/archives.",
+    "Writes a supervisor archive per variant and runtime identifier to artifacts/archives.",
     dependsOn: ["build"],
     () => Archive.BuildAsync(root, artifacts));
 
 Target(
     "smoke",
-    "Runs this machine's archive with no key source, and expects it to refuse with exit code 2.",
+    "Runs each variant's archive for this machine with no key source, and expects it to refuse with exit code 2.",
     dependsOn: ["archive"],
     () => Smoke.RunAsync(root, artifacts));
 

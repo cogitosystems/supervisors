@@ -1,4 +1,5 @@
 using System.Net;
+using Cogito.Supervisor.Host.Tests.Fakes;
 using Cogito.Supervisor.Secrets;
 using Cogito.Supervisor.Connection;
 using Cogito.Supervisor.Connection.Tests;
@@ -105,7 +106,7 @@ public sealed class WeakHostTests : IDisposable
         var output = new StringWriter();
         try
         {
-            var exitCode = Program.Run(["--environment", "Production", "--data", this.Data, .. args], output);
+            var exitCode = FakeRegistration.Run(["--environment", "Production", "--data", this.Data, .. args], output);
             return (exitCode, output.ToString());
         }
         finally

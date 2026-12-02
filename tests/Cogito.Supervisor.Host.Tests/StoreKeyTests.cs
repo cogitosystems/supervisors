@@ -1,3 +1,4 @@
+using Cogito.Supervisor.Host.Tests.Fakes;
 using Cogito.Supervisor.Secrets;
 
 namespace Cogito.Supervisor.Host.Tests;
@@ -152,7 +153,7 @@ public sealed class StoreKeyTests : IDisposable
     private (int ExitCode, string Output) Run(params string[] args)
     {
         var output = new StringWriter();
-        var exitCode = Program.Run(["--environment", "Production", "--data", this.Data, .. args], output);
+        var exitCode = FakeRegistration.Run(["--environment", "Production", "--data", this.Data, .. args], output);
         return (exitCode, output.ToString());
     }
 
