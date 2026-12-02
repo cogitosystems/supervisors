@@ -1,0 +1,70 @@
+using System.Security.Cryptography;
+using Cogito.Supervisor.Bundles;
+
+namespace Build;
+
+/// <summary>
+/// The inputs a tag publishes for the releases repository (feature 0012 R2, R4; ADR-0014), gathered into
+/// <c>artifacts/inputs/</c>: every variant's archive for every runtime identifier, <c>install-&lt;version&gt;.sh</c> with
+/// the bundle keys and the download host written in, and <c>SHA256SUMS</c> over them, as <c>sha256sum</c> writes it.
+/// Nothing here is signed: the releases repository signs what it composes (ADR-0015).
+/// </summary>
+internal static class Inputs
+{
+    public const string Sums = "SHA256SUMS";
+
+    public static async Task GatherAsync(string root, string artifacts)
+    {
+        var folder = Path.Join(artifacts, "inputs");
+        if (Directory.Exists(folder))
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        Directory.CreateDirectory(folder);
+
+        var versions = Archive.Variants.Select(variant => Archive.VersionOf(root, variant)).Distinct().ToList();
+        if (versions.Count != 1)
+        {
+            throw new BuildException($"The variants are built at {string.Join(" and ", versions)}: a tag's inputs are of one version.");
+        }
+
+        var version = versions[0];
+        foreach (var variant in Archive.Variants)
+        {
+            foreach (var rid in Archive.Rids)
+            {
+                var archive = Archive.PathOf(artifacts, variant, version, rid);
+                if (!File.Exists(archive))
+                {
+                    throw new BuildException($"There is no {archive}: the target archive writes it.");
+                }
+
+                File.Copy(archive, Path.Join(folder, Path.GetFileName(archive)));
+            }
+        }
+
+        var installer = Path.Join(folder, $"install-{version}.sh");
+        var keys = BundleKeys.All.Select(key => new InstallerKey(key.Id, key.Pem)).ToList();
+        await File.WriteAllTextAsync(installer, InstallScript.Write(InstallScript.TemplateAt(root), keys, InstallScript.Downloads));
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(installer, File.GetUnixFileMode(installer) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+        }
+
+        Console.WriteLine($"Installer {installer}: the bundle keys {string.Join(", ", keys.Select(key => key.Id))}, downloading from {InstallScript.Downloads}");
+
+        var sums = Directory.GetFiles(folder)
+            .Select(path => Path.GetFileName(path))
+            .Order(StringComparer.Ordinal)
+            .Select(name => $"{Sha256Of(Path.Join(folder, name))}  {name}\n");
+        await File.WriteAllTextAsync(Path.Join(folder, Sums), string.Concat(sums));
+        Console.WriteLine($"Inputs for {version} in {folder}:\n{await File.ReadAllTextAsync(Path.Join(folder, Sums))}");
+    }
+
+    private static string Sha256Of(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexStringLower(SHA256.HashData(stream));
+    }
+}

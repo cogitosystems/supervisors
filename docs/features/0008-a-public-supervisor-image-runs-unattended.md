@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #8 |
 | ADRs   | ADR-0021, ADR-0022, ADR-0023 |
 
@@ -281,6 +281,114 @@ Walked 2026-12-02 with the owner.
 | Observability | Met | Refusals logged and waited on (cogito2 ADR-0333); a missing key source exits 2, saying so |
 | Failure modes | Met | A lost volume, a refusal, no key source |
 | Non-development tasks | Met | None |
+
+## Implementation Notes
+
+- **The layout** is the Design's, with two additions under `tests/Cogito.Supervisor.Image.Tests/`:
+  `SupervisorContainer.cs` (the image's tag and executable, and one container driven through the `docker` CLI) and
+  `ImageTest.cs` (the stand-in, names, clean-up). The stand-in is #5's, linked in from `Cogito.Supervisor.EndToEnd`
+  with its schemas.
+- **Not in R1: the image is assembled, not compiled.** The Dockerfile has no SDK stage.
+  - `./build.sh image` and `images-push` publish the variant per rid with `Archive.PublishAsync`, the step that makes an
+    archive's executable.
+  - They copy `cogito-supervisor` and `appsettings.json` into `artifacts/image/<variant>/<os>/<arch>/`, with an empty
+    `data/`. The Dockerfile copies `$TARGETPLATFORM/…` onto `runtime-deps:10.0-noble-chiseled`.
+  - Why: ADR-0022 needs the image's `build` to be the archive's `executable_sha256`. A compile in the SDK image would use
+    another SDK, other paths and no `.git` (MinVer, SourceLink). Its bytes would differ, and the label would fail.
+  - Also: nothing runs for the target platform (no `RUN`), so both architectures build anywhere without emulation. Docker
+    needs no `.dockerignore`, restore or version override.
+  - The settings beside the executable come too, with `WORKDIR /app`. The host reads `appsettings.json` from its working
+    folder, and the test variant declares its environment there.
+  - The labels are `source`, `version` and `revision`. `source` and the registry's owner come from `GITHUB_REPOSITORY`
+    (a fork's own), or `cogitosystems/supervisors` outside CI.
+- **The build program:**
+  - `Variant.Project` is now the project's folder from the root (`src/Cogito.Supervisor.Local`), so a test variant can be
+    one.
+  - `--variant <project>` is taken out of the arguments before Bullseye's. It must name a project in
+    `Image.ContainerVariants` (empty) or `Image.TestVariant` (`echo-test`); the variant's name makes the tag.
+  - `image` reports the image's size. The test variant's (chiseled `runtime-deps` and one file) was 93 MB on x64 under Docker Desktop. In CI it was 41 MB on x64 and 99 MB on arm64: engines report sizes differently.
+- **The test variant is named as variants are.** It's `cogito-supervisor`, self-contained and single-file when published
+  for a rid, as `local`'s project is, so a fork's container variant needs nothing else. The end-to-end suite's path to it
+  changed with its name.
+- **R4:**
+  - On Linux the `test` target builds the test variant's image before it runs the tests. It calls `Image.BuildAsync`, as
+    `image --variant tests/Cogito.Supervisor.EndToEnd.Variant` does. So the x64 job's `default` and the arm64 job's
+    `test` build and test the image natively, with no step of their own.
+  - The tag's images go in a job of their own, `images` (`needs: [x64, arm64]`, `packages: write`). The tag must be on
+    `main`. The job then runs `docker/setup-buildx-action`, `docker/login-action` with `GITHUB_TOKEN`, and
+    `./build.sh images-push`.
+  - Checked with actionlint (and its shellcheck), not run: no tag was pushed.
+- **R2:** `Connection:InitialKey` is read only where a connection would otherwise be asked for.
+  - With key source `cogito2`, `ReleasedStoreKey`'s `ask` reads it, which is called only when there's no identity
+    beside the store.
+  - Otherwise, it's read after the store is found to hold no connection.
+  - `--key` is taken first, so it wins.
+  - An initial key that isn't a connection key exits 2 ("Connection:InitialKey is not a connection key"), without
+    repeating it, and only when it's read.
+  - The two "no connection key" messages now name it too.
+- **Not in the spec: a lost volume is refused before enrolment, and waits.**
+  - The criterion has the stand-in refuse the spent key's enrolment. But the new volume's new identity first asks for
+    its store key, signed. The platform holds another identity and can't tell a new one from a bad signature, so it
+    answers `401` (`signing.md`; cogito2's `SignedRequestFilter`). The supervisor read that as `Rejected` and exited 2,
+    which `restart: unless-stopped` starts again and again.
+  - Under `--on-refusal wait`, `ReleasedStoreKey` now logs a rejected request for its key and asks again after the
+    refusal retry. It does the same for a connection key refused at enrolment (`EnrollmentException`), as
+    `enrolment-and-presence.md` already says. Under `exit`, both still exit 2.
+  - `store-key.md`'s `400`/`401` row now says so. That's the supervisor's behaviour, not a wire change, so the protocol
+    stays 1.1.
+  - `Connection:RefusedRetry` now also reaches the key source's waits at start; it was always an hour there.
+  - The stand-in gains `Disabled`, which answers every supervisor request `403` `…:disabled`.
+  - It also gains `Strangers`: a request whose signature doesn't verify is answered `401` and not counted a failure.
+    Only the lost-volume scenario sets it.
+- **Tests:**
+  - `InitialKeyTests` (5) starts the host whole against `FakePlatformServer`, whose `403` to the first beat stops it.
+    They cover `cogito2` and a configured store key:
+    - enrolled and saved;
+    - ignored once a connection is held (a key for another token, then nonsense);
+    - `--key` winning;
+    - a malformed key;
+    - never said, in output or logs.
+  - `ReleasedStoreKeyTests` gains two cases under `wait`: a refused key, and a rejected request for the key.
+  - `UnattendedTests` (8, `[RunOn(OS.Linux)]`) cover every criterion but R3's.
+    - Each container is `docker run --network host` on a named volume, and reaches the stand-in on the loopback, as the
+      installer's tests do. That replaces `host.docker.internal`, which Docker Desktop resolves to the Windows host, not
+      the VM the tests share a network with.
+    - They drive the `docker` CLI rather than Testcontainers: one package fewer, and the installer's tests already do.
+    - "No other setting" is read as no other supervisor setting. Each container also gets the test variant's own
+      `Echo__Folder`, `Connection__HeartbeatInterval` 2 s and `Connection__RefusedRetry` 3 s, so no test waits an hour.
+    - The build test hashes `artifacts/publish/echo-test/<rid>/cogito-supervisor` and the file copied out of the
+      container. It compares both with the `build` the supervisor sends at enrolment and in the host beat.
+    - The user is read with `docker top -o pid,uid`.
+    - Each test removes its containers and volumes.
+  - R3's criterion was run, not tested: `./build.cmd images-push` succeeded, saying "There is no container variant
+    (build/Image.cs, ContainerVariants), so no image is pushed."
+- **Verified:**
+  - `./build.cmd`: 593 tests, 557 passed, 36 Linux-only skipped.
+  - The image tests alone, 3 times on Linux: all 8 passed each time, in about 16 s, and no container or volume was left.
+  - From a fresh clone of the commit: `./build.sh default inputs smoke` passed three times: 593 tests, 587 passed and the 6 Windows-only skipped, and the image built each time. This ran in the .NET 10 SDK image with the
+    Docker CLI and buildx, sharing the Docker socket and the host's network.
+  - Both architectures, no emulation (the Testing Strategy's dry run), done locally rather than on a branch:
+    - The test variant was listed for the run alone, with `--output type=oci` in place of `--push`. `images-push` then
+      built `linux/amd64` and `linux/arm64` in one manifest on a `docker-container` builder.
+    - Each platform's steps were `WORKDIR` and three `COPY`s.
+    - The arm64 image was built alone and run under Docker Desktop's emulation, only to see it start. It exited 2 with no
+      key source.
+    - Nothing was pushed anywhere.
+  - The worked example, without a platform: `compose.yaml` with the test variant's image tagged locally, an override
+    adding `Echo__Folder`, and an `initial-key.env` naming an address nothing answers on. It started as `1654` with
+    `restart: unless-stopped` and the key in its environment, survived `docker compose restart`, and logged the
+    platform unreachable to `/data/logs`, which `docker compose cp` read out.
+- **Not done (the owner):**
+  - The manual check against a platform (Testing Strategy): `docker compose up` with the test variant's image and a
+    staging key, then `docker compose restart`. It needs a staging supervisor of kind `echo-test`.
+  - The first real tag runs `images`, which pushes nothing until #9 or #10 lists a container variant. Before that
+    variant's first tag:
+    - the organization lets `GITHUB_TOKEN` create packages;
+    - it allows `docker/setup-buildx-action` and `docker/login-action`, if actions are restricted;
+    - the package's visibility is set (private until #13);
+    - `releases` lists the image in the index (ADR-0021).
+  - **Logs.** A supervisor logs only to `/data/logs`, so `docker logs` shows only the lines it prints as it starts, while
+    container runtimes (Container Apps, ECS) read the console. That's for #9 and #10, or an issue of its own.
 
 ## References
 

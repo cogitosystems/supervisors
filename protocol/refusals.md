@@ -1,0 +1,83 @@
+# Refusals
+
+When the platform says no for a reason a supervisor must act on, it answers a problem
+([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457), `application/problem+json`,
+[`problem`](schemas/problem.schema.json)) whose `type` names the reason. A supervisor acts on the status and the `type`;
+the `detail` says what happened and what would undo it, for people, and a supervisor prints it as it stops. A `type` it
+doesn't know is read as the status alone, as below.
+
+## Problem types
+
+### The supervisor is refused: `403`
+
+On any route (enrolment, a beat, any signed request), before anything else is looked at (cogito2 ADR-0334).
+
+| `type` | Why | Undone by | Exit |
+|---|---|---|---|
+| `urn:cogito2:supervisor:disabled` | It is disabled, or its account's plan doesn't hold it enabled. | Enabling it. | `3` |
+| `urn:cogito2:supervisor:tenant-disabled` | Its tenant isn't enabled. | Enabling the tenant. | `3` |
+| `urn:cogito2:supervisor:account-removed` | Its account was removed. | Restoring the account. | `3` |
+| `urn:cogito2:supervisor:account-suspended` | Its account is suspended. | Support lifting the suspension. | `3` |
+| `urn:cogito2:supervisor:deleted` | It was deleted. | Nothing: remove it from its machine. | `5` |
+
+A `403` with any other `type`, or none, is read as `disabled`.
+
+A refused supervisor does one of two things, as it is started (`--on-refusal`, cogito2 ADR-0333):
+
+- **`exit`** (the default): it stops with the exit code above, so that whoever runs it decides whether to start it again.
+  `local`'s systemd unit doesn't restart it on `2` to `5`.
+- **`wait`**: it stays up, holds no event stream, takes no work, and asks again (beats) every hour; refused for good, it
+  doesn't ask again and says so in its log once a day. The next accepted beat lets it carry on.
+
+### It can't join its environment: `409` at enrolment
+
+| `type` | Why | Exit |
+|---|---|---|
+| `urn:cogito2:supervisor:kind` | Its environment is of another kind; or, once the platform adopts ADR-0012, the same kind reported with another `machine_bound` or `holds_one_harness`. | `4` |
+| `urn:cogito2:supervisor:machine-taken` | Its environment is machine-bound, and another supervisor runs its machine. | `4` |
+| `urn:cogito2:supervisor:too-many-harnesses` | Its environment's kind holds one harness, and the environment holds more. | `4` |
+
+Each carries `kind`, the environment's kind. `machine-taken` and `too-many-harnesses` are also the answers of a
+[catalogue](catalogue-and-preflight.md) that declares such an environment; there the supervisor logs the `detail` and
+doesn't send that catalogue again.
+
+### Work and keys: `409`
+
+| `type` | Route | Why | What a supervisor does |
+|---|---|---|---|
+| `urn:cogito2:supervisor:assignment-lost` | `work/{harness}/report`, `work/{harness}/key` | The assignment is no longer this supervisor's at that epoch. | Stops acting on the harness. |
+| `urn:cogito2:supervisor:key-not-held` | `storekey` | The platform holds no key for it: its environment keeps its keys elsewhere. | Stops: it was started with the wrong key source. |
+
+### No type
+
+| Answer | Meaning |
+|---|---|
+| `400` | The body, a header or the clock was refused. On `catalogue`, a validation problem whose `errors` names the field. |
+| `401` | A token or signature that doesn't verify. |
+| `404` | No such supervisor (or harness). |
+| `409` | Not enrolled: enrol, then try again. |
+| `413` | A body over 256 KiB. |
+| `5xx` | The platform failed: try again, backing off. |
+
+Other `urn:cogito2:supervisor:…` types the platform answers (`environment-declared`, `not-connected`, `unavailable`) are
+answers to people managing supervisors in the web app, never to a supervisor.
+
+## Exit codes
+
+What a supervisor process ends with, so that a service manager, or a person, knows whether starting it again could help.
+
+| Code | Meaning | Restart? |
+|---|---|---|
+| `0` | Stopped when asked. | |
+| `1` | An argument, or a provider's option, isn't one it takes. | No: fix the command line. |
+| `2` | It can't open its store: no key from its key source, or a key that doesn't open the store; or its `Catalogue` configuration isn't one it can declare. | No: fix its configuration or key source. |
+| `3` | Refused until allowed: disabled, tenant not enabled, account removed or suspended. | Once it's let back in. |
+| `4` | It can't join its environment: another kind, another supervisor's machine, too many harnesses. | No: move it to another environment, or change what's there. |
+| `5` | Refused for good: deleted. | Never. |
+
+Setup, which a supervisor runs on a harness's machine, has exit codes of its own, passing the gateway's `3` to `5`
+through ([launcher.md](launcher.md#exit-codes)); a supervisor reports those as a failed action, and doesn't exit on them.
+
+A version of the protocol no longer served will answer `410 Gone` with a problem type and an exit code of their own,
+defined with the first major version that needs them
+([ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md)).

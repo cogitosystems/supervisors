@@ -1,2 +1,131 @@
 # supervisors
-💿 Supervisors for the cogito² platform used to manage harness deployments (public)
+
+Supervisors for the Cogito² platform, used to manage harness deployments. A supervisor enrols with the platform, holds
+its signed event stream, and carries out each harness's work through its **provider**; today the one provider is
+`local`, which runs the machine's own harness under systemd. How the supervisor runs, installs and is configured is in
+[src/Cogito.Supervisor.Local/README.md](src/Cogito.Supervisor.Local/README.md). What a supervisor and the platform say
+to each other, and what it expects of the Setup it drives, is the [protocol](protocol/README.md), version 1.1.
+
+The code was imported from cogito2 (#4), and is being made ready to publish under MIT: the epic is
+[#11](https://github.com/cogitosystems/supervisors/issues/11), and [docs/](docs/README.md) holds its specs and decisions.
+
+## Installing
+
+An official `local` supervisor installs on a Linux machine running systemd (x86_64 or aarch64) in one line, with the
+connection key you're shown when you add a supervisor in the web app:
+
+```bash
+curl -fsSL https://downloads.cogito2.ai/supervisor/install.sh | sudo sh -s -- --key <connection key>
+```
+
+The installer ([install/install.sh](install/install.sh)) reads `https://downloads.cogito2.ai/supervisor/index.json`,
+downloads the latest release for this machine, or the one `--version <v>` names, and checks it before anything in it
+runs: its SHA-256 against the index, its `SHA256SUMS.sig` against the bundle keys written into the installer (never a key
+served beside the archive), and every file against `SHA256SUMS`. It then puts it in `/opt/cogito-supervisor/<version>/`
+and runs its `supervisor.sh install`, with `--data` (by default `/var/lib/cogito/supervisor`) and any other argument you
+gave it, such as `--name`. It needs `curl`, `tar`, `openssl` and `sha256sum`, and refuses, having changed nothing, if a
+check fails or anything it needs is missing. Installing a newer version is an upgrade.
+
+### Checking an archive by hand
+
+An official archive is signed as a harness bundle is (ADR-0015), and checked with the same `openssl` steps. Take the
+public key from this repository, [`BundleKeys`](src/Cogito.Supervisor.Bundles/BundleKeys.cs), into `bundle.pem`, not only
+from the `bundle.pem` published beside the archive, which comes from the same host. Then:
+
+```bash
+curl -fsSLO https://downloads.cogito2.ai/supervisor/local/<version>/supervisor-local-<version>-linux-x64.tar.gz
+sha256sum supervisor-local-<version>-linux-x64.tar.gz      # as supervisor/index.json lists it
+mkdir supervisor && tar -xzf supervisor-local-<version>-linux-x64.tar.gz -C supervisor && cd supervisor
+openssl dgst -sha256 -verify ../bundle.pem -signature SHA256SUMS.sig SHA256SUMS   # Verified OK
+sha256sum -c --strict SHA256SUMS                                                    # every file OK
+```
+
+`sudo ./supervisor.sh install --data <folder> --key <connection key>` then installs it, as
+[src/Cogito.Supervisor.Local/README.md](src/Cogito.Supervisor.Local/README.md) describes.
+
+### Official or Custom
+
+A supervisor reports its version and its build, the SHA-256 of its executable ([protocol](protocol/enrolment-and-presence.md#the-build-build)).
+The platform shows it as **Official** when they match a release in the index for its kind and machine, and **Custom**
+otherwise, as a fork's or a local build's is. The label is for people: it grants nothing (ADR-0018).
+
+## Layout
+
+| Folder | What it holds |
+|---|---|
+| `src/Cogito.Supervisor.Host` | the supervisor, as a library a variant runs with its one provider |
+| `src/Cogito.Supervisor.Providers` | what a provider implements and registers, and the decisions Setup is driven by |
+| `src/Cogito.Supervisor.Providers.Local` | the provider `local`, and its install as a systemd service |
+| `src/Cogito.Supervisor.Local` | `local`'s variant: its `Main`, settings and `supervisor.sh`; its program is `cogito-supervisor` |
+| `src/Cogito.Supervisor.Connection`, `src/Cogito.Supervisor.Sealing` | connecting to the platform, and sealing what it sends |
+| `src/Cogito.Supervisor.Secrets`, `src/Cogito.Supervisor.Secrets.Azure` | the secret store and its key sources |
+| `src/Cogito.Supervisor.Bundles` | checking a harness bundle's signature and checksums, as Setup does |
+| `protocol/` | the supervisor protocol: its pages, JSON Schemas, samples and test vectors |
+| `install/` | the installer, `install.sh`, which the build writes the bundle keys and the download host into |
+| `deploy/container/` | a worked example of a container variant's supervisor, run unattended with Docker Compose |
+| `tests/` | their unit tests; `Cogito.Supervisor.Protocol.Tests` checks the client against `protocol/`; `Cogito.Supervisor.EndToEnd` runs the supervisor end to end against a stand-in platform (below); `Cogito.Supervisor.Install.Tests` runs the installer in a container against a stand-in download host; `Cogito.Supervisor.Image.Tests` runs the test variant's image against the stand-in platform |
+| `build/` | the build program, and `container/Dockerfile`, every container variant's image |
+
+## Building
+
+You need the .NET SDK `global.json` names (10.0, a later feature band will do). Every package
+comes from nuget.org, so restore needs no token. Then:
+
+```bash
+./build.sh            # build.cmd on Windows: standalone, test and archive
+./build.sh --list-targets
+```
+
+| Target | What it does |
+|---|---|
+| `build` | builds every project in Release |
+| `test` | runs every test project; the reports go to `artifacts/test-results`. On Linux this includes the end-to-end suite, which downloads the published echo harness once into `artifacts/echo/`, and the image tests, for which it first builds the test variant's image |
+| `archive` | writes `artifacts/archives/supervisor-<variant>-<version>-<rid>.tar.gz` for each variant (`local`) on `linux-x64` and `linux-arm64`, logging each one's SHA-256 |
+| `inputs` | gathers what a tag publishes into `artifacts/inputs/`: the archives (each with an `inputs.json` naming its variant, version, runtime identifier and commit), `install-<version>.sh` with the bundle keys and `https://downloads.cogito2.ai` written in, and `SHA256SUMS` over them |
+| `smoke` | on Linux, runs each variant's archive for this machine with no key source, and expects it to refuse with exit code 2 |
+| `image` | builds a container variant's image for this machine's architecture and loads it as `supervisor-<variant>:<version>`, reporting its size: `--variant <project>`, a project folder listed in `build/Image.cs` (`ContainerVariants`, or the test variant `tests/Cogito.Supervisor.EndToEnd.Variant`) |
+| `images-push` | builds each container variant's image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/<owner>/supervisor-<variant>:<version>`; with none listed, as today, it pushes nothing and says so |
+| `standalone` | fails if a project references or imports anything outside the repository, or restores a package from a source other than nuget.org |
+
+The version comes from this repository's tags (MinVer, from `0.1`). On Linux, `test` includes the installer's and the image's tests,
+which need Docker.
+
+CI (`.github/workflows/build.yml`) runs `./build.sh default inputs` on x64 and `./build.sh test smoke` natively on arm64.
+
+## Releasing
+
+A `*.*.*` tag on `main` is a release's input (ADR-0014): once both jobs pass, CI's `inputs` job publishes the x64 job's
+`artifacts/inputs/` as a GitHub Release of the tag's name, unsigned, and fails if one exists. The private
+`cogitosystems/releases` composes it (adding Setup to `local`'s archive), signs it with the bundle key and publishes it
+to `https://downloads.cogito2.ai/supervisor/` with its index; releasing a version is a pull request there raising the
+pinned version (ADR-0016, ADR-0017).
+
+The same tag pushes each container variant's image, both architectures in one manifest, to
+`ghcr.io/cogitosystems/supervisor-<variant>:<version>` (CI's `images` job, `./build.sh images-push`; ADR-0021). There
+is no container variant yet (`azure` and `aws` are #9 and #10), so no image is pushed; the test variant's never is.
+
+## Testing end to end
+
+`tests/Cogito.Supervisor.EndToEnd` (ADR-0013) runs the supervisor as a process against a stand-in platform: an
+in-process server speaking `protocol/`, which checks every body against its schema and every signature, and which the
+tests drive. The supervisor is `tests/Cogito.Supervisor.EndToEnd.Variant`, a variant whose provider `echo-test` runs the
+published echo harness (cogito2's gateway and echo runtime) as processes of its own, so the gateways it deploys connect
+to the stand-in too. It needs no login and no secret, only one download of the echo bundle, and runs on Linux; on
+Windows its tests are skipped. The test variant is never archived or pushed.
+
+`tests/Cogito.Supervisor.Image.Tests` runs the test variant's image the way a container runtime would, unattended,
+against the same stand-in: enrolling once with `Connection__InitialKey`, restarting, refused, on a new volume, and
+reporting the digest of the executable it carries. The containers share the test's network, to reach the stand-in
+on the loopback. How a container variant's supervisor is deployed is [deploy/container/](deploy/container/README.md).
+
+## Adding a provider
+
+Each provider is a **variant** (ADR-0009): a library holding its `IHarnessProvider` and a `ProviderRegistration`
+(its kind, its command-line switches, whether it is bound to this machine and holds one harness, checking its options,
+building it), and a
+thin executable whose `Main` calls `SupervisorProgram.Run(args, <registration>, Console.Out)`. The host names no
+provider and asks the registration for everything (ADR-0008), so a fork adds a provider as two projects of its own and
+edits no code here: it lists them in `Supervisors.slnx`, to be built and tested, and its variant in `build/Archive.cs`,
+to be archived, or, for a variant run as an image, in `ContainerVariants` in `build/Image.cs`, to be pushed with each
+tag. `local` is the example: `src/Cogito.Supervisor.Providers.Local` and `src/Cogito.Supervisor.Local`; a variant's
+project names its program `cogito-supervisor` and publishes it self-contained, as one file, as `local`'s does.

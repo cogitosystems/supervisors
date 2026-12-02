@@ -1,0 +1,14 @@
+{
+  "description": "Test keys made for this vector alone. HPKE (RFC 9180), base mode, single shot: DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM. A sealed value is enc (65 bytes) || ciphertext || tag (16 bytes). Binary values are base64url, without padding.",
+  "kem_id": 16,
+  "kdf_id": 1,
+  "aead_id": 2,
+  "recipient": {
+    "private_key": "klmaKq8HFbu-aOZLYlBjgTUpcAVCJ7gMsC8IvczBzhM",
+    "public_key": "BPIdZyfmX3dQdzxe0048O_RmUQrI1CLimEYr70U62zPeDBhk5lkWN646DS2XWbXdDBDA-K0EXE1PFpmhuaGmOCM"
+  },
+  "info": "cogito2-store-key|test-tenant|0f8e7d6c5b4a49388271605f4e3d2c1b",
+  "aad": "",
+  "plaintext": "zq76Dm0gQBfJuwnwo_NXgh3NQRXbaQ-PVFpUj2Qby4U",
+  "sealed": "BLS9HVeBdzWLSvcys8R8l6_YIYbA8euQIByc8W1t60sCr2n7m9Ko6RZUqHZuyawX9aWYeVp5kP-TSReWhCvwF1gNAC5Vn5DZtamGodOG4wYprcuJWyFkBsHKUTgwEL-Gjs3D3DQQHhlJ56kQ9rdHTGw"
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/machine-status.schema.json",
+  "title": "Machine status",
+  "description": "The last line of Setup's status output that is a JSON object: what the machine holds (launcher.md). Every field is written, nulls too. Launcher contract 1.0.",
+  "type": "object",
+  "required": ["installed", "key_source", "connected", "harness", "active"],
+  "properties": {
+    "installed": {
+      "description": "The gateway version installed; null when none is.",
+      "type": ["string", "null"]
+    },
+    "key_source": {
+      "description": "The key source the gateway was installed with, systemd or cogito2; null when none is installed.",
+      "type": ["string", "null"]
+    },
+    "connected": {
+      "description": "Whether the machine holds a gateway connection: an identity and its data.",
+      "type": "boolean"
+    },
+    "harness": {
+      "description": "The harness the machine was last connected as, 32 hexadecimal digits; null when it cannot say.",
+      "type": ["string", "null"]
+    },
+    "active": {
+      "description": "Whether the gateway's service is active.",
+      "type": "boolean"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/problem.schema.json",
+  "title": "Problem",
+  "description": "A refusal's body, application/problem+json (RFC 9457). A supervisor acts on the status and the type; detail is for people. See refusals.md. Protocol 1.0.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "description": "The problem type, urn:cogito2:{supervisor|harness}:{reason}, or none.",
+      "type": "string"
+    },
+    "title": { "type": "string" },
+    "status": { "type": "integer" },
+    "detail": {
+      "description": "What happened and what would undo it, for people: a supervisor prints it as it stops.",
+      "type": "string"
+    },
+    "kind": {
+      "description": "On urn:cogito2:supervisor:kind, machine-taken and too-many-harnesses: the environment's kind.",
+      "type": "string"
+    },
+    "errors": {
+      "description": "On a 400 validation problem: messages, by the field they concern.",
+      "type": "object",
+      "additionalProperties": { "type": "array", "items": { "type": "string" } }
+    }
+  }
+}

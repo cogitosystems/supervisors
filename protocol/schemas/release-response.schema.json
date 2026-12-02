@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/release-response.schema.json",
+  "title": "Sealed key",
+  "description": "The 200 answer of POST /supervisors/{id}/storekey and of POST /supervisors/{id}/work/{harness}/key: a key sealed to the request's ephemeral key (sealing.md). Protocol 1.0.",
+  "type": "object",
+  "required": ["sealed_key", "tenant"],
+  "properties": {
+    "sealed_key": {
+      "description": "The key sealed with HPKE to the request's ephemeral key: enc || ciphertext || tag, base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "tenant": {
+      "description": "The tenant the sealing's info names.",
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

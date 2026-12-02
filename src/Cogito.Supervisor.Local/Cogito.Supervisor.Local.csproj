@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cogito.Supervisor.Local</RootNamespace>
+    <!-- Every variant's binary is cogito-supervisor (#3, D4): the variant is told apart by its archive. -->
+    <AssemblyName>cogito-supervisor</AssemblyName>
+    <UserSecretsId>cogito-supervisor-host</UserSecretsId>
+    <!-- Nothing the supervisor does depends on a culture (it formats and parses invariantly), so it needs no ICU on the
+         machine: a minimal Linux image without libicu would otherwise fail fast before Main writes a line. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!-- A supervisor archive is one self-contained file beside its settings and supervisor.sh, so the machine needs no
+       .NET (feature 0009). It is published for a runtime identifier; an ordinary build names none. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Cogito.Supervisor.Host/Cogito.Supervisor.Host.csproj" />
+    <ProjectReference Include="../Cogito.Supervisor.Providers.Local/Cogito.Supervisor.Providers.Local.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.Development.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="supervisor.sh" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #7 |
 | ADRs   | ADR-0019, ADR-0020 |
 
@@ -239,6 +239,65 @@ Walked 2026-12-02 with the owner.
 | Observability | Met | Every failure is reported, naming the release, rid, address or digests |
 | Failure modes | Met | No bundle for this rid, download failure, digest mismatch, no Setup |
 | Non-development tasks | Met | Non-Development Tasks |
+
+## Implementation Notes
+
+- **The layout** is the Design's. `Bundles.cs` is gone; `AssignmentBundles.cs` replaces it. The tests share
+  `FakeDownloads.cs`: a download host and an `echo` release, `{ rid, address, sha256 }` for each rid. Each bundle's
+  content is its own file name, so the fake launcher can read which bundle Setup was given.
+- **`AssignmentBundles`:**
+  - Its reports name the release as `<runtime> <version>`, which is `echo 1.0.0` for the assignment's `runtime`
+    and `version`. With no runtime, they say "The release 1.0.0".
+  - Before downloading anything, it refuses an address that isn't absolute `http(s)` and a SHA-256 that isn't 64 hex
+    digits. The digest names the file, so this keeps it to one name in `<data>/bundles/`. An upper-case digest is
+    treated as the same digest; the file is named in lower case.
+  - It hashes the bundle as it streams to `.part`. A failed download, a cancelled one, or one whose digest differs
+    deletes the `.part`.
+  - The messages: "`echo 1.0.0 has no bundle for linux-arm64.`" "`echo 1.0.0's bundle for linux-x64 could not be
+    downloaded: <address> answered 404 (Not Found).`" "`… downloaded from <address>, is not the one assigned: its
+    SHA-256 is <actual>, not <expected>.`" A machine that isn't Linux x64 or arm64 fails as before.
+  - `InstalledAsync` empties `<data>/bundles/`, including any folders in it. `SetupActions` already called it after
+    `install` or `upgrade`, whether that succeeded or failed, so it needed no change.
+- **`Bundle` lost `Downloaded`.** Every bundle is now a download, so the flag said nothing. The comments in
+  `IBundleSource` say so.
+- **Version check removed.** The check of the version's form (`RequireVersion`'s pattern) is gone. The version is no
+  longer part of a path or an address.
+- **Not in the spec: the `releases` preflight check is gone.** It sent a `HEAD` to `--releases`, or checked the
+  folder. With no address until an assignment arrives, there's nothing to check beforehand. ADR-0019 says `local`
+  knows nothing of the download host. `local`'s preflight is now `setup` alone. The protocol doesn't change, since
+  which checks run is the supervisor's choice.
+- **Not in the spec: `install` lost its provider options.** `--releases` was the only one. `InstallOptions.Releases`,
+  `SystemdUnit.Render`'s arguments and the arguments passed to the install's `check` are removed, so the unit is
+  `--data … --key-source systemd` again.
+  - `install --releases …` is now refused like any argument `install` doesn't know.
+  - A unit already installed with `--releases` still starts (R4). `LocalCheckTests` runs `check --releases
+    https://example.com`: it doesn't fail, and no check mentions it. `LocalRegistration.Switches` is empty.
+- **R5:**
+  - The refusal is one of `local`'s checks before anything is made, so nothing is written. The message is R5's, word
+    for word.
+  - A launcher already there is kept. The message now says "placed by hand or by an installed version".
+  - Uninstall hasn't changed: with no gateway installed, it removes the launcher, even one placed by hand.
+- **Docs:** the variant README (`src/Cogito.Supervisor.Local/README.md`) describes the assignment's bundle, the one
+  preflight check, and placing Setup by hand. It no longer mentions `--releases`.
+- **Verified:**
+  - `./build.cmd`: 578 tests, 550 passed, 28 Linux-only skipped. `Cogito.Supervisor.Providers.Local.Tests` (140) was
+    run three times.
+  - On Linux, in the .NET 10 SDK image, from a fresh clone sharing the Docker socket and the host network: `./build.sh
+    default inputs smoke` three times. Each run: 578 tests, 572 passed, 6 Windows-only skipped.
+  - Against the real echo 1.0.0: a throwaway program ran `AssignmentBundles` with the addresses and digests from
+    `downloads.cogito2.ai/harness/index.json`.
+    - The linux-x64 bundle (137,144,123 bytes) downloaded to `<sha256>.tar.gz` and its digest matched.
+    - `InstalledAsync` left the folder empty.
+    - A wrong digest failed naming both digests, and a missing address failed naming it and 404. Each left nothing.
+  - R5 in an `ubuntu:24.04` container with systemd and sudo installed, as root, from this build's linux-x64 archive:
+    - With no launcher, `./supervisor.sh install` printed R5's message and exited 2. It made no user, unit, rule,
+      launcher or data folder.
+    - With a launcher placed by hand, it got past that check and kept the launcher. It stopped at `systemctl
+      daemon-reload`, because the container has no systemd as PID 1.
+- **Not done (the owner):**
+  - The Implementation Plan's manual step 5: deploy echo 1.0.0 on a real Ubuntu machine with Setup placed by hand. It
+    needs a machine that boots systemd, with a platform that assigns echo 1.0.0.
+  - The comment on cogitosystems/releases#6 (Non-Development Tasks).
 
 ## References
 

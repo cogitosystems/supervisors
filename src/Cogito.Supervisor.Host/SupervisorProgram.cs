@@ -1,0 +1,400 @@
+using System.Globalization;
+using Cogito.Supervisor.Host.Catalogue;
+using Cogito.Supervisor.Host.Preflight;
+using Cogito.Supervisor.Host.Work;
+using Cogito.Supervisor.Connection;
+using Cogito.Supervisor.Secrets;
+using Cogito.Supervisor.Secrets.Azure;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Serilog;
+using Serilog.Events;
+using Serilog.Extensions.Logging;
+
+namespace Cogito.Supervisor.Host;
+
+/// <summary>
+/// The supervisor, given its one provider by a variant's <c>Main</c> (ADR-0009): it names no provider, and asks the
+/// registration for everything it needs of one (ADR-0008).
+/// </summary>
+public static class SupervisorProgram
+{
+    /// <summary>The exit code for a store key that is missing or does not open the store (ADR-0263).</summary>
+    public const int NoStoreKey = 2;
+
+    /// <summary>The prefix of the supervisor's connection's entries in its store.</summary>
+    public const string ConnectionPrefix = "supervisor";
+
+    /// <summary>Where <c>--on-refusal exit|wait</c> is read from configuration (ADR-0333).</summary>
+    internal const string OnRefusalKey = "OnRefusal";
+
+    /// <summary>The exit code for an argument, or a provider's option, that is not one the supervisor takes.</summary>
+    public const int BadArgument = 1;
+
+    // the exit code for a Catalogue section that is not one it can declare (R1)
+    internal const int BadCatalogue = 2;
+
+    /// <summary>
+    /// Runs the supervisor with <paramref name="provider"/> until it is stopped, or its preflight alone when the first
+    /// argument is <c>check</c> (ADR-0332), answering the exit code.
+    /// </summary>
+    public static int Run(string[] args, ProviderRegistration provider, TextWriter output)
+    {
+        // `check` runs the preflight alone, with the same settings the supervisor runs with, and starts no host (ADR-0332)
+        var checking = CheckCommand.Handles(args);
+        if (checking)
+        {
+            args = args[1..];
+        }
+
+        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder(args);
+
+        // `--data <folder>` keeps each supervisor's secret store and logs apart, so that several run on one machine;
+        // `--key <connection key>` gives it a key without asking, and replaces one it already holds (#138);
+        // `Connection:InitialKey` gives it one only while it holds none, for a runtime that starts it with the same
+        // settings every time (ADR-0023);
+        // `--key-source <source>` says where the store's key comes from, and is required (ADR-0263).
+        builder.Configuration.AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true);
+        if (builder.Environment.IsDevelopment())
+        {
+            builder.Configuration.AddUserSecrets("cogito-supervisor-host");
+        }
+
+        // the provider's own switches join the supervisor's (ADR-0008)
+        var switches = new Dictionary<string, string>(StoreKeyOptions.SwitchMappings)
+        {
+            ["--key"] = "Connection:Key",
+            ["--data"] = "DataDirectory",
+            ["--on-refusal"] = OnRefusalKey,
+        };
+        foreach (var (name, key) in provider.Switches)
+        {
+            switches.Add(name, key);
+        }
+
+        builder.Configuration
+            .AddEnvironmentVariables()
+            .AddCommandLine(args, switches);
+
+        // `--on-refusal exit|wait` says what it does when the platform refuses it (ADR-0333): a supervisor run by a person
+        // exits, by default, and one run unattended, under a runtime that starts it again whatever its exit code, waits.
+        if (OnRefusalOf(builder.Configuration[OnRefusalKey]) is not { } onRefusal)
+        {
+            output.WriteLine($"--on-refusal is exit or wait, not '{builder.Configuration[OnRefusalKey]}'.");
+            return BadArgument;
+        }
+
+        // the provider's own options, checked before any store opens
+        try
+        {
+            provider.Validate(builder.Configuration);
+        }
+        catch (ProviderOptionsException exception)
+        {
+            output.WriteLine(exception.Message);
+            return BadArgument;
+        }
+
+        // the environments and sizes it declares (R1, ADR-0459): a machine-bound provider's machine, keyed by
+        // Catalogue:Environment, default unless it names another
+        CatalogueOptions catalogue;
+        try
+        {
+            catalogue = CatalogueOptions.Read(builder.Configuration, provider.MachineBound);
+        }
+        catch (CatalogueException exception)
+        {
+            output.WriteLine(exception.Message);
+            return BadCatalogue;
+        }
+
+        var dataDirectory = Path.GetFullPath(builder.Configuration["DataDirectory"] ?? ".");
+
+        IHarnessProvider Provide(ILoggerFactory factory) => provider.Create(new ProviderContext(builder.Configuration, dataDirectory, factory));
+        Directory.CreateDirectory(dataDirectory);
+
+        // Logs go to the data folder, a file a day for two weeks, and not to the console, which is the prompt's.
+        var logs = Path.Combine(dataDirectory, "logs");
+
+        // The logger is made here, not by the container, because the key source logs before there is one.
+        using var serilog = new LoggerConfiguration()
+            .MinimumLevel.Information()
+            .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
+            .MinimumLevel.Override("Microsoft.Hosting.Lifetime", LogEventLevel.Information)
+            .MinimumLevel.Override("System.Net.Http", LogEventLevel.Warning)
+            .WriteTo.File(
+                Path.Combine(logs, "supervisor-.log"),
+                formatProvider: CultureInfo.InvariantCulture,
+                rollingInterval: RollingInterval.Day,
+                retainedFileCountLimit: 14)
+            .CreateLogger();
+        builder.Logging.ClearProviders();
+        builder.Services.AddSerilog(serilog, dispose: false);
+        using var loggers = new SerilogLoggerFactory(serilog, dispose: false);
+        var logger = loggers.CreateLogger("Cogito.Supervisor.Host");
+
+        // It reports the provider it runs harnesses on when it enrolls, which its environment takes as its kind
+        // (ADR-0254), and what the kind means (ADR-0012).
+        var connector = provider.Connector;
+
+        // With the key source cogito2 the platform releases the key at every start, so the identity and the connection
+        // it is asked with live beside the store, not in it (ADR-0276): the source settles both before the store opens.
+        ReleasedStoreKey? released = null;
+        try
+        {
+            // The store is opened here with the key its named source gives (ADR-0263): nothing is guessed, and with
+            // no key, or one that does not open the store, nothing starts. The container disposes the store.
+            var source = StoreKeyOptions.Resolve(
+                builder.Configuration,
+                builder.Environment,
+                logger,
+                named => named switch
+                {
+                    StoreKeySource.KeyVault => KeyVaultStoreKey.Create(builder.Configuration[StoreKeyOptions.KeySourceUriKey]),
+                    StoreKeySource.Cogito2 => released = new ReleasedStoreKey(
+                        connector,
+                        checking ? null : GivenKey(builder.Configuration["Connection:Key"]),
+                        checking ? () => null : () => InitialKey(builder.Configuration) ?? AskIfThereIsAConsole(),
+                        logger,
+                        onRefusal: checking ? OnRefusal.Exit : onRefusal,
+                        refusedRetry: builder.Configuration.GetValue<TimeSpan?>("Connection:RefusedRetry")),
+                    _ => null,
+                });
+
+            if (checking)
+            {
+                return CheckCommand.RunAsync(
+                    source,
+                    released,
+                    dataDirectory,
+                    Provide(loggers),
+                    builder.Configuration["Connection:PlatformBaseUrl"],
+                    loggers,
+                    output,
+                    catalogue).GetAwaiter().GetResult();
+            }
+
+            builder.Services.AddSecretStore(dataDirectory, source);
+        }
+        catch (StoreKeyException ex)
+        {
+            // A refusal by the platform ends with the beat's code, so that a service manager does not start it again.
+            var code = ex is RefusedStoreKeyException refused ? refused.ExitCode : NoStoreKey;
+            logger.LogError("{Refusal} Stopping with exit code {ExitCode}.", ex.Message, code);
+            output.WriteLine(ex.Message);
+            return code;
+        }
+
+        // The identity key, enrollment, and the heartbeat loop (Feature 0006), as a supervisor: a distinct
+        // principal from the harness, over its own /supervisors/* endpoints (ADR-0008). The client owns no
+        // secret store: the host loads or generates the private key against its own store, or takes the one that
+        // lives beside it.
+        builder.Services.AddConnection(
+            builder.Configuration,
+            connector,
+            sp =>
+            {
+                if (released?.Identity is { } beside)
+                {
+                    return beside;
+                }
+
+                var store = sp.GetRequiredService<ISecretsStore>();
+                return IdentityKey.LoadOrCreate(
+                    () => store.Get(connector.IdentityKeyName),
+                    key => store.Set(connector.IdentityKeyName, key));
+            });
+
+        // Its work: the assignments the platform gives it, carried out through its provider (ADR-0300, ADR-0305).
+        builder.Services.AddSingleton(sp => Provide(sp.GetRequiredService<ILoggerFactory>()));
+
+        // Its preflight (ADR-0329): run at start and printed, below, then by PreflightService once the host runs, on its
+        // timer, on the stream's preflight and after a failed action, and reported. It reads; it changes nothing.
+        var every = builder.Configuration.GetValue<TimeSpan?>(PreflightTimings.EveryKey) ?? PreflightTimings.DefaultEvery;
+        builder.Services.AddSingleton(new PreflightTimings(every));
+        builder.Services.AddSingleton<PreflightSignal>();
+        builder.Services.AddSingleton(catalogue);
+        builder.Services.AddSingleton<CatalogueSignal>();
+        builder.Services.AddSingleton(sp => new CatalogueSource(sp.GetRequiredService<IHarnessProvider>(), catalogue));
+        builder.Services.AddSingleton<IPreflightMachine, PreflightMachine>();
+        builder.Services.AddSingleton(sp =>
+        {
+            var store = sp.GetRequiredService<ISecretsStore>();
+            var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ConnectionOptions>>();
+            return new SupervisorPreflight(
+                sp.GetRequiredService<IHarnessProvider>(),
+                dataDirectory,
+                () => Uri.TryCreate(options.Value.PlatformBaseUrl, UriKind.Absolute, out var address) ? address : null,
+                () => IdentityOf(store, released),
+                sp.GetRequiredService<IPreflightMachine>(),
+                new HttpClient(),
+                sp.GetRequiredService<TimeProvider>(),
+                sp.GetRequiredService<ILogger<SupervisorPreflight>>(),
+                sp.GetRequiredService<CatalogueSource>(),
+                sp.GetRequiredService<CatalogueSignal>());
+        });
+
+        builder.Services.AddHostedService<WorkService>();
+        builder.Services.AddHostedService<PreflightService>();
+        builder.Services.AddHostedService<CatalogueService>();
+
+        // The connection is settled once the store is open, below, and before anything reads the options.
+        ConnectionKey? connection = null;
+        builder.Services.PostConfigure<ConnectionOptions>(options =>
+        {
+            options.OnRefusal = onRefusal;
+            options.PlatformBaseUrl = string.IsNullOrEmpty(options.PlatformBaseUrl) ? connection!.PlatformBaseUrl.ToString() : options.PlatformBaseUrl;
+            options.NodeId = string.IsNullOrEmpty(options.NodeId) ? connection!.NodeId : options.NodeId;
+            options.EnrollmentToken = string.IsNullOrEmpty(options.EnrollmentToken) ? connection!.EnrollmentToken : options.EnrollmentToken;
+        });
+
+        using var host = builder.Build();
+
+        var store = host.Services.GetRequiredService<ISecretsStore>();
+        try
+        {
+            connection = released?.Connection ?? Connection(builder.Configuration["Connection:Key"], () => InitialKey(builder.Configuration), store);
+        }
+        catch (StoreKeyException ex)
+        {
+            // an initial key that is not one: said as the key source cogito2 says it, before the store opens
+            output.WriteLine(ex.Message);
+            return NoStoreKey;
+        }
+
+        output.WriteLine($"Supervisor {connection.NodeId} is connecting to {connection.PlatformBaseUrl}.");
+
+        // What it is short of, where the person setting it up is (ADR-0332); it starts regardless, and the platform
+        // decides whether it is given work. The identity key is made when it first connects, so it is not yet expected.
+        var checks = host.Services.GetRequiredService<SupervisorPreflight>().RunAsync(identityExpected: false, CancellationToken.None).GetAwaiter().GetResult();
+        foreach (var check in checks.Where(check => check.Status != PreflightStatus.Passed))
+        {
+            output.WriteLine(check);
+        }
+
+        output.WriteLine($"Logs are written to {logs}. Press Ctrl+C to stop.");
+
+        // read before it runs: running disposes the host
+        var refusals = host.Services.GetRequiredService<IRefusalState>();
+
+        host.Run();
+
+        // The platform refused it and it stopped itself (ADR-0255, ADR-0334): say why, and end with the code that tells a
+        // service manager not to start it again (systemd: RestartPreventExitStatus=2 3 4 5): 3 until it is let back in,
+        // 5 for good.
+        var exitCode = System.Environment.ExitCode;
+        switch (exitCode)
+        {
+            case ExitCodes.Disabled or ExitCodes.Replaced:
+                var refusal = refusals.Current ?? Refusal.Disabled;
+                output.WriteLine($"Supervisor {connection.NodeId} was refused: {refusal.Reason()}, so it has stopped (exit code {exitCode}). {Capitalized(refusal.Remedy())}.");
+                break;
+            case ExitCodes.WrongKind:
+                output.WriteLine(refusals.WrongKind is { } detail
+                    ? $"Supervisor {connection.NodeId} was refused: {detail} It has stopped (exit code {ExitCodes.WrongKind})."
+                    : $"Supervisor {connection.NodeId} is of kind '{provider.Kind}' and its environment is of another kind, so it has stopped (exit code {ExitCodes.WrongKind}). Add a supervisor to an environment of its own kind.");
+                break;
+        }
+
+        return exitCode;
+    }
+
+    /// <summary>What <c>--on-refusal</c> names, <see cref="OnRefusal.Exit"/> when nothing does, or none for anything else.</summary>
+    internal static OnRefusal? OnRefusalOf(string? value) =>
+        value?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "exit" => OnRefusal.Exit,
+            "wait" => OnRefusal.Wait,
+            _ => null,
+        };
+
+    private static string Capitalized(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+
+    /// <summary>
+    /// The supervisor's identity key as the preflight reads it back (R1): from the store, which is read whichever key
+    /// source opened it, or, with the key source <c>cogito2</c>, from beside it (ADR-0276).
+    /// </summary>
+    internal static string? IdentityOf(ISecretsStore store, ReleasedStoreKey? released)
+    {
+        var stored = store.Get(Connector.Supervisor.IdentityKeyName);
+        return released?.Identity is not null ? released.Identity.PublicKeySpki : stored;
+    }
+
+    /// <summary>
+    /// The key given with <c>--key</c>, which is saved; or else the one saved by an earlier run; or else, on the first
+    /// run, the initial key (ADR-0023) or one asked for. A supervisor that has connected once therefore needs nothing
+    /// more than its data folder.
+    /// </summary>
+    private static ConnectionKey Connection(string? configuredKey, Func<ConnectionKey?> initialKey, ISecretsStore store)
+    {
+        ConnectionKey? given = null;
+        if (!string.IsNullOrWhiteSpace(configuredKey) && !ConnectionKey.TryParse(configuredKey, out given))
+        {
+            throw new InvalidOperationException("That is not a connection key: copy it again from the web app.");
+        }
+
+        return SavedConnection.LoadOrSave(given, store.Get, store.Set, ConnectionPrefix)
+            ?? SavedConnection.LoadOrSave(initialKey() ?? Ask(), store.Get, store.Set, ConnectionPrefix)!;
+    }
+
+    /// <summary>
+    /// <c>Connection:InitialKey</c> (ADR-0023), read only while no connection is held: none when it isn't set. It is
+    /// never logged, nor repeated when it isn't a connection key.
+    /// </summary>
+    /// <exception cref="StoreKeyException">What was set is not a connection key.</exception>
+    private static ConnectionKey? InitialKey(IConfiguration configuration)
+    {
+        var initial = configuration["Connection:InitialKey"];
+        if (string.IsNullOrWhiteSpace(initial))
+        {
+            return null;
+        }
+
+        return ConnectionKey.TryParse(initial, out var key)
+            ? key
+            : throw new StoreKeyException("Connection:InitialKey is not a connection key: copy it again from the web app.");
+    }
+
+    /// <summary>The key given with <c>--key</c>, for the source that needs it before the store opens.</summary>
+    /// <exception cref="StoreKeyException">What was given is not a connection key.</exception>
+    private static ConnectionKey? GivenKey(string? configuredKey)
+    {
+        if (string.IsNullOrWhiteSpace(configuredKey))
+        {
+            return null;
+        }
+
+        return ConnectionKey.TryParse(configuredKey, out var given)
+            ? given
+            : throw new StoreKeyException("That is not a connection key: copy it again from the web app.");
+    }
+
+    /// <summary>Asks for a key at the console, or answers none when there is no console to ask at.</summary>
+    private static ConnectionKey? AskIfThereIsAConsole() => Console.IsInputRedirected ? null : Ask();
+
+    /// <summary>Asks for a key until one is given; with no one to ask, as under a service manager, it refuses to start.</summary>
+    private static ConnectionKey Ask()
+    {
+        if (Console.IsInputRedirected)
+        {
+            throw new InvalidOperationException(
+                "This supervisor has no connection key: run it once interactively, pass its key with --key <key>, or set Connection:InitialKey.");
+        }
+
+        Console.WriteLine("This supervisor has not connected before. Add a supervisor in the web app, then paste its connection key.");
+        while (true)
+        {
+            Console.Write("Connection key: ");
+            var line = Console.ReadLine() ?? throw new InvalidOperationException("No connection key was given.");
+
+            if (ConnectionKey.TryParse(line, out var key))
+            {
+                return key;
+            }
+
+            Console.WriteLine("That is not a connection key. Copy it again from the web app.");
+        }
+    }
+}

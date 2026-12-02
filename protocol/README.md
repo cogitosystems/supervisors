@@ -1,0 +1,90 @@
+# The supervisor protocol, version 1.1
+
+What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
+harness's machine. It is written down here, owned here, and public with this repository
+([ADR-0010](../docs/architecture/0010-the-protocol-is-written-down-here.md)). This repository's client is tested against
+it; the platform checks its side against a copy.
+
+Someone writing a provider of their own (a fork's variant, [ADR-0009](../docs/architecture/0009-each-provider-is-a-variant-with-its-own-executable.md))
+needs nothing else to connect: every request, every answer and refusal, how to sign and seal, and how long a version is
+served.
+
+## The pages
+
+| Page | What it covers |
+|---|---|
+| [enrolment-and-presence.md](enrolment-and-presence.md) | The connection key; `enroll`, `heartbeat`, `goodbye`; the host report; `machine_bound` and `holds_one_harness`; `build` |
+| [work.md](work.md) | The event stream (`ready`, `work`, `preflight`); `work`; `work/{harness}/report`; `work/{harness}/key` |
+| [catalogue-and-preflight.md](catalogue-and-preflight.md) | `catalogue`; `preflight` |
+| [store-key.md](store-key.md) | `storekey`: the store key the platform holds and releases at every start |
+| [signing.md](signing.md) | The identity key; a beat's signature; a signed request's headers and purposes |
+| [sealing.md](sealing.md) | HPKE (RFC 9180): the suite, and what each `info` binds |
+| [refusals.md](refusals.md) | Every problem type, and the exit codes a supervisor ends with |
+| [launcher.md](launcher.md) | Setup's launcher: its path and sudoers rule, targets, options, `status`, exit codes |
+
+[`schemas/`](schemas/) holds a JSON Schema (2020-12) for every body, [`samples/`](samples/) a valid sample of each, and
+[`vectors/`](vectors/) a signature and a sealed message, made with test keys, that an implementation can check itself
+against.
+
+| Body | Schema | Sent with |
+|---|---|---|
+| Enrolment | [`enroll-request`](schemas/enroll-request.schema.json) | `POST enroll` |
+| A beat | [`signed-beat`](schemas/signed-beat.schema.json) | `POST heartbeat`, `POST goodbye` |
+| Asking for a sealed key | [`release-request`](schemas/release-request.schema.json), [`connection-key-request`](schemas/connection-key-request.schema.json) | `POST storekey`, `POST work/{harness}/key` |
+| A sealed key | [`release-response`](schemas/release-response.schema.json) | their `200` |
+| Assignments | [`work-assignments`](schemas/work-assignments.schema.json) | `GET work`'s `200` |
+| A report on an assignment | [`work-report`](schemas/work-report.schema.json) | `POST work/{harness}/report` |
+| Preflight | [`preflight-report`](schemas/preflight-report.schema.json) | `POST preflight` |
+| Catalogue | [`catalogue`](schemas/catalogue.schema.json) | `POST catalogue` |
+| A refusal | [`problem`](schemas/problem.schema.json) | any `4xx` that names a reason |
+| What a machine holds | [`machine-status`](schemas/machine-status.schema.json) | Setup's `status` (not the platform's) |
+
+## Conventions
+
+- **Routes.** Every route is relative to the platform's address, as the connection key gives it (one `/` between
+  them): `/supervisors/{id}/…`, where `{id}` is the supervisor's id as the connection key gives it, 32 lower-case
+  hexadecimal digits.
+- **Bodies.** Each page names a body's properties; its schema says which are required and their types. A property a
+  page calls optional may be left out.
+- **JSON** is UTF-8, `application/json`, with `snake_case` names. A property that is absent and one that is `null` mean
+  the same.
+- **Binary values** are base64url without padding, except the identity key and a beat's signature, which are standard
+  base64 with padding, as they always have been.
+- **Times** are RFC 3339 in bodies, and Unix seconds in the `X-Cogito-Timestamp` header.
+- **Refusals** are problem details (RFC 9457, `application/problem+json`): a supervisor acts on the status and the
+  `type`, and shows the `detail` to people. [refusals.md](refusals.md) lists them; `…:machine-taken` there and
+  elsewhere is short for `urn:cogito2:supervisor:machine-taken`.
+- **Readers ignore what they don't know**: a property, an event, a problem type, a field of Setup's `status`. Both sides
+  do, and must, so that either can add to the protocol without the other changing (below).
+- **Retries.** A transport failure or a `5xx` is never a refusal: try again, backing off. Each page says which answers
+  are worth trying again.
+
+## Versioning
+
+[ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
+versioned by its rules, not on the wire.
+
+- **This document is version `1.1`.** Nothing in a request names a version. `1.1` added the optional `build` to
+  enrolment and the host report ([enrolment-and-presence.md](enrolment-and-presence.md#the-build-build),
+  [ADR-0018](../docs/architecture/0018-a-supervisor-reports-its-build-digest.md)); `1.0` was the protocol as first
+  written down.
+- **Within a major version, changes are additive only:** new optional properties, new routes, new event types, new
+  problem types. A required property is never added, and nothing is removed or changes meaning. A schema changes within a
+  major version only by adding optional properties. A minor version (`1.1`) says what was added.
+- **Every reader ignores what it doesn't know**, so an older supervisor keeps working with a newer platform, and a newer
+  supervisor with an older one: what it adds is ignored.
+- **A breaking change is a new major version under a new route prefix** (`/v2/supervisors/…`). The platform serves it
+  beside the old one for **twelve months** from its release.
+- **After that, the old prefix answers `410 Gone`**, with a problem type naming the supervisor too old, on which a
+  supervisor exits with a code of its own so that a service manager doesn't restart it. The type and the code are
+  defined with the first major version that needs them.
+- Version 1 is today's routes, at today's paths: no prefix.
+
+The [launcher contract](launcher.md) is versioned by the same rules: `status` only ever gains fields, a target or option
+is never removed or changed in meaning within a major version.
+
+## Changing the protocol
+
+A change is made here first: the page, the schema and sample, the client and its tests, with an ADR when it's material.
+The platform then refreshes its copy and changes its side. The order is the rules above: the platform can add before any
+supervisor uses what it added, and a supervisor can send what the platform will ignore until it adopts it.

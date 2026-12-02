@@ -1,0 +1,68 @@
+using System.Security.Cryptography;
+using TUnit.Core.Enums;
+
+namespace Cogito.Supervisor.EndToEnd;
+
+/// <summary>Enrolment, presence, the store key and what the supervisor declares (enrolment-and-presence.md, store-key.md).</summary>
+[RunOn(OS.Linux)]
+public sealed class EnrolmentTests : EndToEndTest
+{
+    [Test]
+    public async Task ItEnrolsAndIsPresent()
+    {
+        this.Start();
+
+        await this.EventuallyAsync(() => this.SupervisorSent("heartbeat").Count(beat => beat.Taken) >= 2, "two heartbeats from the supervisor");
+
+        var enrolment = this.SupervisorSent("enroll").Single(enrolment => enrolment.Taken).Body!.Value;
+        await Assert.That(enrolment.GetProperty("provider").GetString()).IsEqualTo("echo-test");
+        await Assert.That(enrolment.GetProperty("machine_bound").GetBoolean()).IsFalse();
+        await Assert.That(enrolment.GetProperty("holds_one_harness").GetBoolean()).IsFalse();
+        await Assert.That(enrolment.GetProperty("public_key").GetString()).IsEqualTo(this.Platform.Supervisor.Enrolled);
+
+        // the build digest of the executable it runs as, at enrolment and in the beat carrying its host (ADR-0018); every
+        // body the stand-in took was valid against its schema
+        var build = Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(SupervisorRun.Executable)));
+        await Assert.That(enrolment.GetProperty("build").GetString()).IsEqualTo(build);
+        var host = this.SupervisorSent("heartbeat").First(beat => beat.Taken && beat.Body!.Value.TryGetProperty("os", out _)).Body!.Value;
+        await Assert.That(host.GetProperty("build").GetString()).IsEqualTo(build);
+    }
+
+    [Test]
+    public async Task ItDeclaresItself()
+    {
+        this.Start();
+
+        await this.EventuallyAsync(
+            () => this.SupervisorSent("catalogue").Any(catalogue => catalogue.Taken) && this.SupervisorSent("preflight").Any(preflight => preflight.Taken),
+            "the supervisor's catalogue and preflight");
+
+        var catalogue = this.SupervisorSent("catalogue").First(catalogue => catalogue.Taken).Body!.Value;
+        var environment = catalogue.GetProperty("environments").EnumerateArray().Single();
+        await Assert.That(environment.GetProperty("key").GetString()).IsEqualTo("echo");
+        var size = environment.GetProperty("sizes").EnumerateArray().Single();
+        await Assert.That(size.GetProperty("key").GetString()).IsEqualTo("echo");
+        await Assert.That(size.GetProperty("default").GetBoolean()).IsTrue();
+
+        var preflight = this.SupervisorSent("preflight").First(preflight => preflight.Taken).Body!.Value;
+        var check = preflight.GetProperty("checks").EnumerateArray().Single(check => check.GetProperty("name").GetString() == "harnesses-folder");
+        await Assert.That(check.GetProperty("status").GetString()).IsEqualTo("passed").Because(check.GetRawText());
+    }
+
+    [Test]
+    public async Task ItsStoreKeyIsReleasedAtEveryStart()
+    {
+        var first = this.Start();
+        await this.BeatsAsync(DateTimeOffset.MinValue);
+        var enrolled = this.Platform.Supervisor.Enrolled;
+        await Assert.That(await first.StopAsync()).IsEqualTo(0).Because(first.Said());
+
+        var since = DateTimeOffset.UtcNow;
+        this.Start(withKey: false);
+
+        await this.BeatsAsync(since);
+        await Assert.That(this.SupervisorSent("storekey").Count(release => release.Taken && release.At > since)).IsEqualTo(1);
+        await Assert.That(this.SupervisorSent("enroll").Count(enrolment => enrolment.Taken)).IsEqualTo(1);
+        await Assert.That(this.Platform.Supervisor.Enrolled).IsEqualTo(enrolled);
+    }
+}

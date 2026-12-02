@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>The supervisor, as a library a variant's Main runs with its one provider (ADR-0009): command line, key sources, store, connection, catalogue, preflight, work and check.</Description>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cogito.Supervisor.Host</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Serilog.Extensions.Hosting" />
+    <PackageReference Include="Serilog.Sinks.File" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Cogito.Supervisor.Connection/Cogito.Supervisor.Connection.csproj" />
+    <ProjectReference Include="../Cogito.Supervisor.Secrets/Cogito.Supervisor.Secrets.csproj" />
+    <ProjectReference Include="../Cogito.Supervisor.Secrets.Azure/Cogito.Supervisor.Secrets.Azure.csproj" />
+    <ProjectReference Include="../Cogito.Supervisor.Providers/Cogito.Supervisor.Providers.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Cogito.Supervisor.Providers" />
+    <Using Include="Cogito.Supervisor.Providers.Setup" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cogito.Supervisor.Host.Tests" />
+  </ItemGroup>
+
+</Project>

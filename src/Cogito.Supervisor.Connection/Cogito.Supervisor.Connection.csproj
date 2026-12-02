@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>The client side of connecting to the Cogito² control plane: the identity key, the connection key and its saving, enrol, heartbeat and goodbye, and the host report.</Description>
+    <PackageTags>control-plane, enrollment, presence, heartbeat</PackageTags>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cogito.Supervisor.Connection</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Options" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Http" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Cogito.Supervisor.Sealing/Cogito.Supervisor.Sealing.csproj" />
+    <ProjectReference Include="../Cogito.Supervisor.Secrets/Cogito.Supervisor.Secrets.csproj" />
+  </ItemGroup>
+
+</Project>

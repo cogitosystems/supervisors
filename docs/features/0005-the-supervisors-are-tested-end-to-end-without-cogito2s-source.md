@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #5 |
 | ADRs   | ADR-0013 |
 
@@ -362,6 +362,47 @@ Walked 2026-12-02 with the owner.
 | Observability | Met | A failure names what the stand-in saw or didn't |
 | Failure modes | Met | Missing and tampered bundles, refusal, invalid options, the platform away |
 | Non-development tasks | Met | Non-Development Tasks |
+
+## Implementation Notes
+
+- **The layout** is the Design's, plus `EchoHarness.cs` (what one harness's folder holds, and starting and stopping its
+  two processes) in the variant and `StandInNode.cs` (a supervisor or harness: its token, enrolled key, store key and
+  streams) in the stand-in. A harness lives in `{--harnesses}/{harness}/`: `versions/{version}/` (the bundle, moved
+  there only once its SHA-256 and signature were checked), `data/` (the gateway's data folder), `version`, `connected`
+  (its identity is held, so no new key is asked for), `gateway.pid` and `runtime.pid`. A version's folder is named by
+  the assignment's version, not the manifest's, so 1.0.1 served from echo 1.0.0's bundle is a folder of its own.
+- **The runtime needs `--contract`.** Echo 0.6.0's runtime refuses to start without `--contract <folder>`, which the
+  manifest's `start` doesn't name; it runs as `--socket data/runtime.sock --contract data/contract`, in the gateway's data
+  folder, where a gateway expects its runtime, rather than R1's `<folder>/runtime.sock`.
+- **The gateway takes `--urls http://127.0.0.1:0` and no proxy ports.** With no desired state (the stand-in gives no
+  configuration) a gateway listens on its admin address alone and composes no proxies, so R1's free ports for them aren't
+  needed. It also takes `--Connection:HeartbeatInterval`, passed on from the supervisor's own, so that in the suite both
+  beat every 2 seconds.
+- **The stand-in serves a little more than R2 lists**: `/health` (the supervisor's preflight reads it), and for each
+  gateway its `events` stream (`ready`, then nothing), `secrets/report`, `secrets/ack` and `configuration/report`, each
+  signature verified, each answering nothing to do; `configuration` answers `404`, none set. It also holds its own
+  `work-assignments` and `release-response` to their schemas. A schema or signature failure is answered `400`/`401` and
+  fails the test in its `After(Test)` hook, naming the route, the schema and the body.
+- **Scenarios as written, with these readings.** A supervisor never reports `running` (cogito2 ADR-0296), so "ending in its
+  running phase" is `started` with outcome `done`. In *Outlives its supervisor* the stand-in assigns H `deploy` again
+  after the restart, as a platform reconciling would: H is found running at its version and left be (same process, no
+  new key), and reported `started`. The tampered bundle changes `gateway/appsettings.json` and its line in
+  `SHA256SUMS`, so the signature over `SHA256SUMS` is what fails ("is verified by no bundle key"), and no key is asked
+  for: the bundle is checked before the harness connects. *The platform away* cuts every connection for three
+  heartbeats.
+- **Linux only.** The suite's classes are `[RunOn(OS.Linux)]` (Scope Boundaries: Windows isn't run), so `./build.cmd`
+  skips its 15 tests. The variant runs as `dotnet <its build>` from its own folder, where its `appsettings.json` declares
+  its one environment, `echo`; the suite finds it by an assembly attribute its project writes. The supervisor's key goes
+  on `--key` (a test key); each harness's goes on the gateway's standard input alone. A process counts as running while
+  `/proc/{pid}/exe` is under its harness's folder, so one ended but not yet reaped counts as ended.
+- **Speed.** The 15 scenarios run in parallel: 15 s locally, 30–35 s in a container limited to 2 CPUs, and in CI 71 s on
+  x64 (with the bundle's download) and 46 s on arm64. Run 4 times in the SDK image, 3 more limited to 2 CPUs, and on both
+  CI jobs, with no failure and nothing left running or in `/tmp`.
+- **The manual check** (Testing Strategy): with `WorkPhases.Started` changed to `"running"`, the deploy scenario failed
+  naming `work-report.schema.json`, `/phase` and the body.
+- **Verified** with `./build.cmd` (528 passed, the suite's 15 skipped) and on Linux in the .NET 10 SDK image from a fresh
+  clone (`./build.sh default smoke`: 537 passed, the 6 Windows-only skipped, the bundle downloaded once into
+  `artifacts/echo/`).
 
 ## References
 

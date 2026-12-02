@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/catalogue.schema.json",
+  "title": "Catalogue",
+  "description": "POST /supervisors/{id}/catalogue, signed for cogito2-catalogue: every environment the supervisor deploys into, with its sizes. Protocol 1.0.",
+  "type": "object",
+  "required": ["environments"],
+  "properties": {
+    "environments": {
+      "description": "At least one; exactly one for a machine-bound kind.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": { "$ref": "#/$defs/environment" }
+    }
+  },
+  "$defs": {
+    "key": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "maxLength": 63
+    },
+    "tier": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "maxLength": 32
+    },
+    "environment": {
+      "type": "object",
+      "required": ["key", "sizes"],
+      "properties": {
+        "key": { "$ref": "#/$defs/key", "description": "The environment's key, once in the catalogue." },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "tier": { "$ref": "#/$defs/tier" },
+        "sizes": {
+          "type": "array",
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/size" }
+        }
+      }
+    },
+    "size": {
+      "type": "object",
+      "required": ["key", "default", "vcpu", "memory_mib", "disk_gib", "architecture"],
+      "properties": {
+        "key": { "$ref": "#/$defs/key", "description": "The size's key, once in its environment." },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "tier": { "$ref": "#/$defs/tier" },
+        "default": { "description": "Whether it is the environment's default; at most one is.", "type": "boolean" },
+        "vcpu": { "type": "integer", "minimum": 1 },
+        "memory_mib": { "type": "integer", "minimum": 1 },
+        "disk_gib": { "type": "integer", "minimum": 0 },
+        "disk_free_gib": { "type": "integer", "minimum": 0 },
+        "architecture": { "enum": ["x64", "arm64"] },
+        "os": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "gpu": {
+          "type": "object",
+          "required": ["count"],
+          "properties": {
+            "count": { "type": "integer", "minimum": 1 },
+            "model": { "type": "string", "minLength": 1, "maxLength": 128 }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>Sealing to a public key, and signing a node's requests: HPKE (RFC 9180) base mode over DHKEM(P-256, HKDF-SHA256), HKDF-SHA256 and AES-256-GCM, built from .NET's own primitives, and the canonical string a node signs for every request beyond its beats (ADR-0270). Used by the connection client.</Description>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cogito.Supervisor.Sealing</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cogito.Supervisor.Sealing.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/work-assignments.schema.json",
+  "title": "Work assignments",
+  "description": "The 200 answer of GET /supervisors/{id}/work, signed for cogito2-work: the supervisor's live assignments. Protocol 1.0.",
+  "type": "object",
+  "required": ["assignments"],
+  "properties": {
+    "assignments": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/assignment" }
+    }
+  },
+  "$defs": {
+    "assignment": {
+      "type": "object",
+      "required": ["harness", "epoch", "expires_at", "action", "keep_data", "target"],
+      "properties": {
+        "harness": {
+          "description": "The harness's id, 32 hexadecimal digits.",
+          "type": "string",
+          "minLength": 1
+        },
+        "epoch": {
+          "description": "The assignment's epoch, which every report and key request for it carries.",
+          "type": "integer"
+        },
+        "expires_at": {
+          "description": "When the assignment lapses unless a report renews it.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "action": {
+          "description": "The one action to take.",
+          "enum": ["deploy", "update", "restart", "stop", "start", "remove"]
+        },
+        "keep_data": {
+          "description": "On remove: whether the harness's data is kept on the machine.",
+          "type": "boolean"
+        },
+        "version": {
+          "description": "The harness version to run; null when none is current.",
+          "type": ["string", "null"]
+        },
+        "target": {
+          "description": "What the action reaches: the harness's desired generation, and the run state it is left in.",
+          "type": "object",
+          "required": ["generation", "run"],
+          "properties": {
+            "generation": { "type": "integer" },
+            "run": {
+              "description": "running, stopped (a disabled harness), or absent (removed).",
+              "type": "string"
+            }
+          }
+        },
+        "runtime": {
+          "description": "The runtime the harness runs.",
+          "type": ["string", "null"]
+        },
+        "bundles": {
+          "description": "The version's bundles, one per runtime identifier; null when no version is targeted.",
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "required": ["rid", "address", "sha256"],
+            "properties": {
+              "rid": { "description": "The runtime identifier: linux-x64, linux-arm64.", "type": "string" },
+              "address": { "description": "Where to download it.", "type": "string", "format": "uri" },
+              "sha256": { "description": "Its SHA-256, lower-case hexadecimal.", "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        },
+        "environment": {
+          "description": "The key of the environment, of the supervisor's catalogue, the harness is placed in.",
+          "type": ["string", "null"]
+        },
+        "size": {
+          "description": "The key of the size, of that environment, the harness is placed on.",
+          "type": ["string", "null"]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/work-report.schema.json",
+  "title": "Work report",
+  "description": "POST /supervisors/{id}/work/{harness}/report, signed for cogito2-work-report. Protocol 1.0.",
+  "type": "object",
+  "required": ["epoch", "phase"],
+  "properties": {
+    "epoch": {
+      "description": "The assignment's epoch.",
+      "type": "integer"
+    },
+    "phase": {
+      "description": "The phase the supervisor observes.",
+      "enum": ["pending", "provisioning", "started", "stopped", "removing", "gone", "failed"]
+    },
+    "message": {
+      "description": "What is happening, for people.",
+      "type": "string"
+    },
+    "reference": {
+      "description": "The provider's own reference for the machine.",
+      "type": "string"
+    },
+    "outcome": {
+      "description": "Present when the report ends the assignment.",
+      "enum": ["done", "failed"]
+    }
+  }
+}

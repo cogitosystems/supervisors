@@ -1,0 +1,26 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Cogito.Supervisor.Bundles/Cogito.Supervisor.Bundles.csproj" />
+    <Project Path="src/Cogito.Supervisor.Connection/Cogito.Supervisor.Connection.csproj" />
+    <Project Path="src/Cogito.Supervisor.Sealing/Cogito.Supervisor.Sealing.csproj" />
+    <Project Path="src/Cogito.Supervisor.Secrets.Azure/Cogito.Supervisor.Secrets.Azure.csproj" />
+    <Project Path="src/Cogito.Supervisor.Secrets/Cogito.Supervisor.Secrets.csproj" />
+    <Project Path="src/Cogito.Supervisor.Host/Cogito.Supervisor.Host.csproj" />
+    <Project Path="src/Cogito.Supervisor.Local/Cogito.Supervisor.Local.csproj" />
+    <Project Path="src/Cogito.Supervisor.Providers/Cogito.Supervisor.Providers.csproj" />
+    <Project Path="src/Cogito.Supervisor.Providers.Local/Cogito.Supervisor.Providers.Local.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Cogito.Supervisor.Bundles.Tests/Cogito.Supervisor.Bundles.Tests.csproj" />
+    <Project Path="tests/Cogito.Supervisor.Connection.Tests/Cogito.Supervisor.Connection.Tests.csproj" />
+    <Project Path="tests/Cogito.Supervisor.EndToEnd/Cogito.Supervisor.EndToEnd.csproj" />
+    <Project Path="tests/Cogito.Supervisor.EndToEnd.Variant/Cogito.Supervisor.EndToEnd.Variant.csproj" />
+    <Project Path="tests/Cogito.Supervisor.Sealing.Tests/Cogito.Supervisor.Sealing.Tests.csproj" />
+    <Project Path="tests/Cogito.Supervisor.Secrets.Tests/Cogito.Supervisor.Secrets.Tests.csproj" />
+    <Project Path="tests/Cogito.Supervisor.Host.Tests/Cogito.Supervisor.Host.Tests.csproj" />
+    <Project Path="tests/Cogito.Supervisor.Image.Tests/Cogito.Supervisor.Image.Tests.csproj" />
+    <Project Path="tests/Cogito.Supervisor.Install.Tests/Cogito.Supervisor.Install.Tests.csproj" />
+    <Project Path="tests/Cogito.Supervisor.Protocol.Tests/Cogito.Supervisor.Protocol.Tests.csproj" />
+    <Project Path="tests/Cogito.Supervisor.Providers.Local.Tests/Cogito.Supervisor.Providers.Local.Tests.csproj" />
+  </Folder>
+</Solution>

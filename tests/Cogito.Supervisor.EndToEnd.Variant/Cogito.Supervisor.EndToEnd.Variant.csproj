@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The end-to-end suite's variant (#5, D2): a thin executable over the host library, as ADR-0009's variants are, whose
+       provider runs the published echo harness. It is run by Cogito.Supervisor.EndToEnd, and its image by
+       Cogito.Supervisor.Image.Tests (feature 0008); it is never archived, released or pushed (ADR-0021). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cogito.Supervisor.EndToEnd.Variant</RootNamespace>
+    <!-- Every variant's binary is cogito-supervisor (#3, D4). -->
+    <AssemblyName>cogito-supervisor</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!-- Published for a runtime identifier as every variant is: one self-contained file (feature 0009), which its image runs
+       (ADR-0022). An ordinary build names none. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Cogito.Supervisor.Host/Cogito.Supervisor.Host.csproj" />
+    <ProjectReference Include="../../src/Cogito.Supervisor.Bundles/Cogito.Supervisor.Bundles.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

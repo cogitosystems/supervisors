@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #12, refined together with #14 |
 | ADRs   | ADR-0014, ADR-0015, ADR-0016, ADR-0017, ADR-0018 |
 
@@ -305,6 +305,75 @@ Walked 2026-12-02 with the owner.
 | Observability | Met | Every refusal names its cause; the label shows what the supervisor reported |
 | Failure modes | Met | Tampered, wrong key, wrong digest, missing release, missing tools, an existing release |
 | Non-development tasks | Met | Non-Development Tasks |
+
+## Implementation Notes
+
+Implemented for #12 and #14 together, as D1 has it.
+
+- **The layout** is the Design's, plus `build/InstallScript.cs`, the one writer of the installer's markers. The build
+  program uses it with `BundleKeys.All` (`Build.csproj` references `Cogito.Supervisor.Bundles`, which is
+  `InternalsVisibleTo` `Build`), and `Cogito.Supervisor.Install.Tests` links it in with a test key and the stand-in's
+  address. The writer refuses an empty key list, a template without both markers, and any value holding a `'` or `@`.
+  Each key is written after a `# <id>` comment.
+- **`inputs.json`** is `{ kind, variant, version, rid, commit }`, indented, with the commit from `git rev-parse HEAD`.
+  `./build.sh inputs` depends on `archive` and writes `install-<v>.sh` (mode 0755) and `SHA256SUMS` in `sha256sum`'s
+  format. It refuses variants built at different versions.
+- **The release job.** The spec names the jobs `build` and `arm64`; they're `x64` and `arm64`. The x64 job runs
+  `./build.sh default inputs` and uploads `artifacts/inputs/` as the artifact `inputs`, which replaces `archives`. The
+  `inputs` job (tags only, `needs: [x64, arm64]`, `contents: write`) publishes that artifact, the files built and tested,
+  instead of building again. Before it creates the release it fails in three cases: the tag isn't an ancestor of
+  `origin/main`, there's no `install-<tag>.sh` (the build's version isn't the tag), or a release of the tag exists.
+  Tags with a `-` are marked pre-release. Checked with actionlint (and its shellcheck), not run for real: no tag was
+  pushed.
+- **The protocol is 1.1.** Its own rules say a minor version names what it added, so `README.md` and the two schemas
+  say `1.1` added `build` (`^[0-9a-f]{64}$`, optional). `build` goes in enrolment only with a `provider`, as
+  `machine_bound` does, so the gateway's connector sends none. In beats it goes wherever the host report does: the
+  first beat after a start or a failed beat. `HostReport.DigestOf` answers null when there's no path or the file
+  can't be read (`IOException`, `UnauthorizedAccessException`).
+- **The installer, beyond R3:**
+  - It requires `--key`, since a piped script can't be asked for one. `--data` defaults to
+    `/var/lib/cogito/supervisor`, the local README's. Every other argument goes on to `supervisor.sh install` unchanged.
+  - "The latest" is the highest `x.y.z` without a pre-release part. A pre-release installs only when `--version` names
+    it.
+  - systemd is detected by `/run/systemd/system`.
+  - There's no `jq`: the index is split at its braces, and an archive is the object whose `path` is
+    `local/<v>/supervisor-local-<v>-<rid>.tar.gz`.
+  - Once the digest matches, it extracts the archive into its own temporary folder and checks it there. "Nothing
+    extracted" means nothing outside that folder, which is removed on exit. It refuses entries other than files and
+    folders, files `SHA256SUMS` doesn't list, and a missing `supervisor.sh`.
+  - A checked archive replaces any `/opt/cogito-supervisor/<v>/`.
+  - Everything runs from `main` at the end, so piping is safe. A refusal exits 1; otherwise the exit code is
+    `supervisor.sh install`'s. Shellcheck is clean.
+- **What the installer needs of `releases`** (cogitosystems/releases#6):
+  - `SHA256SUMS` and `SHA256SUMS.sig` at the archive's root.
+  - `SHA256SUMS` lists every other file, `setup/Cogito2.Gateway.Setup` included, as `sha256sum` writes it.
+  - The archive holds files and folders alone.
+  - The index's `path` is relative to `supervisor/` and named as ADR-0016 has it, and `sha256` is hex.
+- **Tests.**
+  - `Cogito.Supervisor.Install.Tests` has 4 writer tests (R4, on every OS) and 13 Linux scenarios, about 12 s: the R3
+    criteria, plus a file not matching `SHA256SUMS`, an unlisted file, no systemd, no `--key`, and a version not
+    released.
+  - Each scenario runs the one line, `curl … | sh -s --`, in a fresh container from an image built once a run:
+    `ubuntu:24.04` plus `curl` and `openssl`, with `/run/systemd/system` made. The build uses `--pull --platform` so
+    the image is native whatever `ubuntu:24.04` the machine holds.
+  - The containers share the host's network to reach the stand-in on the loopback.
+  - The installer carries an unrelated key first and the signing key second. The connection key appears in no output,
+    and a `bundle.pem` served beside the archive is never fetched.
+  - The end-to-end suite checks that `build` is the SHA-256 of the `dotnet` running the variant, at enrolment and in
+    the host beat. `HostReportTests` covers R5's edge.
+  - Testing Strategy's "build program tests over `artifacts/inputs/`" are the writer tests: the target itself was run
+    and its output read, on Windows and Linux.
+- **Verified:**
+  - `./build.cmd`: 537 passed, 28 Linux-only skipped.
+  - On Linux in the .NET 10 SDK image from a fresh clone, with the Docker socket and the host's network shared:
+    `./build.sh default inputs smoke` three times, 559 passed and the 6 Windows-only skipped each time. The installer
+    project was also run alone, 17 passed.
+- **Before the first real tag** (the owner):
+  - cogitosystems/releases#6 composes, signs and publishes. Until #13, `releases` needs the read token (Non-Development
+    Tasks).
+  - The release job runs once on a pre-release tag on `main`, as Testing Strategy says. Because the job refuses a
+    tag not on `main`, a scratch branch won't do. The release and tag are deleted after.
+  - Then the one line is run for real.
 
 ## References
 

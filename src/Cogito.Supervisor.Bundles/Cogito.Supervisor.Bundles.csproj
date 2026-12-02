@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>Checking a harness bundle as Setup does (ADR-0007): SHA256SUMS.sig against the compiled bundle keys, every file against SHA256SUMS, and its manifest.</Description>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cogito.Supervisor.Bundles</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cogito.Supervisor.Bundles.Tests" />
+    <!-- the build program writes the bundle keys into the installer (feature 0012 R4) -->
+    <InternalsVisibleTo Include="Build" />
+  </ItemGroup>
+
+</Project>

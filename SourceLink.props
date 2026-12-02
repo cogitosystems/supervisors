@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project>
+
+  <!--
+    SourceLink for builds that happen outside a git working tree — today, the container build.
+
+    The docker build context excludes .git/ (see .dockerignore) because carrying it would bloat the
+    context and invalidate the layer cache on every commit. Microsoft.Build.Tasks.Git therefore cannot
+    locate a repository and warns once per project, and SourceLink follows with "the generated source
+    link is empty". Rather than silence the pair we hand SourceLink the information git would have
+    given it: the Dockerfile turns the SCM queries off and passes the commit it is building, and the
+    SourceRoot below maps the in-container repo root onto raw.githubusercontent, so the published
+    image's PDBs source-link exactly as a host build's do.
+
+    On a host build SourceRevisionId is empty and the SCM queries are on, so none of this applies and
+    the real repository is used as usual.
+  -->
+
+  <PropertyGroup>
+    <_SourceLinkWithoutRepository Condition="'$(EnableSourceControlManagerQueries)' == 'false' and '$(SourceRevisionId)' != ''">true</_SourceLinkWithoutRepository>
+    <_SourceLinkRepositoryUrl>https://github.com/cogitosystems/supervisors</_SourceLinkRepositoryUrl>
+  </PropertyGroup>
+
+  <!--
+    PrivateRepositoryUrl, not RepositoryUrl: the repository is private, and the SDK only promotes the
+    URL into assembly metadata and the nuspec when PublishRepositoryUrl is set. Writing RepositoryUrl
+    here would publish it from container builds but not from host builds — the two must agree.
+  -->
+  <PropertyGroup Condition="'$(_SourceLinkWithoutRepository)' == 'true'">
+    <RepositoryType>git</RepositoryType>
+    <PrivateRepositoryUrl>$(_SourceLinkRepositoryUrl)</PrivateRepositoryUrl>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(_SourceLinkWithoutRepository)' == 'true'">
+    <!-- this file sits at the repository root, so its directory is the root of the copied sources -->
+    <SourceRoot Include="$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)'))"
+                SourceControl="git"
+                RepositoryUrl="$(_SourceLinkRepositoryUrl)"
+                RevisionId="$(SourceRevisionId)" />
+  </ItemGroup>
+
+</Project>

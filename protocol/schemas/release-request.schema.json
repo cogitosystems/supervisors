@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/release-request.schema.json",
+  "title": "Store key request",
+  "description": "POST /supervisors/{id}/storekey, signed for cogito2-store-key. Protocol 1.0.",
+  "type": "object",
+  "required": ["ephemeral_key"],
+  "properties": {
+    "ephemeral_key": {
+      "description": "A P-256 public key made for this request alone, as an uncompressed point (65 bytes), base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{87}$"
+    }
+  }
+}

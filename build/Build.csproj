@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The repository's build program (ADR-0003): the targets build.sh and build.cmd run, here and in CI. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Build</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Bullseye" />
+    <PackageReference Include="SimpleExec" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- the bundle keys, which the target inputs writes into the installer: one list (feature 0012 R4) -->
+    <ProjectReference Include="../src/Cogito.Supervisor.Bundles/Cogito.Supervisor.Bundles.csproj" />
+  </ItemGroup>
+
+</Project>

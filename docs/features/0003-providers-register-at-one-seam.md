@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #3 |
 | ADRs   | ADR-0008, ADR-0009 |
 
@@ -326,6 +326,39 @@ Walked 2026-12-02 with the owner.
 | Observability | Met | Unchanged; the startup line names the provider kind |
 | Failure modes | Met | Invalid provider options exit 1 with the registration's message, before any store opens |
 | Non-development tasks | Met | Non-Development Tasks |
+
+## Implementation Notes
+
+- **`Run`, not `RunAsync`.** The entry point is `SupervisorProgram.Run(args, registration, output)` as R2 has it
+  (ADR-0009's text says `RunAsync`); `local`'s `Main` awaits `InstallCommand.RunAsync` for `install` and `uninstall`.
+- **`local`'s library references the host library.** Its install runs `check` (`CheckCommand.Verb`, `Passed`,
+  `Failed`) and saves the connection under `SupervisorProgram.ConnectionPrefix`, and `LocalProvider` names its one size
+  `CatalogueOptions.DefaultKey`, so `Cogito.Supervisor.Providers.Local` references `Cogito.Supervisor.Host`; the host
+  references no provider. Those members are public; the rest of the host stays internal.
+- **The unit has no kinds.** With install `local`'s alone (D5), `SystemdUnit.Render` takes no provider: the unit always
+  leaves out `NoNewPrivileges` and `ProtectSystem` (ADR-0341), and the test of "any other kind keeps both" went. Install's
+  refusals say "install needs sudo and visudo", not "install with --provider local needs …".
+- **`IProcesses` is no longer in the container.** `LocalRegistration.Create` makes its own `Processes`; nothing else
+  used it.
+- **A registration's switch that repeats one of the host's** fails at start (it's added to the host's mappings with
+  `Dictionary.Add`): a programming error, not a user's.
+- **Tests.** `Host.Tests` runs the host with `FakeRegistration` (`--fake-target` → `Fake:Target`, refusing to run without it; not
+  machine-bound unless told), in `RegistrationTests` for R1/R2/R6, and machine-bound with a target
+  (`FakeRegistration.Run`) wherever a test is about the host rather than the provider (store keys, weak hosts, check,
+  the catalogue). `Providers.Local.Tests` holds `LocalProviderTests`, the install tests (now refusing `--provider`, and
+  asserting the unit has none), `HostSpecificationTests` and `LocalCheckTests` (`check` through `LocalRegistration`).
+- **The README** of the supervisor moved with its program, to `src/Cogito.Supervisor.Local/README.md`; the root README
+  says how a provider is added.
+- **What a fork edits.** No code of this repository: it lists its two projects in `Supervisors.slnx`, to be built and
+  tested, and its variant in `build/Archive.cs` (`Variants`), to be archived. One line each.
+- **Verified** with `./build.cmd` (473 tests), and on Linux in the .NET 10 SDK image from a fresh clone
+  (`./build.sh default smoke`: 467 passed, the 6 Windows-only skipped; the archive lists exactly `cogito-supervisor`,
+  `appsettings.json` and `supervisor.sh`, the first and last `0755`). In an Ubuntu 24.04 container under systemd 255,
+  `supervisor.sh install --provider local …` was refused with "install does not take '--provider'."; `install` wrote a
+  unit whose `ExecStart` is `cogito-supervisor --data … --key-source systemd`, placed the launcher and the sudoers rule,
+  and `uninstall --delete-data` removed them. The service could not load its sealed credential inside the container
+  (`/run/credentials` stays empty there), so the manual test on a real machine (Testing Strategy) is still to be done.
+- R2's search (`local`, `Local`, `LocalProvider` in `src/Cogito.Supervisor.Host`) finds nothing.
 
 ## References
 
