@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #2 |
 | ADRs   | ADR-0010, ADR-0011, ADR-0012 |
 
@@ -308,6 +308,38 @@ Walked 2026-12-02 with the owner.
 | Observability | Met | Unchanged |
 | Failure modes | Met | Covered by the protocol pages: refusals and exit codes (`refusals.md`), retries, a protocol version no longer served (ADR-0011) |
 | Non-development tasks | Met | Non-Development Tasks |
+
+## Implementation Notes
+
+- **The fields come from the registration's connector.** `ProviderRegistration.Connector` is
+  `Connector.Supervisor with { Provider = Kind, MachineBound, HoldsOneHarness }`, and `SupervisorProgram` uses it, so the
+  host and the tests build the enrolment from one place. `Connector` gained `MachineBound` and `HoldsOneHarness`;
+  `EnrollRequest` gained them as `bool?`, sent only with a `provider`, so a connector that names none (the gateway's)
+  sends neither, as before.
+- **Two vectors' extras.** `signing.json` also holds a beat (its assertion and signature), since `heartbeat` and
+  `goodbye` are signed in the body by another rule; `sealing.json` holds the recipient's private key as the raw scalar
+  `d`, base64url, for implementations outside .NET. Both were made by a throwaway program over
+  `Cogito.Supervisor.Sealing` with fresh keys, not kept.
+- **What the pages say beyond the code read.** The platform's side (status codes, the five-minute clock skew, the 256 KiB
+  body limit, the stream's 20 s comments and 10 min life, the catalogue's and preflight's limits, Setup's exit codes and
+  `status`) was read from cogito2 `wip` at `3007f797`, and the schemas follow its validation. `target.run` is `running`,
+  `stopped` or `absent`. Setup's `check`, `reconnect`, `windows-dev`, `--key-source` and `--folder` are named in
+  `launcher.md` as not used by a supervisor.
+- **Tests.** `Cogito.Supervisor.Protocol.Tests` (52): every schema has its sample and the sample validates; every
+  schema allows a property it doesn't name; a `work-report` without `phase` fails naming it; the client's bodies for
+  every supervisor route, sent through a recording handler and built as the services build them, validate (`local`'s
+  enrolment with `true`/`true`, a registration that says nothing with `false`/`false`); the client reads an assignment
+  with unknown properties, and the problem sample; the signing and sealing vectors (the client's canonical string and
+  signature through `SignedRequestHandler`, another purpose not verifying, a beat; opening, sealing, four tampered bytes
+  and another `info` refused); `MachineStatus.Parse` reads every field the schema names. `JsonSchema.Net` 9.7.1
+  validates with format checks on. `Connection.Tests` checks the fields are sent with a provider and not without.
+- **The manual check** (Testing Strategy): a fresh agent given only `README.md`, `enrolment-and-presence.md`, `work.md`
+  and `signing.md` wrote an enrolment and two reports that validate, and the canonical string of a signed `GET work`.
+  Where it had to guess, the pages now say: which properties are required, that a failure's why is the `message`, that
+  the ending report repeats the last phase, that the canonical string has no trailing line feed, the problem types'
+  prefix, joining routes to the address, and sending both enrolment fields or neither.
+- **Verified** with `./build.cmd` (528 tests) and on Linux in the .NET 10 SDK image from a fresh clone
+  (`./build.sh default smoke`: 522 passed, the 6 Windows-only skipped).
 
 ## References
 

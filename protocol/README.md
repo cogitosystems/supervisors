@@ -41,16 +41,19 @@ against.
 
 ## Conventions
 
-- **Routes.** Every route is under the platform's address, as the connection key gives it, then
-  `/supervisors/{id}/`, where `{id}` is the supervisor's id as the connection key gives it: 32 lower-case hexadecimal
-  digits.
+- **Routes.** Every route is relative to the platform's address, as the connection key gives it (one `/` between
+  them): `/supervisors/{id}/…`, where `{id}` is the supervisor's id as the connection key gives it, 32 lower-case
+  hexadecimal digits.
+- **Bodies.** Each page names a body's properties; its schema says which are required and their types. A property a
+  page calls optional may be left out.
 - **JSON** is UTF-8, `application/json`, with `snake_case` names. A property that is absent and one that is `null` mean
   the same.
 - **Binary values** are base64url without padding, except the identity key and a beat's signature, which are standard
   base64 with padding, as they always have been.
 - **Times** are RFC 3339 in bodies, and Unix seconds in the `X-Cogito-Timestamp` header.
 - **Refusals** are problem details (RFC 9457, `application/problem+json`): a supervisor acts on the status and the
-  `type`, and shows the `detail` to people. [refusals.md](refusals.md) lists them.
+  `type`, and shows the `detail` to people. [refusals.md](refusals.md) lists them; `…:machine-taken` there and
+  elsewhere is short for `urn:cogito2:supervisor:machine-taken`.
 - **Readers ignore what they don't know**: a property, an event, a problem type, a field of Setup's `status`. Both sides
   do, and must, so that either can add to the protocol without the other changing (below).
 - **Retries.** A transport failure or a `5xx` is never a refusal: try again, backing off. Each page says which answers

@@ -43,7 +43,8 @@ over the canonical string:
 
 - `{purpose}`: the route's purpose, below.
 - `{id}`: the supervisor's id as 32 lower-case hexadecimal digits, without hyphens.
-- `{timestamp}`: the header's value.
+- `{timestamp}`: the header's value, decimal digits.
+- `\n`: one line feed; there is none after the body hash.
 - `{body hash}`: SHA-256 of the body's bytes exactly as sent, base64url without padding. A request with no body hashes
   the empty string: `47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU`.
 

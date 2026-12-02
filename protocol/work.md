@@ -63,14 +63,15 @@ Signed for `cogito2-work-report`. Body: [`work-report`](schemas/work-report.sche
 
 | Property | |
 |---|---|
-| `epoch` | The assignment's. |
-| `phase` | What the supervisor observes: `pending`, `provisioning`, `started`, `stopped`, `removing`, `gone` or `failed`. |
-| `message` | What is happening, for people (`Downloading 1.4.0.`). |
-| `reference` | The provider's own reference for the machine, if it has one. |
+| `epoch` | The assignment's, an integer. Required. |
+| `phase` | Required. What the supervisor observes: `pending`, `provisioning`, `started`, `stopped`, `removing`, `gone` or `failed`. |
+| `message` | Optional. What is happening, for people (`Downloading 1.4.0.`); on a failure, why. |
+| `reference` | Optional. The provider's own reference for the machine, if it has one. |
 | `outcome` | `done` or `failed`, on the report that ends the assignment; absent on every other. |
 
 A supervisor reports each phase it reaches, which renews the assignment, and ends it with an `outcome`: `done` when its
-provider's action returned, with the last phase reached; `failed` with phase `failed` and why, when it didn't. The
+provider's action returned, with the last phase it reached (repeated: the ending report is a report of its own);
+`failed`, with phase `failed` and why in `message`, when it didn't. The
 platform decides what happens after a failure (another attempt, or not).
 
 | Answer | Meaning | What a supervisor does |

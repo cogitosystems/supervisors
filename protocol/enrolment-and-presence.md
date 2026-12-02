@@ -67,7 +67,9 @@ false unless the provider says otherwise). `local` reports `true` and `true`.
 - **With them**, an environment adopts them with its kind, from its first enrolling supervisor, and they never change
   after. A supervisor of the same kind reporting other values is refused `urn:cogito2:supervisor:kind`.
 - **Without them**, the platform reads the kind's name as it always has: `local` and `process` are machine-bound, and
-  `local` holds one harness; every other kind is neither.
+  `local` holds one harness; every other kind is neither. So a fork's kind sends both, or is read as neither.
+- **A supervisor sends both or neither**, as this repository's always sends both. What the platform makes of one
+  alone is not part of the protocol.
 
 Until the platform adopts the fields (cogitosystems/cogito2#262) it ignores them, as a reader ignores what it doesn't
 know, and the names decide.
