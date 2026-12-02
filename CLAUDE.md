@@ -13,7 +13,8 @@ Work goes issue → refinement → Ready spec → implementation (`docs/methodol
   `docs/features/drafts/NNNN-<slug>.md`, **numbered by issue**, graduating to `docs/features/` when Ready.
 - **Qualify cross-repository references**: `cogito2 ADR-0474`, `cogitosystems/cogito2#257`. Bare `ADR-NNNN` and `#N`
   mean this repository.
-- **Public by default**: nothing written here may be unpublishable, and no private code is copied in. While the
+- **Public by default**: nothing written here may be unpublishable, and no private code is copied in unless an ADR
+  says the owner has made it public (ADR-0004: the secret store). While the
   repository is private it may consume private packages (`Cogito.Extensions.Secrets` from the private feed), but every
   one must be removed before it goes public.
 - Refinement produces specs, not production code.

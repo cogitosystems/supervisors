@@ -7,7 +7,9 @@ it in `drafts/`. Brevity is fine; hand-waving isn't.
 
 - **Narrative.** *As a … / In order to … / I want …*
 - **Independent.** Not blocked by an incomplete feature, here or in cogito2. A dependency on cogito2 is named with the
-  cogito2 issue that delivers it, and that issue is done or the item is Blocked.
+  cogito2 issue that delivers it, and that issue is done or the item is Blocked. A dependency on a feature here that
+  is **Ready** and earlier in the epic's order is Met, provided the spec names it and is written against that Ready
+  spec; it's implemented after it.
 - **Single session.** The implementation plan is deliverable in one Claude Code session. If not, split.
 - **Negotiable.** The spec states the outcome; the plan is a means to it.
 - **Testable.** Automatically, or by a written manual procedure.
@@ -34,7 +36,7 @@ it in `drafts/`. Brevity is fine; hand-waving isn't.
 ## Public boundary
 
 - **Nothing unpublishable.** The spec, its ADRs and its plan can be published as they are, and no private code is
-  copied into this repository.
+  copied into this repository unless an ADR records the owner making it public (ADR-0004: the secret store).
 - **Private dependencies named.** While the repository is private, it may consume a private package or feed (as it
   does `Cogito.Extensions.Secrets`). A spec that adds or keeps one names the issue that removes it, and that removal
   gates going public.

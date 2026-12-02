@@ -47,5 +47,6 @@ Surface the split, promote one piece, open `provisional` issues for the rest, li
 - Drafts hold detail; chat stays short. One question at a time.
 - Commit, don't hedge: genuine unknowns become open questions with the DoR item Deferred.
 - Codebase truth beats the issue.
-- Nothing written here may be unpublishable, and no private code is copied in. A private package dependency is allowed
+- Nothing written here may be unpublishable, and no private code is copied in unless an ADR records the owner making
+  it public (ADR-0004). A private package dependency is allowed
   only while the repository is private, and only with the issue that removes it named.

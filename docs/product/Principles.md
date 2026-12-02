@@ -11,7 +11,7 @@ The fixed points a supervisor design is argued against. A spec that breaks one s
 4. **Nothing runs unverified.** A bundle is checked against its SHA-256 before it's used, and its signature before
    anything in it runs.
 5. **Open source, with a private edge.** Everything a supervisor needs to build and run is public here, under MIT.
-   Cogito's own providers (`hetzner`, `debug`), its signing key and its private libraries stay private, and nothing
+   Cogito's own providers (`hetzner`, `debug`), its signing key and its private libraries stay private (except the secret store, ADR-0004), and nothing
    public depends on them.
 6. **Providers act only on what they own.** A provider never changes a machine, process or resource it didn't create
    and can't prove it created (a label, a unit name, a folder).

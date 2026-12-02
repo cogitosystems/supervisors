@@ -15,3 +15,7 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0001](0001-the-supervisors-start-here-standalone-without-hetzner-or-process.md) | The supervisors start here standalone, without `hetzner` or `process`; no dependency either way until settled | Accepted | #4 |
 | [0002](0002-the-code-arrives-as-a-fresh-import.md) | The code arrives as a fresh import, naming its cogito2 commit, without history | Accepted | #4 |
 | [0003](0003-a-build-program-of-its-own.md) | A build program of its own (Bullseye, nuget.org only); CI runs its targets | Accepted | #4 |
+| [0004](0004-the-secret-store-is-copied-from-cogito-extensions-secrets.md) | The secret store is copied in from `Cogito.Extensions.Secrets`, same format, its origin recorded; it drifts | Accepted | #1 |
+| [0005](0005-cogito2-does-not-consume-this-repository.md) | cogito2 never consumes this repository; only private supervisor hosts do; the libraries here are named `Cogito.Supervisor.*` | Accepted — superseded in part by [0006](0006-nothing-is-published-as-a-package-supervisors-are-extended-by-forking.md) | #1 |
+| [0006](0006-nothing-is-published-as-a-package-supervisors-are-extended-by-forking.md) | Nothing is published as a package; supervisors with providers of their own are built from forks; the private host tracks this repository | Accepted | #1 |
+| [0007](0007-the-bundle-check-is-copied-from-setup.md) | The bundle check is copied in from Setup as `Cogito.Supervisor.Bundles`, free of Setup's host; a second copy of the trust root | Accepted | #1 |
