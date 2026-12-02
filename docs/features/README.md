@@ -1,0 +1,22 @@
+# Feature Specifications
+
+Specs that pass the [Definition of Ready](../methodology/DefinitionOfReady.md) live here, numbered by their issue.
+Drafts still being refined live in [`drafts/`](drafts/).
+
+The work in progress is the epic [#11, the supervisors are open source](https://github.com/cogitosystems/supervisors/issues/11).
+[`drafts/0011-epic-grounding.md`](drafts/0011-epic-grounding.md) checks its issues against the code and records the
+order they're refined in.
+
+## Index
+
+| # | Feature | Status | Issue |
+|---|---------|--------|-------|
+| 0001 | The supervisors depend only on public libraries | Not started | [#1](https://github.com/cogitosystems/supervisors/issues/1) |
+| 0002 | The supervisor protocol is published and versioned | Not started | [#2](https://github.com/cogitosystems/supervisors/issues/2) |
+| 0003 | The supervisor host is a library that providers plug into | Not started | [#3](https://github.com/cogitosystems/supervisors/issues/3) |
+| 0004 | The supervisors are built and tested here (the move) | Not started | [#4](https://github.com/cogitosystems/supervisors/issues/4) |
+| 0005 | The supervisors are tested end to end without cogito2's source | Not started | [#5](https://github.com/cogitosystems/supervisors/issues/5) |
+| 0007 | Supervisors take their bundle from the assignment | Not started | [#7](https://github.com/cogitosystems/supervisors/issues/7) |
+| 0008 | A public supervisor image runs unattended | Not started | [#8](https://github.com/cogitosystems/supervisors/issues/8) |
+| 0012 | The supervisors are released to the download host | Provisional | [#12](https://github.com/cogitosystems/supervisors/issues/12) |
+| 0013 | The supervisors repository is made public | Provisional | [#13](https://github.com/cogitosystems/supervisors/issues/13) |
