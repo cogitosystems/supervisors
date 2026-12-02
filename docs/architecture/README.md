@@ -32,3 +32,6 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0018](0018-a-supervisor-reports-its-build-digest.md) | A supervisor reports its build digest; the platform labels it Official or Custom against the index, and nothing depends on the label | Accepted | #12, #14 |
 | [0019](0019-local-takes-the-assignments-bundle.md) | `local` takes the assignment's bundle, checking its SHA-256; the derived address and `--releases` go | Accepted | #7 |
 | [0020](0020-the-official-local-archive-carries-setup.md) | The official `local` archive carries Setup, added by the releases repository from a pinned gateway version; other archives place the launcher by hand | Accepted | #7 |
+| [0021](0021-container-variants-images-are-pushed-to-ghcr-per-tag.md) | Container variants' images are pushed to GHCR per tag; the test variant's never; official when the supervisor index lists them | Accepted | #8 |
+| [0022](0022-an-image-runs-the-archives-executable.md) | An image runs the archive's self-contained single-file executable on `runtime-deps`, so its build digest labels it | Accepted | #8 |
+| [0023](0023-an-initial-key-is-used-only-when-none-is-held.md) | `Connection:InitialKey` is used only when no connection is held, so a container is deployed in one step; `--key` still replaces | Accepted | #8 |
