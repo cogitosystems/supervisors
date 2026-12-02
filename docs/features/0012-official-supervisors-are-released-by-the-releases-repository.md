@@ -245,9 +245,9 @@ archives they serve hold a `supervisor.sh` that records its arguments.
 
 | What must be done | Issue | Status |
 |---|---|---|
-| **releases**: pin supervisors (`supervisors/<variant>/release.json`, `notes/`); fetch this repository's inputs by tag; add `SHA256SUMS` and `SHA256SUMS.sig` (bundle key) to each archive; publish under `supervisor/` create-once with `NOTES.md`, `bundle.pem`, `install.sh` (stable and per version) and `index.json` with `commit`, `sha256` and `executable_sha256` (ADR-0015 to ADR-0017) | cogitosystems/releases#? | To open |
-| **cogito2**: read `supervisor/index.json`; label each supervisor Official when its kind, `version` and `build` match a release for its runtime identifier, Custom otherwise; show it, and depend on it for nothing (ADR-0018) | cogitosystems/cogito2#? | To open |
-| **cogito2**: stop publishing `supervisor-<v>-<rid>.tar.gz` in its release inputs once the first official supervisor is published (ADR-0014; amends cogito2 ADR-0458) | cogitosystems/cogito2#? | To open |
+| **releases**: pin supervisors (`supervisors/<variant>/release.json`, `notes/`); fetch this repository's inputs by tag; add `SHA256SUMS` and `SHA256SUMS.sig` (bundle key) to each archive; publish under `supervisor/` create-once with `NOTES.md`, `bundle.pem`, `install.sh` (stable and per version) and `index.json` with `commit`, `sha256` and `executable_sha256` (ADR-0015 to ADR-0017) | cogitosystems/releases#6 | Open |
+| **cogito2**: read `supervisor/index.json`; label each supervisor Official when its kind, `version` and `build` match a release for its runtime identifier, Custom otherwise; show it, and depend on it for nothing (ADR-0018) | cogitosystems/cogito2#264 | Open |
+| **cogito2**: stop publishing `supervisor-<v>-<rid>.tar.gz` in its release inputs once the first official supervisor is published (ADR-0014; amends cogito2 ADR-0458) | cogitosystems/cogito2#265 | Open |
 
 ## Implementation Plan
 
@@ -272,7 +272,7 @@ archives they serve hold a `supervisor.sh` that records its arguments.
 
 | Task | Owner | Status |
 |------|-------|--------|
-| Open the three cross-repository issues above | Owner, at link-back | Pending |
+| Open the three cross-repository issues above | Owner, at link-back | Done (cogitosystems/releases#6, cogitosystems/cogito2#264, #265) |
 | Give `releases` a read token for this repository's releases, until #13 | Owner | Pending |
 
 ## Open Questions
