@@ -24,3 +24,4 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0010](0010-the-protocol-is-written-down-here.md) | The supervisor protocol is written down here (`protocol/`: prose, schemas, vectors); cogito2 checks against a copy | Accepted | #2 |
 | [0011](0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md) | The protocol is versioned by its rules: additive within a major; a new major under a new route prefix, the old served twelve months | Accepted | #2 |
 | [0012](0012-a-supervisor-reports-what-its-kind-means.md) | A supervisor reports what its kind means (`machine_bound`, `holds_one_harness`) at enrolment; the platform stops inferring them from the name | Accepted | #2 |
+| [0013](0013-the-supervisor-is-tested-end-to-end-against-a-stand-in-platform.md) | The supervisor is tested end to end against a stand-in platform speaking `protocol/`; the system end to end stays in cogito2 | Accepted | #5 |
