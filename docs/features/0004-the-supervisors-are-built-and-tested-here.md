@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #4 |
 | ADRs   | ADR-0001, ADR-0002, ADR-0003 |
 
@@ -250,7 +250,7 @@ cogito2's, later.
 |------|-------|--------|
 | Repository variable `NUGET_AUTH_ACTOR` and secret `NUGET_AUTH_TOKEN` (a `read:packages` token) | Owner | Pending |
 | Confirm `ubuntu-24.04-arm` runners are available to this repository | Owner | Pending |
-| Record the cogito2 commit the import is taken from | Implementer | At import |
+| Record the cogito2 commit the import is taken from | Implementer | Done: cogitosystems/cogito2@54d2323 |
 | The existing-store check above | Owner | After implementation |
 
 ## Open Questions

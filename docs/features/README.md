@@ -14,7 +14,7 @@ order they're refined in.
 | [0001](0001-the-supervisors-depend-only-on-public-libraries.md) | The supervisors depend only on public libraries | Ready | [#1](https://github.com/cogitosystems/supervisors/issues/1) |
 | [0002](0002-the-supervisor-protocol-is-published-and-versioned.md) | The supervisor protocol is published and versioned | Ready | [#2](https://github.com/cogitosystems/supervisors/issues/2) |
 | [0003](0003-providers-register-at-one-seam.md) | Providers register at one seam a fork can extend | Ready | [#3](https://github.com/cogitosystems/supervisors/issues/3) |
-| [0004](0004-the-supervisors-are-built-and-tested-here.md) | The supervisors are built and tested here (the move) | Ready | [#4](https://github.com/cogitosystems/supervisors/issues/4) |
+| [0004](0004-the-supervisors-are-built-and-tested-here.md) | The supervisors are built and tested here (the move) | Complete | [#4](https://github.com/cogitosystems/supervisors/issues/4) |
 | [0005](0005-the-supervisors-are-tested-end-to-end-without-cogito2s-source.md) | The supervisors are tested end to end without cogito2's source | Ready | [#5](https://github.com/cogitosystems/supervisors/issues/5) |
 | [0007](0007-supervisors-take-their-bundle-from-the-assignment.md) | Supervisors take their bundle from the assignment | Ready | [#7](https://github.com/cogitosystems/supervisors/issues/7) |
 | [0008](0008-a-public-supervisor-image-runs-unattended.md) | A public supervisor image runs unattended | Ready | [#8](https://github.com/cogitosystems/supervisors/issues/8) |
