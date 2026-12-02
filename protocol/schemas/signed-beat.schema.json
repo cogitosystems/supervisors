@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/signed-beat.schema.json",
+  "title": "Signed beat",
+  "description": "POST /supervisors/{id}/heartbeat and POST /supervisors/{id}/goodbye, signed in the body (signing.md). Protocol 1.0.",
+  "type": "object",
+  "required": ["timestamp_utc", "signature"],
+  "properties": {
+    "timestamp_utc": {
+      "description": "When the beat was signed, RFC 3339; within five minutes of the platform's clock.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "signature": {
+      "description": "ECDSA P-256 / SHA-256 over the beat's assertion, r || s, base64 (standard, padded).",
+      "type": "string",
+      "minLength": 1
+    },
+    "os": {
+      "description": "The host's operating system, as a person names it. Shown, never relied on.",
+      "type": ["string", "null"]
+    },
+    "architecture": {
+      "description": "The host's architecture: x64, arm64. Shown, never relied on.",
+      "type": ["string", "null"]
+    },
+    "version": {
+      "description": "The supervisor program's version. Shown, never relied on.",
+      "type": ["string", "null"]
+    }
+  }
+}

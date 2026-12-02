@@ -25,6 +25,8 @@ public sealed class LocalRegistration : ProviderRegistration
 
     public override bool MachineBound => true;
 
+    public override bool HoldsOneHarness => true;
+
     public override IHarnessProvider Create(ProviderContext context)
     {
         var releases = context.Configuration[Bundles.ReleasesKey] is { Length: > 0 } given ? given : Bundles.DefaultReleases;

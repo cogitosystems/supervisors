@@ -1,0 +1,7 @@
+{
+  "enrollment_token": "dGhlLXNpbmdsZS11c2UtdG9rZW4",
+  "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGG0KSlecFlrFw50A4XHSJuzajnbFXHOJn27Kyj/bLkz+T7InYaBsesYMHjwFd/lTRxi24m9FflJmhtz15hhzjQ==",
+  "provider": "local",
+  "machine_bound": true,
+  "holds_one_harness": true
+}

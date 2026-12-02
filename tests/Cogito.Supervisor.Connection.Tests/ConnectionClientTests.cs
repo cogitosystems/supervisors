@@ -47,6 +47,25 @@ public sealed class ConnectionClientTests
         await client.EnrollAsync(NodeId, "the-token", "the-public-key", CancellationToken.None);
 
         await Assert.That(handler.Requests.Single().Body).DoesNotContain("provider");
+        await Assert.That(handler.Requests.Single().Body).DoesNotContain("machine_bound");
+        await Assert.That(handler.Requests.Single().Body).DoesNotContain("holds_one_harness");
+    }
+
+    // ADR-0012: a supervisor reports what its kind means with the kind, false unless its registration says otherwise
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task EnrollSendsWhatTheKindMeans(bool machineBound, bool holdsOneHarness)
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.NoContent);
+        var client = ClientOver(handler, Connector.Supervisor with { Provider = "debug", MachineBound = machineBound, HoldsOneHarness = holdsOneHarness });
+
+        await client.EnrollAsync(NodeId, "the-token", "the-public-key", CancellationToken.None);
+
+        var body = handler.Requests.Single().Body;
+        await Assert.That(body).Contains($"\"machine_bound\":{(machineBound ? "true" : "false")}");
+        await Assert.That(body).Contains($"\"holds_one_harness\":{(holdsOneHarness ? "true" : "false")}");
     }
 
     [Test]

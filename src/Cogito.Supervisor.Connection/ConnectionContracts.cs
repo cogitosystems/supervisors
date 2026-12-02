@@ -4,12 +4,15 @@ namespace Cogito.Supervisor.Connection;
 
 /// <summary>
 /// Enrollment payload: the single-use token, this node's public key (base64 SPKI) and, from a node that reports one,
-/// the provider it runs harnesses on, which is left out when it is null.
+/// the provider it runs harnesses on and what its kind means: whether it is bound to its machine, and whether its
+/// environment holds one harness (ADR-0012). Each is left out when it is null.
 /// </summary>
 public sealed record EnrollRequest(
     string EnrollmentToken,
     string PublicKey,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Provider = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Provider = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? MachineBound = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HoldsOneHarness = null);
 
 /// <summary>
 /// A signed heartbeat (also used for goodbye): a UTC timestamp and a base64 ECDSA signature, and on a heartbeat the

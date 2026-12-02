@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/preflight-report.schema.json",
+  "title": "Preflight report",
+  "description": "POST /supervisors/{id}/preflight, signed for cogito2-preflight. The platform keeps it as the supervisor's latest. Protocol 1.0.",
+  "type": "object",
+  "required": ["checks"],
+  "properties": {
+    "checks": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "required": ["name", "status", "message"],
+        "properties": {
+          "name": {
+            "description": "The check, a slug; each name once in a report.",
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "maxLength": 64
+          },
+          "status": { "enum": ["passed", "warning", "failed"] },
+          "message": {
+            "description": "For people: shown, never interpreted.",
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      }
+    }
+  }
+}

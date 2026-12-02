@@ -133,8 +133,9 @@ public static class SupervisorProgram
         using var loggers = new SerilogLoggerFactory(serilog, dispose: false);
         var logger = loggers.CreateLogger("Cogito.Supervisor.Host");
 
-        // It reports the provider it runs harnesses on when it enrolls, which its environment takes as its kind (ADR-0254).
-        var connector = Connector.Supervisor with { Provider = provider.Kind };
+        // It reports the provider it runs harnesses on when it enrolls, which its environment takes as its kind
+        // (ADR-0254), and what the kind means (ADR-0012).
+        var connector = provider.Connector;
 
         // With the key source cogito2 the platform releases the key at every start, so the identity and the connection
         // it is asked with live beside the store, not in it (ADR-0276): the source settles both before the store opens.

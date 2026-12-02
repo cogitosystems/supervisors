@@ -1,0 +1,220 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Cogito.Supervisor.Connection;
+using Cogito.Supervisor.Host.Catalogue;
+using Cogito.Supervisor.Providers;
+using Cogito.Supervisor.Providers.Local;
+
+namespace Cogito.Supervisor.Protocol.Tests;
+
+/// <summary>
+/// The schemas (feature 0002 R2, R4): every sample is valid; every body the client sends, built as the client builds it,
+/// is valid; and what a schema does not name is allowed, and ignored by the client (ADR-0011).
+/// </summary>
+public sealed class SchemaTests
+{
+    private const string NodeId = "0f8e7d6c5b4a49388271605f4e3d2c1b";
+
+    private const string Harness = "a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d";
+
+    /// <summary>The bodies a supervisor sends and reads, one schema each (R2).</summary>
+    private static readonly string[] Bodies =
+    [
+        "catalogue", "connection-key-request", "enroll-request", "machine-status", "preflight-report", "problem",
+        "release-request", "release-response", "signed-beat", "work-assignments", "work-report",
+    ];
+
+    public static IEnumerable<string> SchemaNames() => Protocol.SchemaNames();
+
+    [Test]
+    public async Task EveryBodyHasASchemaAndASample()
+    {
+        await Assert.That(Protocol.SchemaNames()).IsEquivalentTo(Bodies);
+        await Assert.That(Bodies.Where(name => !Protocol.HasSample(name))).IsEmpty();
+    }
+
+    [Test]
+    [MethodDataSource(nameof(SchemaNames))]
+    public async Task ItsSampleValidates(string name)
+    {
+        await Assert.That(Protocol.Errors(name, Protocol.Sample(name))).IsEmpty();
+    }
+
+    [Test]
+    [MethodDataSource(nameof(SchemaNames))]
+    public async Task APropertyItDoesNotNameIsAllowed(string name)
+    {
+        var sample = JsonNode.Parse(Protocol.Sample(name))!.AsObject();
+        sample["added_in_a_later_minor_version"] = new JsonObject { ["anything"] = 1 };
+
+        await Assert.That(Protocol.Errors(name, sample.ToJsonString())).IsEmpty();
+    }
+
+    [Test]
+    public async Task ABodyWithoutARequiredPropertyFailsNamingIt()
+    {
+        var report = JsonNode.Parse(JsonSerializer.Serialize(new WorkReport(3, WorkPhases.Started), ConnectionJsonContext.Default.WorkReport))!.AsObject();
+        report.Remove("phase");
+
+        var errors = Protocol.Errors("work-report", report.ToJsonString());
+
+        await Assert.That(errors).IsNotEmpty();
+        await Assert.That(string.Join("\n", errors)).Contains("phase");
+    }
+
+    [Test]
+    public async Task LocalEnrolsWithWhatItsKindMeans()
+    {
+        var platform = new Capturing();
+
+        await platform.Client(LocalRegistration.Instance.Connector).EnrollAsync(NodeId, "the-token", Identity().PublicKeySpki, CancellationToken.None);
+
+        await Assert.That(Protocol.Errors("enroll-request", platform.Body)).IsEmpty();
+        using var body = JsonDocument.Parse(platform.Body);
+        await Assert.That(body.RootElement.GetProperty("provider").GetString()).IsEqualTo("local");
+        await Assert.That(body.RootElement.GetProperty("machine_bound").GetBoolean()).IsTrue();
+        await Assert.That(body.RootElement.GetProperty("holds_one_harness").GetBoolean()).IsTrue();
+    }
+
+    [Test]
+    public async Task ARegistrationThatSaysNothingEnrolsAsNeither()
+    {
+        var platform = new Capturing();
+
+        await platform.Client(new Silent().Connector).EnrollAsync(NodeId, "the-token", Identity().PublicKeySpki, CancellationToken.None);
+
+        await Assert.That(Protocol.Errors("enroll-request", platform.Body)).IsEmpty();
+        using var body = JsonDocument.Parse(platform.Body);
+        await Assert.That(body.RootElement.GetProperty("provider").GetString()).IsEqualTo("silent");
+        await Assert.That(body.RootElement.GetProperty("machine_bound").GetBoolean()).IsFalse();
+        await Assert.That(body.RootElement.GetProperty("holds_one_harness").GetBoolean()).IsFalse();
+    }
+
+    [Test]
+    public async Task HeartbeatAndGoodbyeAreSignedBeats()
+    {
+        var platform = new Capturing();
+        var client = platform.Client(LocalRegistration.Instance.Connector);
+        using var identity = Identity();
+        var now = DateTimeOffset.UtcNow;
+        var host = HostReport.Current;
+
+        // as the heartbeat service builds them: the host on a heartbeat, none on goodbye
+        await client.HeartbeatAsync(NodeId, new SignedBeat(now, identity.Sign(NodeId, now), host.Os, host.Architecture, host.Version), CancellationToken.None);
+        await client.GoodbyeAsync(NodeId, new SignedBeat(now, identity.Sign(NodeId, now)), CancellationToken.None);
+
+        await Assert.That(platform.Requests.Select(request => request.Path)).IsEquivalentTo([$"/supervisors/{NodeId}/heartbeat", $"/supervisors/{NodeId}/goodbye"]);
+        foreach (var request in platform.Requests)
+        {
+            await Assert.That(Protocol.Errors("signed-beat", request.Body)).IsEmpty();
+        }
+    }
+
+    [Test]
+    public async Task TheStoreKeyRequestIsValid()
+    {
+        var platform = new Capturing(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+
+        await platform.Client(LocalRegistration.Instance.Connector).ReleaseStoreKeyAsync(NodeId, CancellationToken.None);
+
+        await Assert.That(platform.Requests.Single().Path).IsEqualTo($"/supervisors/{NodeId}/storekey");
+        await Assert.That(Protocol.Errors("release-request", platform.Body)).IsEmpty();
+    }
+
+    [Test]
+    public async Task TheConnectionKeyRequestIsValid()
+    {
+        var platform = new Capturing(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+
+        await platform.Client(LocalRegistration.Instance.Connector).ReleaseConnectionKeyAsync(NodeId, Harness, 3, CancellationToken.None);
+
+        await Assert.That(platform.Requests.Single().Path).IsEqualTo($"/supervisors/{NodeId}/work/{Harness}/key");
+        await Assert.That(Protocol.Errors("connection-key-request", platform.Body)).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(WorkPhases.Provisioning, "Downloading 1.4.0.", null, null)]
+    [Arguments(WorkPhases.Started, "The gateway is started at version 1.4.0.", "machine-1", "done")]
+    [Arguments(WorkPhases.Failed, "Setup's install exited with code 2.", null, "failed")]
+    public async Task AWorkReportIsValid(string phase, string? message, string? reference, string? outcome)
+    {
+        var platform = new Capturing();
+
+        // as the work reporter builds it
+        await platform.Client(LocalRegistration.Instance.Connector).ReportWorkAsync(NodeId, Harness, new WorkReport(3, phase, message, reference, outcome), CancellationToken.None);
+
+        await Assert.That(platform.Requests.Single().Path).IsEqualTo($"/supervisors/{NodeId}/work/{Harness}/report");
+        await Assert.That(Protocol.Errors("work-report", platform.Body)).IsEmpty();
+    }
+
+    [Test]
+    public async Task ThePreflightReportIsValid()
+    {
+        var platform = new Capturing();
+        PreflightCheck[] checks = [PreflightCheck.Passed("launcher", "sudo -n runs the launcher."), PreflightCheck.Warning("disk", "12 GiB free.")];
+
+        // as the preflight service builds it
+        await platform.Client(LocalRegistration.Instance.Connector).ReportPreflightAsync(
+            NodeId, [.. checks.Select(check => new PreflightCheckBody(check.Name, check.StatusName, check.Message))], CancellationToken.None);
+
+        await Assert.That(Protocol.Errors("preflight-report", platform.Body)).IsEmpty();
+    }
+
+    [Test]
+    public async Task TheCatalogueIsValid()
+    {
+        var platform = new Capturing();
+        var types = new Dictionary<string, IReadOnlyList<ProviderType>>
+        {
+            [CatalogueOptions.DefaultKey] = [new ProviderType("this-machine", new SizeSpecification(8, 32768, 512, 300, "x64", "Ubuntu 24.04.3 LTS", 1, "NVIDIA L4"))],
+        };
+
+        // as the host composes it, for a machine-bound kind
+        var catalogue = CatalogueComposer.Compose(new CatalogueOptions([new ConfiguredEnvironment(CatalogueOptions.DefaultKey, null, null, [])]), types);
+        await platform.Client(LocalRegistration.Instance.Connector).ReportCatalogueAsync(NodeId, catalogue.Body, CancellationToken.None);
+
+        await Assert.That(Protocol.Errors("catalogue", platform.Body)).IsEmpty();
+    }
+
+    [Test]
+    public async Task TheClientReadsAnAssignmentAndIgnoresWhatItDoesNotKnow()
+    {
+        var work = JsonNode.Parse(Protocol.Sample("work-assignments"))!.AsObject();
+        work["paging"] = "added later";
+        work["assignments"]![0]!["priority"] = new JsonObject { ["level"] = "high" };
+        var json = work.ToJsonString();
+        var platform = new Capturing(_ => Capturing.Json(HttpStatusCode.OK, json));
+
+        var assignments = await platform.Client(LocalRegistration.Instance.Connector).GetWorkAsync(NodeId, CancellationToken.None);
+
+        await Assert.That(Protocol.Errors("work-assignments", json)).IsEmpty();
+        var assignment = assignments!.Single();
+        await Assert.That(assignment.Harness).IsEqualTo(Harness);
+        await Assert.That(assignment.Epoch).IsEqualTo(3);
+        await Assert.That(assignment.Action).IsEqualTo(WorkAssignment.Deploy);
+        await Assert.That(assignment.Target!.Run).IsEqualTo("running");
+        await Assert.That(assignment.Bundles!.Single().Rid).IsEqualTo("linux-x64");
+    }
+
+    [Test]
+    public async Task TheClientReadsTheProblemSample()
+    {
+        var platform = new Capturing(_ => Capturing.Json(HttpStatusCode.Conflict, Protocol.Sample("problem"), "application/problem+json"));
+
+        var answer = await platform.Client(LocalRegistration.Instance.Connector).EnrollDetailedAsync(NodeId, "the-token", "the-key", CancellationToken.None);
+
+        await Assert.That(answer.Outcome).IsEqualTo(EnrollOutcome.WrongKind);
+        await Assert.That(answer.Detail).Contains("kind 'hetzner'");
+    }
+
+    private static IdentityKey Identity() => IdentityKey.Create();
+
+    // a fork's provider that says nothing of what its kind means
+    private sealed class Silent : ProviderRegistration
+    {
+        public override string Kind => "silent";
+
+        public override IHarnessProvider Create(ProviderContext context) => throw new NotSupportedException();
+    }
+}

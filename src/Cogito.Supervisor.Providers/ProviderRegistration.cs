@@ -1,3 +1,4 @@
+using Cogito.Supervisor.Connection;
 using Microsoft.Extensions.Configuration;
 
 namespace Cogito.Supervisor.Providers;
@@ -17,6 +18,15 @@ public abstract class ProviderRegistration
 
     /// <summary>Whether it is bound to this machine, which is then its catalogue's one environment (ADR-0459).</summary>
     public virtual bool MachineBound => false;
+
+    /// <summary>
+    /// Whether an environment of its kind holds one harness (ADR-0339). Reported at enrolment beside
+    /// <see cref="MachineBound"/>, so that the platform reads neither from the kind's name (ADR-0012).
+    /// </summary>
+    public virtual bool HoldsOneHarness => false;
+
+    /// <summary>How its supervisor connects: as a supervisor, reporting its kind and what the kind means (ADR-0254, ADR-0012).</summary>
+    public Connector Connector => Connector.Supervisor with { Provider = this.Kind, MachineBound = this.MachineBound, HoldsOneHarness = this.HoldsOneHarness };
 
     /// <summary>Checks its options before any store opens.</summary>
     /// <exception cref="ProviderOptionsException">They are not ones it can run with; the message says why, to a person.</exception>

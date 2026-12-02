@@ -317,7 +317,9 @@ configuration, takes over its environment and harnesses once the old supervisor 
 ## Kind, and being refused
 
 When it enrols it reports the provider it runs harnesses on, `local`, which is the **kind** of every environment it
-declares (cogito2 ADR-0254, cogito2 ADR-0459). It is machine-bound: an environment of it is the first supervisor's machine (cogito2 ADR-0339).
+declares (cogito2 ADR-0254, cogito2 ADR-0459), and what the kind means (ADR-0012): it is machine-bound, so an environment of
+it is the first supervisor's machine (cogito2 ADR-0339), and holds one harness. What it sends, and every refusal, is in
+the [protocol](../../protocol/README.md).
 
 The platform **refuses** a supervisor it no longer accepts, and says why (cogito2 feature 0170, cogito2 ADR-0333, cogito2 ADR-0334), in this
 order: it was **deleted** (told so for a day, then unknown); its **tenant is not enabled**; its **account was removed**

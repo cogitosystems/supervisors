@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/connection-key-request.schema.json",
+  "title": "Connection key request",
+  "description": "POST /supervisors/{id}/work/{harness}/key, signed for cogito2-connection-key. Issuing the key retires the identity the harness had. Protocol 1.0.",
+  "type": "object",
+  "required": ["epoch", "ephemeral_key"],
+  "properties": {
+    "epoch": {
+      "description": "The assignment's epoch.",
+      "type": "integer"
+    },
+    "ephemeral_key": {
+      "description": "A P-256 public key made for this request alone, as an uncompressed point (65 bytes), base64url without padding.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{87}$"
+    }
+  }
+}

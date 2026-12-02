@@ -1,0 +1,19 @@
+{
+  "description": "Test keys made for this vector alone. ECDSA P-256 with SHA-256; signatures are r || s (IEEE P1363, 64 bytes). ECDSA is randomized: a signature made again differs, and verifies.",
+  "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGG0KSlecFlrFw50A4XHSJuzajnbFXHOJn27Kyj/bLkz+T7InYaBsesYMHjwFd/lTRxi24m9FflJmhtz15hhzjQ==",
+  "private_key": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHugv5u2pAPDhdl0jluZAsrfIU1a+IEj6ngNhnQZw65ihRANCAAQYbQpKV5wWWsXDnQDhcdIm7NqOdsVcc4mfbsrKP9suTP5PsidhoGx6xgwePAV3+VNHGLbib0V+UmaG3PXmGHON",
+  "node_id": "0f8e7d6c5b4a49388271605f4e3d2c1b",
+  "request": {
+    "purpose": "cogito2-work-report",
+    "timestamp": 1796205600,
+    "body": "{\"epoch\":3,\"phase\":\"started\",\"message\":\"The gateway is started at version 1.4.0.\"}",
+    "body_hash": "-mGtVY3hfhHaQE5QP_ORD0H6f-bK9YGDa1RtnRXN1yc",
+    "canonical": "cogito2-work-report\n0f8e7d6c5b4a49388271605f4e3d2c1b\n1796205600\n-mGtVY3hfhHaQE5QP_ORD0H6f-bK9YGDa1RtnRXN1yc",
+    "signature": "9705yQPweJIDBjP8utg0hmbGxTr0B67oN6FiQBfyGKCj8Ks5MgzZA-GiI5KADWM1vBzRwat9EwQbQH14FBqZHw"
+  },
+  "beat": {
+    "timestamp_utc": "2026-12-02T10:00:00Z",
+    "assertion": "0f8e7d6c5b4a49388271605f4e3d2c1b\n2026-12-02T10:00:00.0000000Z",
+    "signature": "hLbufu+Fi0HjTwRKUMGUe9cD3m/f6D8fyFpzCd1BCjNVuG760ZrPabZs8VKu8ks4WjJuVk0+P08rXNyw4+VgGA=="
+  }
+}

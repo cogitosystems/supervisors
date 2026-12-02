@@ -1,0 +1,6 @@
+{
+  "checks": [
+    { "name": "launcher", "status": "passed", "message": "sudo -n runs /usr/local/sbin/cogito-gateway-setup." },
+    { "name": "disk", "status": "warning", "message": "12 GiB free on /var/lib." }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "type": "urn:cogito2:supervisor:kind",
+  "title": "The environment is of another kind",
+  "status": 409,
+  "detail": "This supervisor's environment is of kind 'hetzner', which a supervisor of kind 'local' cannot join.",
+  "kind": "hetzner"
+}
