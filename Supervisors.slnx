@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Cogito.Supervisor.Bundles/Cogito.Supervisor.Bundles.csproj" />
     <Project Path="src/Cogito.Supervisor.Connection/Cogito.Supervisor.Connection.csproj" />
     <Project Path="src/Cogito.Supervisor.Sealing/Cogito.Supervisor.Sealing.csproj" />
     <Project Path="src/Cogito.Supervisor.Secrets.Azure/Cogito.Supervisor.Secrets.Azure.csproj" />
@@ -8,6 +9,7 @@
     <Project Path="src/Cogito.Supervisor.Providers/Cogito.Supervisor.Providers.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Cogito.Supervisor.Bundles.Tests/Cogito.Supervisor.Bundles.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Connection.Tests/Cogito.Supervisor.Connection.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Sealing.Tests/Cogito.Supervisor.Sealing.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Secrets.Tests/Cogito.Supervisor.Secrets.Tests.csproj" />
