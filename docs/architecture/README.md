@@ -12,4 +12,6 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 
 | # | Decision | Status | Issue |
 |---|----------|--------|-------|
-| — | (none yet) | | |
+| [0001](0001-the-supervisors-start-here-standalone-without-hetzner-or-process.md) | The supervisors start here standalone, without `hetzner` or `process`; no dependency either way until settled | Accepted | #4 |
+| [0002](0002-the-code-arrives-as-a-fresh-import.md) | The code arrives as a fresh import, naming its cogito2 commit, without history | Accepted | #4 |
+| [0003](0003-a-build-program-of-its-own.md) | A build program of its own (Bullseye, nuget.org only); CI runs its targets | Accepted | #4 |

@@ -14,7 +14,7 @@ order they're refined in.
 | 0001 | The supervisors depend only on public libraries | Not started | [#1](https://github.com/cogitosystems/supervisors/issues/1) |
 | 0002 | The supervisor protocol is published and versioned | Not started | [#2](https://github.com/cogitosystems/supervisors/issues/2) |
 | 0003 | The supervisor host is a library that providers plug into | Not started | [#3](https://github.com/cogitosystems/supervisors/issues/3) |
-| 0004 | The supervisors are built and tested here (the move) | Not started | [#4](https://github.com/cogitosystems/supervisors/issues/4) |
+| [0004](0004-the-supervisors-are-built-and-tested-here.md) | The supervisors are built and tested here (the move) | Ready | [#4](https://github.com/cogitosystems/supervisors/issues/4) |
 | 0005 | The supervisors are tested end to end without cogito2's source | Not started | [#5](https://github.com/cogitosystems/supervisors/issues/5) |
 | 0007 | Supervisors take their bundle from the assignment | Not started | [#7](https://github.com/cogitosystems/supervisors/issues/7) |
 | 0008 | A public supervisor image runs unattended | Not started | [#8](https://github.com/cogitosystems/supervisors/issues/8) |
