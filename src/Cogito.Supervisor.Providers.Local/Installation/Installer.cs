@@ -11,8 +11,8 @@ namespace Cogito.Supervisor.Providers.Local.Installation;
 /// Installs a <c>local</c> supervisor as a Linux service, and removes it (ADR-0264): its own user, its connection saved
 /// in its store, the store's key sealed by <c>systemd-creds</c> (with the TPM where there is one) and a hardened unit
 /// that loads it. The key reaches <c>systemd-creds</c> on standard input and is written nowhere by this program. It also
-/// places the launcher (the archive's Setup) when there is none and the one sudoers rule naming it, and the unit may
-/// reach root through them (ADR-0340, ADR-0341). Install is <c>local</c>'s own (#3, D5).
+/// places the launcher (the archive's Setup, ADR-0020) when there is none and the one sudoers rule naming it, and the
+/// unit may reach root through them (ADR-0340, ADR-0341). Install is <c>local</c>'s own (#3, D5).
 /// </summary>
 internal sealed class Installer(IHostCommands host, TextWriter output)
 {
@@ -37,7 +37,7 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
     /// <summary><c>0440</c>: what sudo asks of a file in <c>/etc/sudoers.d</c>.</summary>
     private const UnixFileMode SudoersMode = UnixFileMode.UserRead | UnixFileMode.GroupRead;
 
-    /// <summary>The Setup a supervisor archive carries beside the supervisor (ADR-0340).</summary>
+    /// <summary>The Setup an official supervisor archive carries beside the supervisor (ADR-0020).</summary>
     private const string SetupBeside = "setup/Cogito2.Gateway.Setup";
 
     /// <summary>What says a gateway is installed on this machine, whose Setup then owns the launcher (ADR-0340).</summary>
@@ -118,7 +118,7 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
             throw Refuse($"The supervisor is in {home}, which its service cannot see (ProtectHome=yes): move its folder elsewhere, for example to /opt/cogito/supervisor, and install from there.");
         }
 
-        var arguments = await this.ProviderAsync(options, binary);
+        await this.RequireLocalAsync(binary);
 
         var service = SystemdUnit.ServiceName(name);
         var unitPath = SystemdUnit.UnitPath(name);
@@ -169,15 +169,15 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
         await this.SudoersRuleAsync(name);
 
         // 7. The unit, the folder given to the service's user, and the service started.
-        host.WriteFile(unitPath, SystemdUnit.Render(name, binary, data, service, arguments), UnitMode);
+        host.WriteFile(unitPath, SystemdUnit.Render(name, binary, data, service), UnitMode);
         await this.Run("chown", ["-R", $"{service}:", data]);
         await this.Run("chmod", ["700", data]);
         await this.Run("systemctl", ["daemon-reload"]);
 
-        // 8. Its preflight (ADR-0332), run as the service runs, its own user with its sealed key and its options, before
-        // the service starts and takes the store's lock; what it finds is printed, and a failed check does not fail the
-        // install. Its setup line says whether sudo runs the launcher.
-        await this.CheckAsync(binary, data, service, credentialPath, arguments);
+        // 8. Its preflight (ADR-0332), run as the service runs, its own user with its sealed key, before the service
+        // starts and takes the store's lock; what it finds is printed, and a failed check does not fail the install. Its
+        // setup line says whether sudo runs the launcher.
+        await this.CheckAsync(binary, data, service, credentialPath);
 
         await this.Run("systemctl", ["enable", "--now", service]);
 
@@ -192,23 +192,12 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
     }
 
     /// <summary>
-    /// The provider's options its unit carries; refused before anything is made when this machine cannot run it:
-    /// <c>local</c> needs <c>sudo</c>, <c>visudo</c>, <c>/etc/sudoers.d</c> and the archive's Setup beside the supervisor
-    /// (ADR-0340).
+    /// Refused before anything is made when this machine cannot run <c>local</c>: it needs <c>sudo</c>, <c>visudo</c>,
+    /// <c>/etc/sudoers.d</c>, and a launcher, placed already or from the Setup an official archive carries beside the
+    /// supervisor (ADR-0020).
     /// </summary>
-    private async Task<IReadOnlyList<string>> ProviderAsync(InstallOptions options, string binary)
+    private async Task RequireLocalAsync(string binary)
     {
-        var arguments = new List<string>();
-        if (options.Releases is { } releases)
-        {
-            if (releases.Length == 0 || !IsUnitSafe(releases))
-            {
-                throw Refuse("--releases goes into a systemd unit, and must be given and hold no spaces, quotes, '%' or '$'.");
-            }
-
-            arguments.AddRange(["--releases", releases]);
-        }
-
         if (!(await host.RunAsync("sudo", ["--version"])).Succeeded || !(await host.RunAsync("visudo", ["--version"])).Succeeded)
         {
             throw Refuse("install needs sudo and visudo: the supervisor reaches root through one sudoers rule naming Setup's launcher. Install sudo.");
@@ -219,12 +208,11 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
             throw Refuse($"install needs {SystemdUnit.SudoersDirectory}, where its sudoers rule is written: this sudo reads no such folder.");
         }
 
-        if (!host.FileExists(SetupBesideOf(binary)))
+        if (!host.FileExists(SetupBesideOf(binary)) && !host.FileExists(Launcher.DefaultPath))
         {
-            throw Refuse($"install needs {SetupBesideOf(binary)}, the Setup the supervisor archive carries: install from the whole archive.");
+            throw Refuse(
+                $"This archive carries no Setup, so it can't place the launcher. Install an official archive from downloads.cogito2.ai, or place Setup at {Launcher.DefaultPath} (root, 0755) and install again.");
         }
-
-        return arguments;
     }
 
     /// <summary>The archive's Setup, in <c>setup/</c> beside the supervisor's own binary.</summary>
@@ -232,14 +220,14 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
 
     /// <summary>
     /// The launcher, the archive's Setup copied to <c>/usr/local/sbin/cogito-gateway-setup</c>, root's and <c>0755</c>,
-    /// written under another name and renamed; only when there is none, since one there was placed by an installed version,
-    /// which outranks the archive (ADR-0282, ADR-0340).
+    /// written under another name and renamed; only when there is none, since one there was placed by hand or by an installed
+    /// version, which outranks the archive (ADR-0282, ADR-0340, ADR-0020).
     /// </summary>
     private async Task LauncherAsync(string binary)
     {
         if (host.FileExists(Launcher.DefaultPath))
         {
-            output.WriteLine($"{Launcher.DefaultPath} is there already, placed by an installed version, and is kept.");
+            output.WriteLine($"{Launcher.DefaultPath} is there already, placed by hand or by an installed version, and is kept.");
             return;
         }
 
@@ -358,7 +346,7 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
     /// Runs <c>check</c> against the installed binary and data as the service would run (its user, its credential), and
     /// prints what it said. Nothing it answers stops the install: the platform decides whether the supervisor is given work.
     /// </summary>
-    private async Task CheckAsync(string binary, string data, string service, string credentialPath, IReadOnlyList<string> arguments)
+    private async Task CheckAsync(string binary, string data, string service, string credentialPath)
     {
         var check = await host.RunAsync(
             "systemd-run",
@@ -377,7 +365,6 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
                 data,
                 "--key-source",
                 "systemd",
-                .. arguments,
             ]);
 
         if (check.Output.Length > 0)

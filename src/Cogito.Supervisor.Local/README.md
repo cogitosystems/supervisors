@@ -65,16 +65,18 @@ A disabled harness is installed and then stopped. An action for a harness the ma
 it holds. The connection key is fetched only for a machine that is not connected (a fetch is a new key, cogito2 ADR-0298), and
 reaches the launcher's standard input alone. One action runs at a time.
 
-**Bundles** (cogito2 ADR-0342).
-The version is the one the platform's owner made current (cogito2 spec 0007): with none, a deploy fails saying so. The bundle is
-`{releases}/download/{v}/gateway-{v}-{rid}.tar.gz`, `{releases}` being `--releases` (configuration `Releases`), by
-default `https://github.com/cogitosystems/releases/releases`, and `{rid}` this machine's (`linux-x64` or
-`linux-arm64`). A download goes to `<data>/bundles/` and is deleted once installed. `--releases <folder>` reads
-`<folder>/gateway-{v}-{rid}.tar.gz` instead, for a machine offline or bundles already downloaded. The supervisor checks
-nothing in a bundle: the launcher checks its signature before anything in it runs (cogito2 ADR-0282).
+**Bundles** ([ADR-0019](../../docs/architecture/0019-local-takes-the-assignments-bundle.md)).
+The version is the one the platform's owner made current (cogito2 spec 0007): with none, a deploy fails saying so. Its
+release's bundles come with the assignment, each with its runtime identifier, address and SHA-256 (cogito2 ADR-0454);
+the supervisor takes the one for this machine (`linux-x64` or `linux-arm64`), downloads it to
+`<data>/bundles/<sha256>.tar.gz.part`, checks its SHA-256 and renames it to `<sha256>.tar.gz`. The work fails, naming
+the release, when there is no bundle for this machine (`echo 1.0.0 has no bundle for linux-arm64`), the download fails
+(its address and status), or the SHA-256 differs (both digests), and Setup is given nothing. Once Setup has installed
+or upgraded from it, whether it succeeded or not, `<data>/bundles/` is emptied, so a redeploy downloads it again. The
+supervisor checks nothing else in a bundle: the launcher checks its signature before anything in it runs (cogito2
+ADR-0282).
 
-Its preflight has two checks: `setup` (`sudo -n` runs the launcher's `check`, which passes) and `releases` (the
-address answers within 10 s, or the folder is there).
+Its preflight has one check of its own: `setup` (`sudo -n` runs the launcher's `check`, which passes).
 
 An environment of kind `local` is **one machine** (cogito2 ADR-0339):
 the first supervisor to enrol with that kind holds it, a second supervisor is refused when it is added and when it
@@ -161,8 +163,8 @@ that already holds a `secrets.dat` and no `secrets.key`. On any other system `dp
 `artifacts/archives/supervisor-local-<version>-<rid>.tar.gz`: the supervisor as one self-contained file (the machine needs no
 .NET), its `appsettings.json` and `supervisor.sh`, both programs executable, and its `inputs.json` (what it is, for the releases repository). Official archives, signed and
 carrying Setup, are published to `https://downloads.cogito2.ai/supervisor/` and installed in one line ([Installing](../../README.md#installing)).
-An archive carries no Setup yet (#7), so installing from it refuses until it does; extract it where a
-service can read it:
+An archive built here carries no Setup, so installing from it needs a launcher placed by hand first
+([Setup](#the-store-key)); extract it where a service can read it:
 
 ```bash
 sudo mkdir -p /opt/cogito/supervisor
@@ -183,28 +185,34 @@ sudo ./supervisor.sh install --data /var/lib/cogito/supervisor --key <connection
 A folder built by hand rather than extracted from a supervisor archive needs `chmod +x supervisor.sh cogito-supervisor`
 first.
 
-Without `--key` it asks for the connection key. `--releases <address|folder>` is passed into the unit. It first refuses (exit 2, nothing written) a machine without `sudo`, `visudo` or
-`/etc/sudoers.d`, or a folder without the archive's `setup/Cogito2.Gateway.Setup`. As root it:
+Without `--key` it asks for the connection key. It first refuses (exit 2, nothing written) a machine without `sudo`,
+`visudo` or `/etc/sudoers.d`, and a folder without `setup/Cogito2.Gateway.Setup` on a machine with no launcher.
+
+**Setup.** The official archive carries Setup in `setup/`, added by the releases repository
+([ADR-0020](../../docs/architecture/0020-the-official-local-archive-carries-setup.md)). An archive built here, or by a
+fork, carries none: install from an official archive from `downloads.cogito2.ai`, or place Setup (from `setup/` in any
+bundle of the harness you will deploy) at `/usr/local/sbin/cogito-gateway-setup` yourself, root's and `0755`, then
+install. As root it:
 
 1. creates the system user `cogito-supervisor`;
 2. makes a store key, opens the store in the data folder with it and saves the connection there;
 3. seals the key with `systemd-creds` to `/etc/credstore.encrypted/cogito-supervisor-store-key`, with the machine's
    TPM where there is one;
 4. places the launcher `/usr/local/sbin/cogito-gateway-setup` (root's, `0755`) from `setup/`, **only when
-   there is none**, since one there was placed by an installed version, which outranks the archive; and writes
+   there is none**, since one there was placed by hand or by an installed version, which outranks the archive; and writes
    `/etc/sudoers.d/cogito-supervisor` (`0440`), checked with `visudo -cf` before it is moved into place, holding the one
    rule `cogito-supervisor ALL=(root) NOPASSWD: /usr/local/sbin/cogito-gateway-setup`: the supervisor's user may run
    that one root-owned program, which runs only root-owned versions staged from signed bundles, and nothing else;
 5. writes `/etc/systemd/system/cogito-supervisor.service`, which runs the supervisor as that user with
-   `--key-source systemd` and its `--releases`, if given, confined to its data folder, and not restarted on the exit codes that
+   `--key-source systemd`, confined to its data folder, and not restarted on the exit codes that
    need a person (`RestartPreventExitStatus=2 3 4 5`). It leaves out `NoNewPrivileges` and
    `ProtectSystem`, which would stop `sudo` and Setup
    (cogito2 ADR-0341); it keeps
    its own user, `ProtectHome`, `PrivateTmp` and `ReadWritePaths`. `systemd-analyze security` scores it lower than
    a unit with them, deliberately;
 6. gives the data folder to that user alone;
-7. runs its [preflight](#its-preflight) as the service would (`systemd-run` as that user, with the sealed key and its
-   options) and prints it, before the service starts and takes the store's lock (cogitosystems/cogito2#169): a failed check is printed and
+7. runs its [preflight](#its-preflight) as the service would (`systemd-run` as that user, with the sealed key) and
+   prints it, before the service starts and takes the store's lock (cogitosystems/cogito2#169): a failed check is printed and
    does not fail the install. Its `setup` line says whether sudo runs the launcher;
 8. enables and starts the service.
 
@@ -271,7 +279,6 @@ Each check reads, or writes a probe it deletes at once, and changes nothing:
 | `disk` | 5 GiB or more free on the data folder's volume | under 5 GiB | under 1 GiB |
 | `data-folder` | `<data>/harnesses` exists or is made, and a probe file is made and deleted there | | either fails |
 | `setup` (`local`) | `sudo -n` runs the launcher's `check`, which passes | | not Linux x64 or arm64, no launcher, sudo refuses it, or its `check` fails (its failing lines are in the message) |
-| `releases` (`local`) | `HEAD` on `--releases` answers below `500` within 10 s, or the folder is there | | otherwise |
 | `catalogue` | every size its configuration lists is one of the provider's types in its environment | | a configured size's type is not the provider's there (each is named) |
 
 Each check is bounded at 10 s; one that hangs or throws is failed with why. It runs **when it starts**, before it
@@ -283,7 +290,7 @@ preflight has a failed check, and shows it **not ready** with its checks; a warn
 `check` runs the preflight alone, with the settings it runs with, and starts nothing:
 
 ```bash
-cogito-supervisor check --data <folder> --key-source <source> [--releases <address|folder>]
+cogito-supervisor check --data <folder> --key-source <source>
 ```
 
 It prints every check and exits **0** when none failed, **6** when one did, or **2** when the store does not open. It

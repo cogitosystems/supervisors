@@ -44,9 +44,9 @@ public sealed class LocalInstallTests : InstallerTestBase
 
     // #169: the check runs before the service starts, and now after the launcher and the rule, which its setup line runs.
     [Test]
-    public async Task TheCheckRunsWithItsOptionsAfterTheRuleAndBeforeTheServiceStarts()
+    public async Task TheCheckRunsAfterTheRuleAndBeforeTheServiceStarts()
     {
-        await this.InstallAsync(releases: "https://releases.cogito2.test/releases");
+        await this.InstallAsync();
 
         var lines = this.Host.Lines.ToList();
         var rule = lines.IndexOf($"visudo -cf {Sudoers}.new");
@@ -55,8 +55,18 @@ public sealed class LocalInstallTests : InstallerTestBase
 
         await Assert.That(rule).IsLessThan(check);
         await Assert.That(check).IsLessThan(start);
-        await Assert.That(lines[check]).EndsWith("check --data " + this.Data + " --key-source systemd --releases https://releases.cogito2.test/releases");
-        await Assert.That(this.Host.Files[UnitPath]).Contains("--key-source systemd --releases https://releases.cogito2.test/releases\n");
+        await Assert.That(lines[check]).EndsWith("check --data " + this.Data + " --key-source systemd");
+    }
+
+    // #7, R4: where bundles come from is the assignment's to say, so install takes no --releases.
+    [Test]
+    public async Task TheReleasesOptionIsNotOneInstallTakes()
+    {
+        var exitCode = await InstallCommand.RunAsync(["install", "--data", this.Data, "--releases", "https://example.com"], this.Host, this.Output);
+
+        await Assert.That(exitCode).IsEqualTo(2);
+        await Assert.That(this.Output.ToString()).Contains("install does not take '--releases'.");
+        await this.WroteNothingAsync();
     }
 
     [Test]
@@ -107,16 +117,34 @@ public sealed class LocalInstallTests : InstallerTestBase
         await this.WroteNothingAsync();
     }
 
+    // #7, R5: an archive without Setup, on a machine with no launcher, can't place one.
     [Test]
-    public async Task WithoutTheArchivesSetupItIsRefusedAndWritesNothing()
+    public async Task WithoutTheArchivesSetupOrALauncherItIsRefusedAndWritesNothing()
     {
         this.Host.Files.Remove(Setup);
 
         var exitCode = await this.InstallAsync();
 
         await Assert.That(exitCode).IsEqualTo(2);
-        await Assert.That(this.Output.ToString()).Contains(Setup);
+        await Assert.That(this.Output.ToString().TrimEnd()).IsEqualTo(
+            "This archive carries no Setup, so it can't place the launcher. Install an official archive from downloads.cogito2.ai, or place Setup at /usr/local/sbin/cogito-gateway-setup (root, 0755) and install again.");
         await this.WroteNothingAsync();
+    }
+
+    // #7, R5: a launcher placed by hand is all an archive without Setup needs.
+    [Test]
+    public async Task WithoutTheArchivesSetupALauncherAlreadyThereIsKeptAndItInstalls()
+    {
+        this.Host.Files.Remove(Setup);
+        this.Host.Files[Launcher] = "setup, 1.0.0, placed by hand";
+
+        var exitCode = await this.InstallAsync();
+
+        await Assert.That(exitCode).IsEqualTo(0);
+        await Assert.That(this.Host.Files[Launcher]).IsEqualTo("setup, 1.0.0, placed by hand");
+        await Assert.That(this.Host.Lines.Any(line => line.Contains($"{Launcher}.new", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(this.Host.Files.ContainsKey(Sudoers)).IsTrue();
+        await Assert.That(this.Host.Lines).Contains("systemctl enable --now cogito-supervisor");
     }
 
     [Test]

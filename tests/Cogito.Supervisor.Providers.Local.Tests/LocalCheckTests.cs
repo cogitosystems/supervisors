@@ -32,8 +32,8 @@ public sealed class LocalCheckTests : IDisposable
         }
     }
 
-    // On a machine where it cannot run: here, with no launcher (feature 0171, R7). Its releases are a folder, given with
-    // its own switch, so that nothing is asked of the network.
+    // On a machine where it cannot run: here, with no launcher (feature 0171, R7). A --releases left in a unit installed
+    // before #7 is a key nothing reads (R4): it neither fails the start nor adds a check.
     [Test]
     public async Task WithoutItsLauncherItExitsSixSayingSo()
     {
@@ -47,7 +47,7 @@ public sealed class LocalCheckTests : IDisposable
                 "--key-source", "configuration",
                 "--StoreKey", this.key,
                 "--Connection:PlatformBaseUrl", this.server.Address.AbsoluteUri,
-                "--releases", this.folder,
+                "--releases", "https://example.com",
             ],
             LocalRegistration.Instance,
             output);
@@ -55,16 +55,16 @@ public sealed class LocalCheckTests : IDisposable
         await Assert.That(exitCode).IsEqualTo(CheckCommand.Failed);
         await Assert.That(output.ToString()).Contains("with the local provider");
         await Assert.That(output.ToString()).Contains("  failed  setup: ");
-        await Assert.That(output.ToString()).Contains("  passed  releases: ");
+        await Assert.That(output.ToString()).DoesNotContain("releases");
         await Assert.That(output.ToString()).Contains("  passed  catalogue: ");
     }
 
     [Test]
-    public async Task ItsRegistrationIsMachineBoundHoldsOneHarnessAndTakesReleases()
+    public async Task ItsRegistrationIsMachineBoundHoldsOneHarnessAndTakesNoSwitches()
     {
         await Assert.That(LocalRegistration.Instance.Kind).IsEqualTo("local");
         await Assert.That(LocalRegistration.Instance.MachineBound).IsTrue();
         await Assert.That(LocalRegistration.Instance.HoldsOneHarness).IsTrue();
-        await Assert.That(LocalRegistration.Instance.Switches["--releases"]).IsEqualTo(Bundles.ReleasesKey);
+        await Assert.That(LocalRegistration.Instance.Switches).IsEmpty();
     }
 }

@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Cogito.Supervisor.Host.Preflight;
@@ -12,15 +11,13 @@ namespace Cogito.Supervisor.Providers.Local.Tests;
 
 /// <summary>
 /// The <c>local</c> provider (feature 0171, R5 to R7) over a fake launcher, which keeps a machine's state as Setup's
-/// <c>status</c> reports it and changes it as each target would, and fake releases: every row of R5's table, that the
-/// connection key is fetched only for a machine that is not connected and goes to the launcher's standard input alone,
-/// and its preflight.
+/// <c>status</c> reports it and changes it as each target would, and a fake download host: every row of R5's table, that
+/// the connection key is fetched only for a machine that is not connected and goes to the launcher's standard input alone,
+/// its preflight; and that it deploys the assignment's bundle, deleted once used (#7, R1 to R3).
 /// </summary>
 public sealed partial class LocalProviderTests : IDisposable
 {
-    private const string Releases = "https://releases.test/cogitosystems/releases";
-
-    private const string Rid = "linux-arm64";
+    private const string Rid = "linux-x64";
 
     private static readonly string Harness = Guid.NewGuid().ToString("N");
 
@@ -28,7 +25,7 @@ public sealed partial class LocalProviderTests : IDisposable
 
     private readonly string data = Path.Combine(Path.GetTempPath(), "cogito-local-" + Guid.NewGuid().ToString("N"));
     private readonly FakeLauncher launcher;
-    private readonly FakeReleases releases = new();
+    private readonly FakeDownloads downloads = new();
     private readonly ListLogger logger = new();
 
     public LocalProviderTests()
@@ -45,8 +42,10 @@ public sealed partial class LocalProviderTests : IDisposable
         }
     }
 
+    // #7, R1: of the release's bundles for linux-x64 and linux-arm64, a linux-x64 machine downloads its own, and Setup is
+    // run with that file.
     [Test]
-    public async Task AFirstDeployDownloadsTheBundleAndInstallsItWithTheKeyOnStandardInput()
+    public async Task AFirstDeployDownloadsTheAssignmentsBundleAndInstallsItWithTheKeyOnStandardInput()
     {
         this.launcher.ConnectsAs = Harness;
         var work = new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0"));
@@ -54,7 +53,8 @@ public sealed partial class LocalProviderTests : IDisposable
         await this.Provider().DeployAsync(work, CancellationToken.None);
 
         var install = this.launcher.Runs.Single(run => run.Arguments[0] == "install");
-        await Assert.That(this.releases.Requested).IsEquivalentTo([$"{Releases}/download/1.2.0/gateway-1.2.0-{Rid}.tar.gz"]);
+        await Assert.That(this.downloads.Requested).IsEquivalentTo([EchoRelease.Address("1.2.0", Rid)]);
+        await Assert.That(this.launcher.Given).IsEquivalentTo([$"echo-1.2.0-{Rid}.tar.gz"]);
         await Assert.That(work.KeysAsked).IsEqualTo(1);
         await Assert.That(install.Arguments).IsEquivalentTo(
             ["install", "--bundle", this.Downloaded("1.2.0"), "--key", "-"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
@@ -82,7 +82,7 @@ public sealed partial class LocalProviderTests : IDisposable
         await this.Provider().DeployAsync(work, CancellationToken.None);
 
         await Assert.That(this.launcher.Targets).IsEquivalentTo(["status"]);
-        await Assert.That(this.releases.Requested).IsEmpty();
+        await Assert.That(this.downloads.Requested).IsEmpty();
         await Assert.That(work.KeysAsked).IsEqualTo(0);
         await Assert.That(work.Reports.Single().Phase).IsEqualTo(WorkPhases.Started);
     }
@@ -144,7 +144,7 @@ public sealed partial class LocalProviderTests : IDisposable
     public async Task ABundleThatIsMissingLeavesAnotherHarnesssDataAlone()
     {
         this.launcher.Machine = new MachineStatus(null, null, true, Other, false);
-        this.releases.Missing = true;
+        this.downloads.Missing = true;
         var work = new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0"));
 
         await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(work, CancellationToken.None));
@@ -174,7 +174,7 @@ public sealed partial class LocalProviderTests : IDisposable
 
         await this.Provider().UpdateAsync(work, CancellationToken.None);
 
-        await Assert.That(this.releases.Requested).IsEquivalentTo([$"{Releases}/download/1.3.0/gateway-1.3.0-{Rid}.tar.gz"]);
+        await Assert.That(this.downloads.Requested).IsEquivalentTo([EchoRelease.Address("1.3.0", Rid)]);
         await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "upgrade", "start"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(this.launcher.Runs[1].Arguments).IsEquivalentTo(["upgrade", "--bundle", this.Downloaded("1.3.0")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(work.KeysAsked).IsEqualTo(0);
@@ -191,7 +191,7 @@ public sealed partial class LocalProviderTests : IDisposable
         await this.Provider().UpdateAsync(work, CancellationToken.None);
 
         await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "stop"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(this.releases.Requested).IsEmpty();
+        await Assert.That(this.downloads.Requested).IsEmpty();
         await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Stopped);
     }
 
@@ -209,17 +209,48 @@ public sealed partial class LocalProviderTests : IDisposable
         await Assert.That(this.launcher.Targets).IsEquivalentTo(["status"]);
     }
 
+    // #7, R2: the address answers 404.
     [Test]
-    public async Task ABundleTheReleaseDoesNotHaveFailsNamingItsAddressAndTheStatus()
+    public async Task ABundleTheDownloadHostDoesNotHaveFailsNamingItsAddressAndTheStatus()
     {
-        this.releases.Missing = true;
+        this.downloads.Missing = true;
         var work = new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0"));
 
         var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(work, CancellationToken.None));
 
-        await Assert.That(failure!.Message).Contains($"{Releases}/download/1.2.0/gateway-1.2.0-{Rid}.tar.gz");
+        await Assert.That(failure!.Message).Contains(EchoRelease.Address("1.2.0", Rid));
         await Assert.That(failure.Message).Contains("404");
         await Assert.That(work.KeysAsked).IsEqualTo(0);
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status"]);
+        await Assert.That(this.BundlesLeft).IsEmpty();
+    }
+
+    // #7, R2: a download whose SHA-256 is not the assignment's is never given to Setup.
+    [Test]
+    public async Task ABundleWhoseSha256DiffersIsRefusedBeforeSetupRuns()
+    {
+        this.downloads.Replaced = [0x1f, 0x8b, 6, 6, 6];
+        var work = new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0"));
+
+        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(work, CancellationToken.None));
+
+        await Assert.That(failure!.Message).Contains(EchoRelease.Sha256(EchoRelease.Address("1.2.0", Rid)));
+        await Assert.That(failure.Message).Contains(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData([0x1f, 0x8b, 6, 6, 6])));
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status"]);
+        await Assert.That(work.KeysAsked).IsEqualTo(0);
+        await Assert.That(this.BundlesLeft).IsEmpty();
+    }
+
+    // #7, R2: the assignment has no bundle for this machine.
+    [Test]
+    public async Task AReleaseWithNoBundleForThisMachineFailsNamingItAndDownloadsNothing()
+    {
+        var work = new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0") with { Bundles = EchoRelease.Bundles("1.2.0", "linux-arm64", "win-x64") });
+
+        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(work, CancellationToken.None));
+
+        await Assert.That(failure!.Message).IsEqualTo($"echo 1.2.0 has no bundle for {Rid}.");
+        await Assert.That(this.downloads.Requested).IsEmpty();
         await Assert.That(this.launcher.Targets).IsEquivalentTo(["status"]);
     }
 
@@ -233,8 +264,39 @@ public sealed partial class LocalProviderTests : IDisposable
 
         await Assert.That(failure!.Message).Contains("exited with code 2: error: The bundle's signature is not one of the keys this Setup holds.");
 
-        // the refused download is not kept, so that the next attempt fetches it afresh
-        await Assert.That(File.Exists(this.Downloaded("1.2.0"))).IsFalse();
+        // #7, R3: the refused download is not kept, so that the next attempt fetches it afresh
+        await Assert.That(this.launcher.Runs.Single(run => run.Arguments[0] == "install").Arguments[2]).IsEqualTo(this.Downloaded("1.2.0"));
+        await Assert.That(this.BundlesLeft).IsEmpty();
+    }
+
+    // #7, R3: once Setup has installed from it, the bundle is deleted, and so is what an earlier version left.
+    [Test]
+    public async Task OnceInstalledTheBundlesFolderIsEmpty()
+    {
+        Directory.CreateDirectory(Path.Combine(this.data, "bundles"));
+        await File.WriteAllBytesAsync(Path.Combine(this.data, "bundles", $"gateway-1.1.0-{Rid}.tar.gz"), [9, 9, 9]);
+        this.launcher.ConnectsAs = Harness;
+
+        await this.Provider().DeployAsync(new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0")), CancellationToken.None);
+
+        await Assert.That(this.launcher.Machine.Installed).IsEqualTo("1.2.0");
+        await Assert.That(this.BundlesLeft).IsEmpty();
+    }
+
+    // #7, R3: version 1.2.0 deployed, then a restart that reinstalls it downloads it again.
+    [Test]
+    public async Task ARedeployDownloadsTheBundleAgain()
+    {
+        this.launcher.ConnectsAs = Harness;
+        var provider = this.Provider();
+        await provider.DeployAsync(new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0")), CancellationToken.None);
+        this.launcher.Machine = this.launcher.Machine with { Installed = null, Active = false };
+
+        await provider.DeployAsync(new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0")), CancellationToken.None);
+
+        await Assert.That(this.downloads.Requested).IsEquivalentTo([EchoRelease.Address("1.2.0", Rid), EchoRelease.Address("1.2.0", Rid)]);
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install", "status", "install"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.BundlesLeft).IsEmpty();
     }
 
     [Test]
@@ -316,46 +378,6 @@ public sealed partial class LocalProviderTests : IDisposable
     }
 
     [Test]
-    public async Task ReleasesInAFolderAreInstalledFromItAndKept()
-    {
-        var folder = Directory.CreateDirectory(Path.Combine(this.data, "released")).FullName;
-        var bundle = Path.Combine(folder, $"gateway-1.2.0-{Rid}.tar.gz");
-        await File.WriteAllBytesAsync(bundle, [1, 2, 3]);
-        this.launcher.ConnectsAs = Harness;
-        var work = new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0"));
-
-        await this.Provider(folder).DeployAsync(work, CancellationToken.None);
-
-        await Assert.That(this.releases.Requested).IsEmpty();
-        await Assert.That(this.launcher.Runs.Single(run => run.Arguments[0] == "install").Arguments[2]).IsEqualTo(bundle);
-        await Assert.That(File.Exists(bundle)).IsTrue();
-    }
-
-    [Test]
-    public async Task ADownloadAlreadyThereIsUsedAgain()
-    {
-        var path = this.Downloaded("1.2.0");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllBytesAsync(path, [9, 9, 9]);
-        this.launcher.ConnectsAs = Harness;
-
-        await this.Provider().DeployAsync(new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0")), CancellationToken.None);
-
-        await Assert.That(this.releases.Requested).IsEmpty();
-    }
-
-    [Test]
-    public async Task AVersionThatIsNotOneIsRefusedBeforeAnythingIsFetched()
-    {
-        var work = new FakeReporter(Assignment(WorkAssignment.Deploy, version: "../1.2.0"));
-
-        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(work, CancellationToken.None));
-
-        await Assert.That(failure!.Message).Contains("is not a version");
-        await Assert.That(this.releases.Requested).IsEmpty();
-    }
-
-    [Test]
     public async Task OneActionRunsAtATime()
     {
         this.launcher.Machine = new MachineStatus("1.2.0", "cogito2", true, Harness, true);
@@ -378,14 +400,14 @@ public sealed partial class LocalProviderTests : IDisposable
     }
 
     [Test]
-    public async Task ThePreflightPassesWhenSudoRunsTheChecksAndTheReleasesAnswer()
+    public async Task ThePreflightPassesWhenSudoRunsTheCheck()
     {
         var checks = await this.Provider().PreflightAsync(CancellationToken.None);
 
-        await Assert.That(checks.Select(check => check.Name)).IsEquivalentTo([LocalProvider.SetupCheck, LocalProvider.ReleasesCheck], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(checks.Select(check => check.Name)).IsEquivalentTo([LocalProvider.SetupCheck]);
         await Assert.That(checks.All(check => check.Status == PreflightStatus.Passed)).IsTrue();
         await Assert.That(this.launcher.Targets).IsEquivalentTo(["check"]);
-        await Assert.That(this.releases.Heads).IsEqualTo(1);
+        await Assert.That(this.downloads.Requested).IsEmpty();
     }
 
     [Test]
@@ -426,43 +448,10 @@ public sealed partial class LocalProviderTests : IDisposable
     [Test]
     public async Task OnAMachineWithNoBundleSetupFails()
     {
-        var provider = new LocalProvider(
-            this.launcher,
-            new Bundles(Releases, this.data, new HttpClient(this.releases), NullLogger<Bundles>.Instance, Bundles.RidOf(linux: false, System.Runtime.InteropServices.Architecture.X64)),
-            this.logger,
-            new HttpClient(this.releases));
-
-        var setup = (await provider.PreflightAsync(CancellationToken.None)).Single(check => check.Name == LocalProvider.SetupCheck);
+        var setup = (await this.Provider(rid: null).PreflightAsync(CancellationToken.None)).Single(check => check.Name == LocalProvider.SetupCheck);
 
         await Assert.That(setup.Status).IsEqualTo(PreflightStatus.Failed);
         await Assert.That(setup.Message).Contains("Linux, x64 or arm64");
-        await Assert.That(Bundles.RidOf(linux: true, System.Runtime.InteropServices.Architecture.Arm64)).IsEqualTo("linux-arm64");
-        await Assert.That(Bundles.RidOf(linux: true, System.Runtime.InteropServices.Architecture.X64)).IsEqualTo("linux-x64");
-        await Assert.That(Bundles.RidOf(linux: true, System.Runtime.InteropServices.Architecture.Arm)).IsNull();
-    }
-
-    [Test]
-    public async Task ReleasesThatDoNotAnswerWithinTenSecondsFail()
-    {
-        this.releases.Hangs = true;
-
-        var check = (await this.Provider().PreflightAsync(CancellationToken.None)).Single(check => check.Name == LocalProvider.ReleasesCheck);
-
-        await Assert.That(check.Status).IsEqualTo(PreflightStatus.Failed);
-        await Assert.That(check.Message).Contains("could not be reached within 10 s");
-    }
-
-    [Test]
-    public async Task ReleasesThatFailOrAFolderThatIsNotThereFail()
-    {
-        this.releases.Status = HttpStatusCode.BadGateway;
-
-        var answered = (await this.Provider().PreflightAsync(CancellationToken.None)).Single(check => check.Name == LocalProvider.ReleasesCheck);
-        var folder = (await this.Provider(Path.Combine(this.data, "nowhere")).PreflightAsync(CancellationToken.None)).Single(check => check.Name == LocalProvider.ReleasesCheck);
-
-        await Assert.That(answered.Status).IsEqualTo(PreflightStatus.Failed);
-        await Assert.That(answered.Message).Contains("502");
-        await Assert.That(folder.Status).IsEqualTo(PreflightStatus.Failed);
     }
 
     [Test]
@@ -475,12 +464,27 @@ public sealed partial class LocalProviderTests : IDisposable
     }
 
     private static WorkAssignment Assignment(string action, string? version = "1.2.0", string run = "running", bool keepData = true) =>
-        new(Harness, 1, DateTimeOffset.UtcNow.AddMinutes(5), action, keepData, version, new WorkTarget(1, run));
+        new(
+            Harness,
+            1,
+            DateTimeOffset.UtcNow.AddMinutes(5),
+            action,
+            keepData,
+            version,
+            new WorkTarget(1, run),
+            EchoRelease.Runtime,
+            version is null ? null : EchoRelease.Bundles(version, "linux-x64", "linux-arm64"));
 
-    private string Downloaded(string version) => Path.Combine(this.data, "bundles", $"gateway-{version}-{Rid}.tar.gz");
+    /// <summary>Where the assignment's bundle of <paramref name="version"/> for this machine is downloaded to.</summary>
+    private string Downloaded(string version) =>
+        Path.Combine(this.data, "bundles", $"{EchoRelease.Sha256(EchoRelease.Address(version, Rid))}.tar.gz");
 
-    private LocalProvider Provider(string releases = Releases) =>
-        new(this.launcher, new Bundles(releases, this.data, new HttpClient(this.releases), NullLogger<Bundles>.Instance, Rid), this.logger, new HttpClient(this.releases));
+    /// <summary>What is in <c>&lt;data&gt;/bundles/</c>.</summary>
+    private IEnumerable<string> BundlesLeft =>
+        Directory.Exists(Path.Combine(this.data, "bundles")) ? Directory.EnumerateFileSystemEntries(Path.Combine(this.data, "bundles")) : [];
+
+    private LocalProvider Provider(string? rid = Rid) =>
+        new(this.launcher, new AssignmentBundles(this.data, new HttpClient(this.downloads), NullLogger<AssignmentBundles>.Instance, rid), this.logger);
 
     private Task ActAsync(FakeReporter work)
     {
@@ -520,6 +524,8 @@ public sealed partial class LocalProviderTests : IDisposable
         public List<(IReadOnlyList<string> Arguments, string? Input)> Runs { get; } = [];
 
         public IReadOnlyList<string> Targets => [.. this.Runs.Select(run => run.Arguments[0])];
+
+        public List<string> Given { get; } = [];
 
         /// <summary>When set, a target other than <c>status</c> waits for it, having said so on <see cref="Entered"/>.</summary>
         public TaskCompletionSource? Holding { get; set; }
@@ -593,47 +599,20 @@ public sealed partial class LocalProviderTests : IDisposable
             return new LauncherResult(0, $"{target}d (1 changed)");
         }
 
-        private static string VersionOf(string bundle) => BundleName().Match(System.IO.Path.GetFileName(bundle)).Groups[1].Value;
-
-        [GeneratedRegex(@"^gateway-(.+)-linux-(x64|arm64)\.tar\.gz$")]
-        private static partial Regex BundleName();
-    }
-
-    /// <summary>The releases: a bundle for every version and the test's machine, unless one is missing; and a <c>HEAD</c> answered.</summary>
-    private sealed class FakeReleases : HttpMessageHandler
-    {
-        public List<string> Requested { get; } = [];
-
-        public int Heads { get; private set; }
-
-        public bool Missing { get; set; }
-
-        public bool Hangs { get; set; }
-
-        public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        /// <summary>What Setup was given: the content of each bundle installed or upgraded from, read as it ran.</summary>
+        private string VersionOf(string bundle)
         {
-            if (request.Method == HttpMethod.Head)
+            var given = File.ReadAllText(bundle);
+            lock (this.Given)
             {
-                this.Heads++;
-                if (this.Hangs)
-                {
-                    await Task.Delay(Timeout.Infinite, cancellationToken);
-                }
-
-                return new HttpResponseMessage(this.Status);
+                this.Given.Add(given);
             }
 
-            lock (this.Requested)
-            {
-                this.Requested.Add(request.RequestUri!.AbsoluteUri);
-            }
-
-            return this.Missing
-                ? new HttpResponseMessage(HttpStatusCode.NotFound) { ReasonPhrase = "Not Found" }
-                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([0x1f, 0x8b, 1, 2, 3]) };
+            return BundleName().Match(given).Groups[1].Value;
         }
+
+        [GeneratedRegex(@"^echo-(.+)-linux-(x64|arm64)\.tar\.gz$")]
+        private static partial Regex BundleName();
     }
 
     /// <summary>What the provider logged, a line a record, its level first.</summary>

@@ -13,7 +13,7 @@ public abstract class ProviderRegistration
     /// <summary>The provider's kind, which its <see cref="IHarnessProvider.Kind"/> reports.</summary>
     public abstract string Kind { get; }
 
-    /// <summary>The command-line switches it reads, each mapped to its configuration key: <c>--releases</c> to <c>Releases</c>.</summary>
+    /// <summary>The command-line switches it reads, each mapped to its configuration key: <c>--harnesses</c> to <c>Harnesses</c>, say.</summary>
     public virtual IReadOnlyDictionary<string, string> Switches { get; } = new Dictionary<string, string>();
 
     /// <summary>Whether it is bound to this machine, which is then its catalogue's one environment (ADR-0459).</summary>

@@ -8,7 +8,7 @@ public sealed class SystemdUnitTests
     [Test]
     public async Task TheUnitRunsTheSupervisorAsItsOwnUserWithItsKeyFromTheSealedCredential()
     {
-        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", ["--releases", "/srv/bundles"]);
+        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor");
 
         const string Expected =
             "[Unit]\n" +
@@ -18,7 +18,7 @@ public sealed class SystemdUnitTests
             "\n" +
             "[Service]\n" +
             "User=cogito-supervisor\n" +
-            "ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd --releases /srv/bundles\n" +
+            "ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd\n" +
             "LoadCredentialEncrypted=store-key:/etc/credstore.encrypted/cogito-supervisor-store-key\n" +
             "Restart=on-failure\n" +
             "RestartSec=10\n" +
@@ -38,9 +38,9 @@ public sealed class SystemdUnitTests
     [Test]
     public async Task ALocalUnitMayReachRootThroughTheLauncherAndKeepsTheRest()
     {
-        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", ["--releases", "/srv/bundles"]);
+        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor");
 
-        await Assert.That(unit).Contains("ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd --releases /srv/bundles\n");
+        await Assert.That(unit).Contains("ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd\n");
         await Assert.That(unit).DoesNotContain("NoNewPrivileges");
         await Assert.That(unit).DoesNotContain("ProtectSystem");
         await Assert.That(unit).Contains("RestartPreventExitStatus=2 3 4 5\nProtectHome=yes\nPrivateTmp=yes\nReadWritePaths=/var/lib/cogito/supervisor\n");

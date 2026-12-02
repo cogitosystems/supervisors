@@ -34,17 +34,14 @@ internal static partial class SystemdUnit
     public static string SudoersRule(string name, string launcher) => $"{ServiceName(name)} ALL=(root) NOPASSWD: {launcher}\n";
 
     /// <summary>
-    /// The unit: the supervisor as its own user, its store key loaded from the sealed credential, with its provider's
-    /// options (<c>--releases</c>), never restarted on the exit codes that say a person
-    /// must act (2 no store key, 3 refused until allowed, 4 wrong kind, 5 refused for good), and confined to its data
-    /// folder. A <c>local</c> supervisor reaches root through the launcher alone, so its unit leaves out
-    /// <c>NoNewPrivileges</c>, which would stop <c>sudo</c>, and <c>ProtectSystem</c>, which would stop Setup writing the
-    /// system under it (ADR-0341).
+    /// The unit: the supervisor as its own user, its store key loaded from the sealed credential, never restarted on the
+    /// exit codes that say a person must act (2 no store key, 3 refused until allowed, 4 wrong kind, 5 refused for good),
+    /// and confined to its data folder. A <c>local</c> supervisor reaches root through the launcher alone, so its unit
+    /// leaves out <c>NoNewPrivileges</c>, which would stop <c>sudo</c>, and <c>ProtectSystem</c>, which would stop Setup
+    /// writing the system under it (ADR-0341).
     /// </summary>
-    public static string Render(string name, string binaryPath, string dataDirectory, string user, IReadOnlyList<string>? arguments = null)
+    public static string Render(string name, string binaryPath, string dataDirectory, string user)
     {
-        var options = string.Concat((arguments ?? []).Select(argument => " " + argument));
-
         return $"""
             [Unit]
             Description=Cogito² supervisor ({name})
@@ -53,7 +50,7 @@ internal static partial class SystemdUnit
 
             [Service]
             User={user}
-            ExecStart={binaryPath} --data {dataDirectory} --key-source systemd{options}
+            ExecStart={binaryPath} --data {dataDirectory} --key-source systemd
             LoadCredentialEncrypted=store-key:{CredentialPath(name)}
             Restart=on-failure
             RestartSec=10

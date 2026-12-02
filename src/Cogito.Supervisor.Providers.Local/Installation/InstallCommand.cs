@@ -5,13 +5,11 @@ namespace Cogito.Supervisor.Providers.Local.Installation;
 /// <param name="ConnectionKey">The connection key, <c>--key</c>, or <see langword="null"/> to be asked for it.</param>
 /// <param name="Name">The installation's name, <c>--name</c>.</param>
 /// <param name="StoreKeyFromStandardInput">Whether the person supplies the store key on standard input, <c>--store-key -</c>.</param>
-/// <param name="Releases">Where it fetches bundles, <c>--releases</c>, passed into the unit when given (ADR-0342).</param>
 internal sealed record InstallOptions(
     string? DataDirectory,
     string? ConnectionKey,
     string Name,
-    bool StoreKeyFromStandardInput,
-    string? Releases = null);
+    bool StoreKeyFromStandardInput);
 
 /// <summary>What <c>uninstall</c> was asked for.</summary>
 internal sealed record UninstallOptions(string Name, bool DeleteData);
@@ -30,7 +28,6 @@ public static class InstallCommand
         """
         Usage:
           sudo ./supervisor.sh install --data <folder> --key <connection key> [--name <name>] [--store-key -]
-                                       [--releases <address|folder>]
           sudo ./supervisor.sh uninstall [--name <name>] [--delete-data]
         """;
 
@@ -61,7 +58,6 @@ public static class InstallCommand
         string? data = null, key = null;
         var name = SystemdUnit.DefaultName;
         var storeKey = false;
-        string? releases = null;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -69,9 +65,6 @@ public static class InstallCommand
             {
                 case "--data":
                     data = Value(args, ref i);
-                    break;
-                case "--releases":
-                    releases = Value(args, ref i);
                     break;
                 case "--key":
                     key = Value(args, ref i);
@@ -93,7 +86,7 @@ public static class InstallCommand
             }
         }
 
-        return new InstallOptions(data, key, name, storeKey, releases);
+        return new InstallOptions(data, key, name, storeKey);
     }
 
     internal static UninstallOptions ParseUninstall(ReadOnlySpan<string> args)

@@ -81,10 +81,9 @@ public abstract class InstallerTestBase : IDisposable
         string? key = null,
         string name = "supervisor",
         bool storeKeyFromStandardInput = false,
-        bool noKey = false,
-        string? releases = null) =>
+        bool noKey = false) =>
         new Installer(this.Host, this.Output).InstallAsync(
-            new InstallOptions(data ?? this.Data, noKey ? null : key ?? ConnectionKey(), name, storeKeyFromStandardInput, releases));
+            new InstallOptions(data ?? this.Data, noKey ? null : key ?? ConnectionKey(), name, storeKeyFromStandardInput));
 
     private protected Task<int> UninstallAsync(string name = "supervisor", bool deleteData = false) =>
         new Installer(this.Host, this.Output).UninstallAsync(new UninstallOptions(name, deleteData));

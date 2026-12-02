@@ -1,16 +1,16 @@
 namespace Cogito.Supervisor.Providers.Setup;
 
-// A bundle in hand on the machine the launcher runs on: its file, and whether it was downloaded, and so is deleted once installed.
-public sealed record Bundle(string Path, bool Downloaded);
+// A bundle in hand on the machine the launcher runs on: its file.
+public sealed record Bundle(string Path);
 
-// Where a version's bundle comes from for the machine the launcher runs on (ADR-0342, ADR-0471): the local provider's
-// releases or folder, or the VM itself fetching the assignment's bundle. Nothing in a bundle is checked by the
-// supervisor beyond its hash: the launcher checks its signature before anything in it runs (ADR-0282).
+// Where the assignment's bundle comes from for the machine the launcher runs on (ADR-0019): for local, downloaded from
+// the address the assignment names and checked against its SHA-256. Nothing else in a bundle is checked by the
+// supervisor: the launcher checks its signature before anything in it runs (cogito2 ADR-0282).
 public interface IBundleSource
 {
     // WorkFailedException: There is no bundle of version for the machine, or it could not be fetched.
     Task<Bundle> GetAsync(IWorkReporter work, string version, CancellationToken cancellationToken);
 
-    // A bundle installed is not needed again: a download is deleted, and a folder's file kept.
+    // Setup has installed or upgraded from the bundle, or failed to: it is not needed again, and is deleted.
     Task InstalledAsync(Bundle bundle, CancellationToken cancellationToken);
 }
