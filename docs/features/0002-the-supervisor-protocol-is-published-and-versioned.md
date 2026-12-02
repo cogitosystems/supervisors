@@ -243,8 +243,8 @@ Schema validation in the tests uses `JsonSchema.Net` (nuget.org). The schemas ar
 
 | What cogito2 must do | Issue | Status |
 |---|---|---|
-| Accept `machine_bound` and `holds_one_harness` at enrolment, adopt them on the environment, read them in place of `ProviderKind`'s names, and refuse a supervisor whose reported behaviour differs from its environment's (ADR-0012) | cogitosystems/cogito2#? | To open |
-| Keep a copy of `protocol/` in its tests, by commit, and check the platform's supervisor endpoints, its gateway client and Setup's launcher against it; commit to ADR-0011's twelve months (ADR-0010) | cogitosystems/cogito2#? | To open |
+| Accept `machine_bound` and `holds_one_harness` at enrolment, adopt them on the environment, read them in place of `ProviderKind`'s names, and refuse a supervisor whose reported behaviour differs from its environment's (ADR-0012) | cogitosystems/cogito2#262 | Open |
+| Keep a copy of `protocol/` in its tests, by commit, and check the platform's supervisor endpoints, its gateway client and Setup's launcher against it; commit to ADR-0011's twelve months (ADR-0010) | cogitosystems/cogito2#263 | Open |
 
 ## Implementation Plan
 
@@ -276,7 +276,7 @@ Second half, the checks and the fields (R3, R4, R5):
 
 | Task | Owner | Status |
 |------|-------|--------|
-| Open the two cogito2 issues above | Owner, at link-back | Pending |
+| Open the two cogito2 issues above | Owner, at link-back | Done (cogitosystems/cogito2#262, #263) |
 
 ## Open Questions
 
