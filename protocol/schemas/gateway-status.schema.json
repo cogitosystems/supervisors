@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/gateway-status.schema.json",
+  "title": "Gateway status",
+  "description": "The last line of Setup's status --harness <id> output that is a JSON object: what that harness's gateway is (launcher.md). Every field is written, nulls too. Launcher contract 2.0.",
+  "type": "object",
+  "required": ["installed", "key_source", "connected", "active"],
+  "properties": {
+    "installed": {
+      "description": "The gateway version installed for the harness; null when none is.",
+      "type": ["string", "null"]
+    },
+    "key_source": {
+      "description": "The key source the gateway was installed with, systemd or cogito2; null when none is installed.",
+      "type": ["string", "null"]
+    },
+    "connected": {
+      "description": "Whether the harness's data folder holds a connection: an identity and its data.",
+      "type": "boolean"
+    },
+    "active": {
+      "description": "Whether the harness's gateway's service is active.",
+      "type": "boolean"
+    }
+  }
+}

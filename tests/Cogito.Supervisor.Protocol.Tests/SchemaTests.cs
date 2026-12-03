@@ -20,7 +20,7 @@ public sealed class SchemaTests
     /// <summary>The bodies a supervisor sends and reads, one schema each (R2).</summary>
     private static readonly string[] Bodies =
     [
-        "catalogue", "connection-key-request", "enroll-request", "machine-status", "preflight-report", "problem",
+        "catalogue", "connection-key-request", "enroll-request", "gateway-status", "preflight-report", "problem",
         "release-request", "release-response", "signed-beat", "work-assignments", "work-report",
     ];
 

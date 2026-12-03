@@ -37,7 +37,7 @@ against.
 | Preflight | [`preflight-report`](schemas/preflight-report.schema.json) | `POST preflight` |
 | Catalogue | [`catalogue`](schemas/catalogue.schema.json) | `POST catalogue` |
 | A refusal | [`problem`](schemas/problem.schema.json) | any `4xx` that names a reason |
-| What a machine holds | [`machine-status`](schemas/machine-status.schema.json) | Setup's `status` (not the platform's) |
+| What a harness's gateway is | [`gateway-status`](schemas/gateway-status.schema.json) | Setup's `status --harness` (not the platform's) |
 
 ## Conventions
 
@@ -81,7 +81,9 @@ versioned by its rules, not on the wire.
 - Version 1 is today's routes, at today's paths: no prefix.
 
 The [launcher contract](launcher.md) is versioned by the same rules: `status` only ever gains fields, a target or option
-is never removed or changed in meaning within a major version.
+is never removed or changed in meaning within a major version. It is version `2.0`, which broke `1.0` to give a machine
+a gateway per harness ([ADR-0028](../docs/architecture/0028-setup-holds-a-gateway-per-harness.md)); with no `local`
+machine in use, the break was taken outright, and a `1.0` machine is reinstalled.
 
 ## Changing the protocol
 
