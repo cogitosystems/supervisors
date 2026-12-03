@@ -53,7 +53,7 @@ Target(
 
 Target(
     "inputs",
-    "Gathers what a tag publishes for the releases repository into artifacts/inputs: the archives, install-<version>.sh and SHA256SUMS.",
+    "Gathers what a tag publishes for the releases repository into artifacts/inputs: the archives, install-<version>.sh, supervisor.pem and SHA256SUMS.",
     dependsOn: ["archive"],
     () => Inputs.GatherAsync(root, artifacts, Variants.Read(artifacts)));
 

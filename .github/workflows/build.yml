@@ -65,8 +65,9 @@ jobs:
           name: test-results-arm64
           path: artifacts/test-results/
 
-  # A release of the tag's name holding what the x64 job built and tested: the archives, install-<version>.sh and
-  # SHA256SUMS, unsigned. Nothing here signs, and it needs no secret; a release that exists is never changed.
+  # A release of the tag's name holding what the x64 job built and tested: the archives, install-<version>.sh,
+  # supervisor.pem and SHA256SUMS, unsigned. Nothing here signs, and it needs no secret; a release that exists is never
+  # changed.
   inputs:
     if: github.repository == 'cogitosystems/supervisors' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: [x64, arm64]

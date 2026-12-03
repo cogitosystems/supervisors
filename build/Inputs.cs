@@ -6,12 +6,20 @@ namespace Build;
 /// <summary>
 /// The inputs a tag publishes for the releases repository (feature 0012 R2, R4; ADR-0014), gathered into
 /// <c>artifacts/inputs/</c>: every variant's archive for every runtime identifier, <c>install-&lt;version&gt;.sh</c> with
-/// the bundle keys and the download host written in, and <c>SHA256SUMS</c> over them, as <c>sha256sum</c> writes it.
+/// the bundle keys and the download host written in, <c>supervisor.pem</c> holding those same keys, and <c>SHA256SUMS</c>
+/// over them, as <c>sha256sum</c> writes it.
 /// Nothing here is signed: the releases repository signs what it composes (ADR-0015).
 /// </summary>
 internal static class Inputs
 {
     public const string Sums = "SHA256SUMS";
+
+    /// <summary>
+    /// The installer's keys, which the releases repository signs a supervisor archive only with one of (releases
+    /// ADR-0006): each a SubjectPublicKeyInfo PEM, in <see cref="BundleKeys"/>' order, as cogito2 writes its
+    /// <c>bundle.pem</c>; so the two are the same bytes while <see cref="BundleKeys"/> is cogito2's list.
+    /// </summary>
+    public const string Keys = "supervisor.pem";
 
     public static async Task GatherAsync(string root, string artifacts, IReadOnlyList<Variant> variants)
     {
@@ -59,6 +67,8 @@ internal static class Inputs
 
         Console.WriteLine($"Installer {installer}: the bundle keys {string.Join(", ", keys.Select(key => key.Id))}, downloading from {InstallScript.Downloads}");
 
+        await File.WriteAllTextAsync(Path.Join(folder, Keys), KeysOf(BundleKeys.All));
+
         var sums = Directory.GetFiles(folder)
             .Select(path => Path.GetFileName(path))
             .Order(StringComparer.Ordinal)
@@ -66,6 +76,9 @@ internal static class Inputs
         await File.WriteAllTextAsync(Path.Join(folder, Sums), string.Concat(sums));
         Console.WriteLine($"Inputs for {version} in {folder}:\n{await File.ReadAllTextAsync(Path.Join(folder, Sums))}");
     }
+
+    /// <summary><see cref="Keys"/>' contents: each key's PEM, trimmed, a line break after it.</summary>
+    public static string KeysOf(IEnumerable<BundleKey> keys) => string.Concat(keys.Select(key => key.Pem.Trim() + "\n"));
 
     private static string Sha256Of(string path)
     {
