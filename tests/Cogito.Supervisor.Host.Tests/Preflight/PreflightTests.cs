@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using Cogito.Supervisor.Secrets;
-using Cogito.Supervisor.Host.Catalogue;
 using Cogito.Supervisor.Host.Preflight;
 using Cogito.Supervisor.Host.Tests.Work;
 using Cogito.Supervisor.Host.Work;

@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 
-namespace Cogito.Supervisor.Host.Catalogue;
+namespace Cogito.Supervisor.Providers;
 
 // A size a configuration offers in an environment (ADR-0460): its key, display name and tier, the provider's type it is,
 // and whether it is the environment's default.

@@ -2,7 +2,7 @@
 
 | Field  | Value    |
 |--------|----------|
-| Status | Ready    |
+| Status | In Progress |
 | Issue  | #18      |
 | ADRs   | ADR-0027 |
 

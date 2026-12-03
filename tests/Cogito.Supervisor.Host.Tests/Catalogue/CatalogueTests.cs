@@ -1,4 +1,3 @@
-using Cogito.Supervisor.Host.Catalogue;
 using Microsoft.Extensions.Configuration;
 
 namespace Cogito.Supervisor.Host.Tests.Catalogue;
@@ -131,6 +130,38 @@ public sealed class CatalogueTests
 
         await Assert.That(CatalogueComposer.Compose(marked, types).Body.Environments[0].Sizes.Single(size => size.Default).Key).IsEqualTo("small");
         await Assert.That(CatalogueComposer.Compose(first, types).Body.Environments[0].Sizes.Single(size => size.Default).Key).IsEqualTo("large");
+    }
+
+    // Feature 0018 (ADR-0027): the type a provider deploys for an assignment's environment and size.
+    [Test]
+    public async Task AProviderFindsTheTypeASizeNamesOrTheDefaultsWhenNoneIsNamed()
+    {
+        var configured = new CatalogueOptions([new ConfiguredEnvironment("fsn1", null, null, [new("small", null, null, "cx22", false), new("large", null, null, "cx52", true)])]);
+        ProviderType[] types = [new("cx22", Two), new("cx52", Eight)];
+
+        await Assert.That(CatalogueComposer.TypeOf(configured, "fsn1", "small", types)).IsEqualTo("cx22");
+        await Assert.That(CatalogueComposer.TypeOf(configured, "fsn1", null, types)).IsEqualTo("cx52");
+    }
+
+    [Test]
+    public async Task ASizeOrEnvironmentTheCatalogueDoesNotDeclareHasNoType()
+    {
+        var configured = new CatalogueOptions([new ConfiguredEnvironment("fsn1", null, null, [new("small", null, null, "cx22", true)])]);
+        ProviderType[] types = [new("cx22", Two)];
+
+        await Assert.That(CatalogueComposer.TypeOf(configured, "fsn1", "huge", types)).IsNull();
+        await Assert.That(CatalogueComposer.TypeOf(configured, "hel1", "small", types)).IsNull();
+        await Assert.That(CatalogueComposer.TypeOf(configured, "hel1", null, types)).IsNull();
+    }
+
+    [Test]
+    public async Task AnEnvironmentWithNoSizesConfiguredOffersItsSmallestTypeByDefault()
+    {
+        var configured = new CatalogueOptions([new ConfiguredEnvironment("nbg1", null, null, [])]);
+        ProviderType[] types = [new("cx52", Eight), new("cx22", Two)];
+
+        await Assert.That(CatalogueComposer.TypeOf(configured, "nbg1", null, types)).IsEqualTo("cx22");
+        await Assert.That(CatalogueComposer.TypeOf(configured, "nbg1", "cx52", types)).IsEqualTo("cx52");
     }
 
     private static IConfiguration Configuration(params (string Key, string Value)[] values) =>

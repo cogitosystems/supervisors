@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
 using Cogito.Supervisor.Connection;
 
-namespace Cogito.Supervisor.Host.Catalogue;
+namespace Cogito.Supervisor.Providers;
 
 // A catalogue as the supervisor reports it, and the configured sizes it left out because the provider has no such type
 // in their environment, each "environment/size (type)".
