@@ -59,7 +59,7 @@ Target(
 
 Target(
     "smoke",
-    "Runs each variant's archive for this machine with no key source, and expects it to refuse with exit code 2.",
+    "Runs each variant's archive for this machine with no settings, and expects it to refuse within a minute, saying why, with exit code 2 (no key source) or 1 (its provider refused its options): either proves it started here.",
     dependsOn: ["archive"],
     () => Smoke.RunAsync(root, artifacts, Variants.Read(artifacts)));
 

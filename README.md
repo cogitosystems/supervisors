@@ -135,6 +135,11 @@ its archives and image carry (lower-case letters and digits, words joined by `-`
 executable under `src/` named `cogito-supervisor` that declares nothing fails the build (`SV0001`), as does a malformed
 declaration (`SV0002` to `SV0004`).
 
+Its archive holds `supervisor.sh` only if its project writes one: a machine variant's install script, as `local`'s is;
+a container-only variant needs none. `./build.sh smoke` runs each archive with no settings and passes a supervisor
+that refuses, saying why, with exit code 2 (no key source) or 1 (its provider refused its options, as a provider that
+requires one does), either of which proves it starts (feature 0004 R5).
+
 Only this repository's tags publish (ADR-0025): in a fork, the build workflow builds and tests, and skips releasing and
 pushing. A fork publishes from a workflow file of its own, and pushes only its own images by naming them:
 `./build.sh images-push --variant src/<its project>`, repeated for each. Without `--variant`, `images-push` pushes every
