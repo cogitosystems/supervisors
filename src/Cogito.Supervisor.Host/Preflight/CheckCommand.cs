@@ -33,7 +33,7 @@ public static class CheckCommand
         string? configuredPlatform,
         ILoggerFactory loggers,
         TextWriter output,
-        Catalogue.CatalogueOptions? catalogue = null)
+        CatalogueOptions? catalogue = null)
     {
         EncryptedFileSecretsStore store;
         try

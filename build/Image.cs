@@ -6,7 +6,8 @@ namespace Build;
 
 /// <summary>
 /// Container variants' images (feature 0008 R1, R3; ADR-0021, ADR-0022): <c>build/container/Dockerfile</c> over the
-/// variant's executable, published for each runtime identifier by the step its archive would be
+/// executable of a variant whose project declares <c>&lt;SupervisorContainer&gt;true&lt;/SupervisorContainer&gt;</c>
+/// (ADR-0024), published for each runtime identifier by the step its archive would be
 /// (<see cref="Archive.PublishAsync"/>), so that the image's <c>build</c> is the archive's. The image itself is only
 /// assembled: nothing is compiled in it and nothing runs for its platform, so both architectures build on either without
 /// emulation.
@@ -14,31 +15,28 @@ namespace Build;
 internal static class Image
 {
     /// <summary>
-    /// The container variants, whose images each tag pushes (ADR-0021): none until <c>azure</c> or <c>aws</c> (#9, #10).
-    /// A fork adds its own here.
+    /// The end-to-end suite's variant: its image is built and tested, and never pushed (ADR-0021). It is under
+    /// <c>tests/</c> and declares nothing, so it is named here.
     /// </summary>
-    public static readonly Variant[] ContainerVariants = [];
-
-    /// <summary>The end-to-end suite's variant: its image is built and tested, and never pushed (ADR-0021).</summary>
-    public static readonly Variant TestVariant = new("echo-test", "tests/Cogito.Supervisor.EndToEnd.Variant");
+    public static readonly Variant TestVariant = new("echo-test", "tests/Cogito.Supervisor.EndToEnd.Variant", Container: true);
 
     // the image's context, per variant: <platform>/ holding what it runs for that platform, and data/, empty, /data's owner
     private const string Executable = Archive.Program;
     private const string Settings = "appsettings.json";
 
-    /// <summary>The variant whose project folder is <paramref name="project"/>: a container variant, or the test variant.</summary>
-    public static Variant Named(string? project)
+    /// <summary>
+    /// The one variant named by <paramref name="projects"/> (<c>--variant</c>, a project folder) for the target image: a
+    /// container variant of <paramref name="variants"/>, or the test variant.
+    /// </summary>
+    public static Variant Named(IReadOnlyList<string> projects, IReadOnlyList<Variant> variants)
     {
-        var known = ContainerVariants.Append(TestVariant).ToList();
-        var listed = string.Join(", ", known.Select(variant => variant.Project));
-        if (string.IsNullOrWhiteSpace(project))
+        var known = variants.Where(variant => variant.Container).Append(TestVariant).ToList();
+        if (projects.Count != 1)
         {
-            throw new BuildException($"image needs --variant <project>: one of {listed}.");
+            throw new BuildException($"image needs one --variant <project>: one of {Listed(known)}.");
         }
 
-        var wanted = project.Replace('\\', '/').Trim('/');
-        return known.SingleOrDefault(variant => string.Equals(variant.Project, wanted, StringComparison.OrdinalIgnoreCase))
-            ?? throw new BuildException($"{project} is not a container variant: --variant is one of {listed} (build/Image.cs, ContainerVariants).");
+        return Find(projects[0], known, "image");
     }
 
     /// <summary>
@@ -61,18 +59,24 @@ internal static class Image
 
     /// <summary>
     /// Builds each container variant's image for every runtime identifier, as one manifest, and pushes it to
-    /// <c>ghcr.io/&lt;owner&gt;/supervisor-&lt;variant&gt;:&lt;version&gt;</c>; with no container variant, it pushes nothing.
+    /// <c>ghcr.io/&lt;owner&gt;/supervisor-&lt;variant&gt;:&lt;version&gt;</c>: those <paramref name="projects"/> names
+    /// (<c>--variant</c>, ADR-0025), all found before any is built, or with none named every one; with no container
+    /// variant, it pushes nothing. The test variant's image is never pushed.
     /// </summary>
-    public static async Task PushAsync(string root, string artifacts)
+    public static async Task PushAsync(string root, string artifacts, IReadOnlyList<Variant> variants, IReadOnlyList<string> projects)
     {
-        if (ContainerVariants.Length == 0)
+        var containers = variants.Where(variant => variant.Container).ToList();
+        var pushed = projects.Count == 0
+            ? containers
+            : projects.Select(project => Find(project, containers, "images-push")).Distinct().ToList();
+        if (pushed.Count == 0)
         {
-            Console.WriteLine("There is no container variant (build/Image.cs, ContainerVariants), so no image is pushed.");
+            Console.WriteLine("There is no container variant (<SupervisorContainer>true</SupervisorContainer>, ADR-0024), so no image is pushed.");
             return;
         }
 
         var owner = Repository().Split('/')[0].ToLowerInvariant();
-        foreach (var variant in ContainerVariants)
+        foreach (var variant in pushed)
         {
             var (context, version) = await ContextAsync(root, artifacts, variant, Archive.Rids);
             var tag = $"ghcr.io/{owner}/supervisor-{variant.Name}:{version}";
@@ -82,6 +86,19 @@ internal static class Image
             Console.WriteLine($"Pushed {tag} for {string.Join(" and ", Archive.Rids.Select(PlatformOf))}.");
         }
     }
+
+    // the variant of known whose project folder is project, or a failure naming them
+    private static Variant Find(string project, IReadOnlyList<Variant> known, string target)
+    {
+        var wanted = project.Replace('\\', '/').Trim('/');
+        return known.SingleOrDefault(variant => string.Equals(variant.Project, wanted, StringComparison.OrdinalIgnoreCase))
+            ?? throw new BuildException($"{project} is not a container variant: {target}'s --variant is one of {Listed(known)} (<SupervisorContainer>, ADR-0024).");
+    }
+
+    private static string Listed(IReadOnlyList<Variant> known) =>
+        known.Count == 0
+            ? "none, since no project declares <SupervisorContainer>true</SupervisorContainer>"
+            : string.Join(", ", known.Select(variant => variant.Project));
 
     // artifacts/image/<variant>/: each platform's executable and settings, published as the archive's are, and data/
     private static async Task<(string Context, string Version)> ContextAsync(string root, string artifacts, Variant variant, IReadOnlyList<string> rids)

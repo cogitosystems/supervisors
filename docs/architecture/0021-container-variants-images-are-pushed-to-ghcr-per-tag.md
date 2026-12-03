@@ -6,7 +6,7 @@
 | Date          | 2026-12-02 |
 | Issue         | #8         |
 | Supersedes    | —          |
-| Superseded by | —          |
+| Superseded by | ADR-0024, in part: the container variants are declared by their projects, not listed |
 
 ## Context
 

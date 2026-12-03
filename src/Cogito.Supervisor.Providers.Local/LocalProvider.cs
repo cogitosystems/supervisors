@@ -1,4 +1,3 @@
-using Cogito.Supervisor.Host.Catalogue;
 using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Providers.Local;

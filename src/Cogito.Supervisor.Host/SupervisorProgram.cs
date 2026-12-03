@@ -112,7 +112,7 @@ public static class SupervisorProgram
 
         var dataDirectory = Path.GetFullPath(builder.Configuration["DataDirectory"] ?? ".");
 
-        IHarnessProvider Provide(ILoggerFactory factory) => provider.Create(new ProviderContext(builder.Configuration, dataDirectory, factory));
+        IHarnessProvider Provide(ILoggerFactory factory) => provider.Create(new ProviderContext(builder.Configuration, dataDirectory, factory, catalogue));
         Directory.CreateDirectory(dataDirectory);
 
         // Logs go to the data folder, a file a day for two weeks, and not to the console, which is the prompt's.

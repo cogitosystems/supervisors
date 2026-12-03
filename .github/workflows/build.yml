@@ -2,6 +2,8 @@
 # of its own (ADR-0003). A `*.*.*` tag on main also publishes the x64 job's inputs as a release of the tag's name, for
 # the releases repository to compose, sign and publish (feature 0012 R2, ADR-0014), and pushes each container variant's
 # image to GHCR (feature 0008 R4, ADR-0021). On Linux the test target builds and tests the test variant's image.
+# Only this repository's tags publish (ADR-0025): in a fork, x64 and arm64 build and test, and inputs and images are
+# skipped. A fork publishes from a workflow of its own, pushing only its own images with images-push --variant <project>.
 name: build
 
 on:
@@ -66,7 +68,7 @@ jobs:
   # A release of the tag's name holding what the x64 job built and tested: the archives, install-<version>.sh and
   # SHA256SUMS, unsigned. Nothing here signs, and it needs no secret; a release that exists is never changed.
   inputs:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    if: github.repository == 'cogitosystems/supervisors' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: [x64, arm64]
     runs-on: ubuntu-latest
     permissions:
@@ -110,11 +112,12 @@ jobs:
             --notes "The supervisors' builds at $TAG ($GITHUB_SHA), unsigned: the inputs the releases repository composes, signs and publishes (ADR-0014)."
 
   # Each container variant's image, linux/amd64 and linux/arm64 in one manifest, pushed to GHCR as
-  # ghcr.io/<owner>/supervisor-<variant>:<tag> (feature 0008 R4, ADR-0021). The build program lists the container
-  # variants; while it lists none, this pushes nothing and says so. The test variant's image is built and tested by both
+  # ghcr.io/<owner>/supervisor-<variant>:<tag> (feature 0008 R4, ADR-0021). The container variants are those whose
+  # projects declare <SupervisorContainer>true</SupervisorContainer> (ADR-0024); while none does, this pushes nothing and
+  # says so. The test variant's image is built and tested by both
   # jobs' test target, and never pushed.
   images:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    if: github.repository == 'cogitosystems/supervisors' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: [x64, arm64]
     runs-on: ubuntu-latest
     permissions:

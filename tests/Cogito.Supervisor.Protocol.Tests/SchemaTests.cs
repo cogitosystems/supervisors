@@ -2,7 +2,6 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Cogito.Supervisor.Connection;
-using Cogito.Supervisor.Host.Catalogue;
 using Cogito.Supervisor.Providers;
 using Cogito.Supervisor.Providers.Local;
 

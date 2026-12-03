@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -128,7 +129,7 @@ public static class InstallerContainer
                 return;
             }
 
-            failures.Append($"Attempt {attempt}, exit code {exitCode}:\n{output}{error}\n");
+            failures.Append(CultureInfo.InvariantCulture, $"Attempt {attempt}, exit code {exitCode}:\n{output}{error}\n");
             await Task.Delay(TimeSpan.FromSeconds(5 * attempt));
         }
 

@@ -64,6 +64,20 @@ None changed, by intent:
   (executable). No Setup (D6).
 - **R5 — Smoke.** `smoke` extracts this machine's archive, runs `Supervisor.Host --data <temporary folder>` with no key
   source in the environment, and expects exit code 2 within a minute.
+
+**Amended by the owner (2026-12-03): smoke passes a provider's refusal, and `supervisor.sh` is optional.**
+
+- **R5.** `smoke` runs each variant's archive for this machine with `--data` and no settings, and passes when the
+  supervisor exits within a minute, having printed a reason, with **2** (no key source) or **1** (`BadArgument`: its
+  provider refused its options). `SupervisorProgram` checks the provider's options (`provider.Validate`) before it
+  resolves the key source, so a variant whose provider requires a setting (`azure` and `aws`, #9 and #10, or a fork's)
+  exits 1, though it started, read its settings and refused just as the test means. Either code proves the start: the
+  runtime loaded on this machine and the program ran to a refusal it would give anywhere. Any other code, no exit within
+  the minute, or nothing printed still fails, showing the code and the output. The target's summary names the code it
+  got and why that proves the start.
+- **R4.** An archive holds `supervisor.sh` only when the variant's publish writes one, so a container-only variant
+  ships no script that nothing runs. `cogito-supervisor`, `appsettings.json` and `inputs.json` stay required. `local`
+  ships one, so its archives are unchanged, and the installer (feature 0012) still refuses an archive without one.
 - **R6 — Standalone.** `standalone` fails if any `ProjectReference` or `Import` resolves outside the repository, or if
   any package comes from a source other than nuget.org except those on an allow-list in `build/`
   (today: `Cogito.Extensions.Secrets`, removed by #1). It's the check #13 relies on.
@@ -112,6 +126,22 @@ None changed, by intent:
 > Given the linux-arm64 archive, on an arm64 machine
 > When `Supervisor.Host --data <empty folder>` runs with no key source
 > Then it exits with code 2 within a minute
+
+> **R5 — smoke when the provider refuses its options** (amended)
+> Given a variant whose provider requires an option
+> When `smoke` runs its archive with no settings
+> Then it exits with code 1 within a minute, printing the provider's message
+> And the target passes, saying it got 1 because the provider refused its options
+
+> **R5 — smoke when it refuses without a reason** (amended)
+> Given an archive whose program exits 1 printing nothing
+> When `smoke` runs
+> Then the target fails, saying it printed nothing
+
+> **R4 — a container-only variant's archive** (amended)
+> Given a variant whose project writes no `supervisor.sh`
+> When `./build.sh archive` runs
+> Then its archives hold `cogito-supervisor`, `appsettings.json` and `inputs.json`, and no `supervisor.sh`
 
 > **R5 — smoke when it doesn't start**
 > Given an archive whose program cannot start on this machine
@@ -238,6 +268,7 @@ cogito2's, later.
 |---|---|---|
 | Clean build; archive contents | Integration | CI's `x64` job on every push |
 | Smoke on arm64 | Integration | CI's `arm64` job |
+| Smoke passes a provider's refusal; refuses a silent exit; no `supervisor.sh` (R5, R4, amended) | Integration | Manual, as the build program has no test project (feature 0017): add a scratch container variant under `src/` with no `supervisor.sh` whose `Validate` throws `ProviderOptionsException` without `--region`; run `./build.sh build archive smoke` on Linux; expect its archives without `supervisor.sh`, `local` passing on 2 and the scratch variant on 1, each naming why. Make its `Main` return 1 before `SupervisorProgram.Run`; expect the target to fail, saying it printed nothing. Delete it. Done 2026-12-03 in `mcr.microsoft.com/dotnet/sdk:10.0` (linux-x64). |
 | No feed access | Manual | Run `./build.sh` in a clean clone with no token; expect the restore error |
 | Private providers gone | Manual | `git grep -i -E "hetzner\|ProcessProvider\|GatewayBuilds"` returns nothing |
 | `process` is unknown | Unit | `CheckCommandTests` |

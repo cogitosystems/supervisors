@@ -36,6 +36,8 @@ session with `/refine <issue>`.
 - **Compatibility surfaces are named.** The supervisor protocol, the stored data a supervisor keeps (its store and the
   key names in it), its command line and exit codes, and provider kinds are all stored or relied on elsewhere. A spec
   that touches one says so in its *Compatibility* section.
+- **A fork's rules win.** In a fork, the fork's own rules in `.claude/rules/` override these conventions and
+  `CLAUDE.md` where they differ (ADR-0026). This repository adds no file to `.claude/rules/`.
 
 ## When the feature is too big
 

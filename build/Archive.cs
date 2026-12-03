@@ -8,25 +8,16 @@ using System.Text.Json.Nodes;
 namespace Build;
 
 /// <summary>
-/// A variant (ADR-0009): its name, as its archive or image is named, and the folder of its executable project, from the
-/// repository's root.
-/// </summary>
-internal sealed record Variant(string Name, string Project);
-
-/// <summary>
 /// The supervisor archives (feature 0004 R4, feature 0003 R5): per variant and runtime identifier,
 /// <c>supervisor-&lt;variant&gt;-&lt;version&gt;-&lt;rid&gt;.tar.gz</c> holding <c>cogito-supervisor</c> (self-contained,
-/// one file), <c>appsettings.json</c>, <c>supervisor.sh</c> and <c>inputs.json</c> (feature 0012 R1), the programs
-/// <c>0755</c> and the rest <c>0644</c>, every entry root's, whatever file system the build ran on. No Setup (feature
-/// 0004 D6).
+/// one file), <c>appsettings.json</c>, <c>supervisor.sh</c> when the variant's publish writes one (feature 0004 R4, as
+/// amended: a container-only variant ships none) and <c>inputs.json</c> (feature 0012 R1), the programs <c>0755</c> and
+/// the rest <c>0644</c>, every entry root's, whatever file system the build ran on. No Setup (feature 0004 D6).
 /// </summary>
 internal static class Archive
 {
     /// <summary>Every variant's binary (feature 0003 D4).</summary>
     public const string Program = "cogito-supervisor";
-
-    /// <summary>The variants, each a provider with an executable project of its own (ADR-0009).</summary>
-    public static readonly Variant[] Variants = [new("local", "src/Cogito.Supervisor.Local")];
 
     public static readonly string[] Rids = ["linux-x64", "linux-arm64"];
 
@@ -37,9 +28,9 @@ internal static class Archive
 
     private const UnixFileMode Readable = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
 
-    // each file of an archive, and whether it is a program
-    private static readonly (string Name, bool Program)[] Files =
-        [(Program, true), ("appsettings.json", false), ("supervisor.sh", true), (InputsFile, false)];
+    // each file of an archive, whether it is a program, and whether the archive holds it only when the publish wrote it
+    private static readonly (string Name, bool Program, bool Optional)[] Files =
+        [(Program, true, false), ("appsettings.json", false, false), ("supervisor.sh", true, true), (InputsFile, false, false)];
 
     /// <summary>What the archive is, for the releases repository (feature 0012 R1, ADR-0014).</summary>
     private const string InputsFile = "inputs.json";
@@ -47,10 +38,11 @@ internal static class Archive
     public static string PathOf(string artifacts, Variant variant, string version, string rid) =>
         Path.Join(artifacts, "archives", $"supervisor-{variant.Name}-{version}-{rid}.tar.gz");
 
-    public static async Task BuildAsync(string root, string artifacts)
+    /// <summary>Writes the archives of <paramref name="variants"/>, as their projects declare them (ADR-0024).</summary>
+    public static async Task BuildAsync(string root, string artifacts, IReadOnlyList<Variant> variants)
     {
         var commit = await CommitAsync(root);
-        foreach (var variant in Variants)
+        foreach (var variant in variants)
         {
             var version = VersionOf(root, variant);
             foreach (var rid in Rids)
@@ -128,11 +120,17 @@ internal static class Archive
         await using var gzip = new GZipStream(output, CompressionLevel.Optimal);
         await using var tar = new TarWriter(gzip, TarEntryFormat.Pax, leaveOpen: false);
 
-        foreach (var (name, program) in Files)
+        foreach (var (name, program, optional) in Files)
         {
             var path = Path.Join(folder, name);
             if (!File.Exists(path))
             {
+                if (optional)
+                {
+                    Console.WriteLine($"{folder} holds no {name}, so {Path.GetFileName(archive)} holds none.");
+                    continue;
+                }
+
                 throw new BuildException($"{folder} holds no {name}: the publish did not write it.");
             }
 

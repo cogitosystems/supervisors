@@ -88,6 +88,58 @@ public sealed class RegistrationTests : IDisposable
         await Assert.That(output).Contains("A machine-bound provider declares one environment, its machine");
     }
 
+    // Feature 0018: a cloud provider is given the environments its supervisor declares, as the host read them.
+    [Test]
+    public async Task AProviderIsGivenTheCatalogueItsSupervisorDeclares()
+    {
+        var registration = new FakeRegistration();
+
+        var (exitCode, _) = this.Check(
+            registration,
+            "--fake-target", "x",
+            "--Catalogue:Environments:0:Key", "fsn1",
+            "--Catalogue:Environments:0:Sizes:0:Key", "standard",
+            "--Catalogue:Environments:0:Sizes:0:Type", "small",
+            "--Catalogue:Environments:1:Key", "nbg1");
+
+        await Assert.That(exitCode).IsEqualTo(CheckCommand.Passed);
+        var catalogue = registration.Contexts.Single().Catalogue;
+        await Assert.That(catalogue.Environments.Select(environment => environment.Key)).IsEquivalentTo(["fsn1", "nbg1"]);
+        await Assert.That(catalogue.Environments[0].Sizes).IsEquivalentTo(new[] { new ConfiguredSize("standard", null, null, "small", false) });
+        await Assert.That(catalogue.Environments[1].Sizes).IsEmpty();
+    }
+
+    // Feature 0018: a machine-bound provider is given its one environment.
+    [Test]
+    public async Task AMachineBoundProviderIsGivenItsOneEnvironment()
+    {
+        var registration = new FakeRegistration(machineBound: true);
+
+        var (exitCode, _) = this.Check(registration, "--fake-target", "x", "--Catalogue:Environment", "pi-2");
+
+        await Assert.That(exitCode).IsEqualTo(CheckCommand.Passed);
+        var environment = registration.Contexts.Single().Catalogue.Environments.Single();
+        await Assert.That(environment.Key).IsEqualTo("pi-2");
+        await Assert.That(environment.Sizes).IsEmpty();
+    }
+
+    // Feature 0018: a provider is never built with a catalogue that isn't valid.
+    [Test]
+    public async Task AProviderIsNeverBuiltWithACatalogueThatIsNotValid()
+    {
+        var registration = new FakeRegistration();
+
+        var (exitCode, output) = this.Check(
+            registration,
+            "--fake-target", "x",
+            "--Catalogue:Environments:0:Key", "fsn1",
+            "--Catalogue:Environments:1:Key", "fsn1");
+
+        await Assert.That(exitCode).IsEqualTo(2);
+        await Assert.That(output).Contains("The environment 'fsn1' is listed twice");
+        await Assert.That(registration.Contexts).IsEmpty();
+    }
+
     private (int ExitCode, string Output) Check(FakeRegistration registration, params string[] args)
     {
         var output = new StringWriter();

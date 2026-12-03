@@ -24,6 +24,9 @@ internal sealed class FakeRegistration(bool machineBound = false) : ProviderRegi
     /// <summary>The providers it built, each with the target it was given.</summary>
     public List<FakeTargetProvider> Created { get; } = [];
 
+    /// <summary>The contexts it was built from, in order (ADR-0027).</summary>
+    public List<ProviderContext> Contexts { get; } = [];
+
     public override void Validate(IConfiguration configuration)
     {
         if (string.IsNullOrWhiteSpace(configuration[TargetKey]))
@@ -34,6 +37,7 @@ internal sealed class FakeRegistration(bool machineBound = false) : ProviderRegi
 
     public override IHarnessProvider Create(ProviderContext context)
     {
+        this.Contexts.Add(context);
         var provider = new FakeTargetProvider(context.Configuration[TargetKey]!, context.DataDirectory);
         this.Created.Add(provider);
         return provider;

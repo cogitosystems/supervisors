@@ -7,4 +7,50 @@
     </ItemGroup>
   </Target>
 
+  <!-- A variant declares itself in its own project (ADR-0024): <SupervisorVariant>name</SupervisorVariant>, and a container
+       variant also <SupervisorContainer>true</SupervisorContainer>. After each project under src/ builds, this checks the
+       declaration and writes artifacts/variants/<project>.json, which the build program reads instead of a list, so a
+       fork adds a variant without editing build/. Projects under tests/, the test variant's included, aren't checked. -->
+  <PropertyGroup>
+    <SupervisorProjectFolder>$([MSBuild]::MakeRelative('$(MSBuildThisFileDirectory)', '$(MSBuildProjectDirectory)').Replace('\', '/'))</SupervisorProjectFolder>
+    <SupervisorVariantsFolder>$(MSBuildThisFileDirectory)artifacts/variants</SupervisorVariantsFolder>
+  </PropertyGroup>
+
+  <Target Name="SupervisorVariant" AfterTargets="Build" Condition="$(SupervisorProjectFolder.StartsWith('src/'))">
+    <Error
+      Code="SV0001"
+      Condition="'$(SupervisorVariant)' == '' and '$(OutputType)' == 'Exe' and '$(AssemblyName)' == 'cogito-supervisor'"
+      Text="$(SupervisorProjectFolder) is a supervisor executable but declares no variant: add &lt;SupervisorVariant&gt;name&lt;/SupervisorVariant&gt; to $(MSBuildProjectFile), and &lt;SupervisorContainer&gt;true&lt;/SupervisorContainer&gt; if it runs as an image (ADR-0024)." />
+    <Error
+      Code="SV0002"
+      Condition="'$(SupervisorVariant)' != '' and '$(OutputType)' != 'Exe'"
+      Text="$(SupervisorProjectFolder) declares the variant $(SupervisorVariant) but is not an executable: &lt;SupervisorVariant&gt; belongs in the variant's executable project, whose OutputType is Exe (ADR-0024)." />
+    <Error
+      Code="SV0003"
+      Condition="'$(SupervisorVariant)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(SupervisorVariant)', '^[a-z0-9]+(-[a-z0-9]+)*$'))"
+      Text="$(SupervisorProjectFolder) declares the variant '$(SupervisorVariant)': a variant's name is lower-case letters and digits, in words joined by '-' (^[a-z0-9]+(-[a-z0-9]+)*$), as its archive and image are named (ADR-0024)." />
+    <Error
+      Code="SV0004"
+      Condition="'$(SupervisorContainer)' != '' and '$(SupervisorVariant)' == ''"
+      Text="$(SupervisorProjectFolder) declares &lt;SupervisorContainer&gt; but no &lt;SupervisorVariant&gt;: only a variant's executable project is a container variant (ADR-0024)." />
+    <!-- MSBuild's conditions read true, yes and on as true, and false, no and off as false: anything else is refused -->
+    <Error
+      Code="SV0004"
+      Condition="'$(SupervisorContainer)' != '' and '$(SupervisorContainer)' != 'true' and '$(SupervisorContainer)' != 'false'"
+      Text="$(SupervisorProjectFolder) declares &lt;SupervisorContainer&gt;$(SupervisorContainer)&lt;/SupervisorContainer&gt;: it is true or false (ADR-0024)." />
+
+    <PropertyGroup>
+      <SupervisorIsContainer>false</SupervisorIsContainer>
+      <SupervisorIsContainer Condition="'$(SupervisorContainer)' == 'true'">true</SupervisorIsContainer>
+    </PropertyGroup>
+    <MakeDir Condition="'$(SupervisorVariant)' != ''" Directories="$(SupervisorVariantsFolder)" />
+    <!-- the name is checked above and a folder's name holds no quote, so the line needs no escaping -->
+    <WriteLinesToFile
+      Condition="'$(SupervisorVariant)' != ''"
+      File="$(SupervisorVariantsFolder)/$(MSBuildProjectName).json"
+      Lines="{ &quot;name&quot;: &quot;$(SupervisorVariant)&quot;, &quot;project&quot;: &quot;$(SupervisorProjectFolder)&quot;, &quot;container&quot;: $(SupervisorIsContainer) }"
+      Overwrite="true"
+      WriteOnlyWhenDifferent="true" />
+  </Target>
+
 </Project>
