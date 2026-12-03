@@ -347,7 +347,7 @@ be publishable. It answers with the fork's rule.
 
 | Task | Owner | Status |
 |------|-------|--------|
-| Add #17 to the epic's order (#11), before #9 and #10, which add variants | Owner | To do |
+| Add #17 to the epic's order (#11), before #9 and #10, which add variants | Owner | Done |
 | When Cogito's private repository is made: its `.claude/rules/`, and a publishing workflow pushing `hetzner` with `images-push --variant` | Owner | Later |
 
 ## Open Questions
