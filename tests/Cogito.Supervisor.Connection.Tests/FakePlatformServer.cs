@@ -9,7 +9,11 @@ namespace Cogito.Supervisor.Connection.Tests;
 /// </summary>
 public sealed class FakePlatformServer : IDisposable
 {
-    private readonly HttpListener listener = new();
+    // how many free ports are tried before giving up: a port found free can be taken before the listener binds it, by a
+    // test running beside this one
+    private const int Attempts = 10;
+
+    private readonly HttpListener listener;
     private readonly HttpMessageInvoker platform;
     private readonly CancellationTokenSource stopping = new();
     private readonly Task serving;
@@ -17,9 +21,7 @@ public sealed class FakePlatformServer : IDisposable
     public FakePlatformServer(FakePlatform platform)
     {
         this.platform = new HttpMessageInvoker(platform, disposeHandler: false);
-        this.Address = new Uri($"http://127.0.0.1:{FreePort()}/");
-        this.listener.Prefixes.Add(this.Address.AbsoluteUri);
-        this.listener.Start();
+        (this.listener, this.Address) = Listen();
         this.serving = Task.Run(this.ServeAsync);
     }
 
@@ -40,6 +42,26 @@ public sealed class FakePlatformServer : IDisposable
 
         this.platform.Dispose();
         this.stopping.Dispose();
+    }
+
+    // a listener started on a free loopback port, another tried when the one found is taken before it binds
+    private static (HttpListener Listener, Uri Address) Listen()
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var address = new Uri($"http://127.0.0.1:{FreePort()}/");
+            var listener = new HttpListener();
+            listener.Prefixes.Add(address.AbsoluteUri);
+            try
+            {
+                listener.Start();
+                return (listener, address);
+            }
+            catch (HttpListenerException) when (attempt < Attempts)
+            {
+                listener.Close();
+            }
+        }
     }
 
     private static int FreePort()
