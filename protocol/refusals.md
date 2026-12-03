@@ -33,13 +33,14 @@ A refused supervisor does one of two things, as it is started (`--on-refusal`, c
 
 | `type` | Why | Exit |
 |---|---|---|
-| `urn:cogito2:supervisor:kind` | Its environment is of another kind; or, once the platform adopts ADR-0012, the same kind reported with another `machine_bound` or `holds_one_harness`. | `4` |
+| `urn:cogito2:supervisor:kind` | Its environment is of another kind; or, once the platform adopts ADR-0012, the same kind reported with another `machine_bound`. | `4` |
 | `urn:cogito2:supervisor:machine-taken` | Its environment is machine-bound, and another supervisor runs its machine. | `4` |
-| `urn:cogito2:supervisor:too-many-harnesses` | Its environment's kind holds one harness, and the environment holds more. | `4` |
 
-Each carries `kind`, the environment's kind. `machine-taken` and `too-many-harnesses` are also the answers of a
+Each carries `kind`, the environment's kind. `machine-taken` is also the answer of a
 [catalogue](catalogue-and-preflight.md) that declares such an environment; there the supervisor logs the `detail` and
-doesn't send that catalogue again.
+doesn't send that catalogue again. `1.1`'s `urn:cogito2:supervisor:too-many-harnesses` is gone (ADR-0029): no kind
+holds one harness, and how many harnesses an environment takes is its `Capacity`, which its owner sets on the platform. A
+`409` of a type a supervisor doesn't know is any other `409`.
 
 ### Work and keys: `409`
 

@@ -6,7 +6,7 @@
 | Date          | 2026-12-02 |
 | Issue         | #2         |
 | Supersedes    | cogito2 `ProviderKind.IsMachineBound` and `HoldsOneHarness` by name, once cogito2 adopts it |
-| Superseded by | —          |
+| Superseded by | ADR-0029, in part: `holds_one_harness` |
 
 ## Context
 

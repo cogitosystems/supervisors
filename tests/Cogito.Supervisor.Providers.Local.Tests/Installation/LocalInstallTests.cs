@@ -171,11 +171,13 @@ public sealed class LocalInstallTests : InstallerTestBase
         await this.WroteNothingAsync();
     }
 
+    // #20, R7: Setup keeps a state per harness's gateway (launcher contract 2.0); any one of them keeps the launcher.
     [Test]
     public async Task UninstallWithAGatewayInstalledRemovesTheRuleAndKeepsTheLauncherAndTheGateway()
     {
+        var state = $"/etc/cogito/gateway/{Guid.NewGuid():N}/setup.json";
         await this.InstallAsync();
-        this.Host.Files["/etc/cogito/gateway/setup.json"] = """{ "version": "1.2.0", "key_source": "cogito2" }""";
+        this.Host.Files[state] = """{ "version": "1.2.0", "key_source": "cogito2" }""";
         this.Host.Commands.Clear();
 
         var exitCode = await this.UninstallAsync();
@@ -183,8 +185,25 @@ public sealed class LocalInstallTests : InstallerTestBase
         await Assert.That(exitCode).IsEqualTo(0);
         await Assert.That(this.Host.Files.ContainsKey(Sudoers)).IsFalse();
         await Assert.That(this.Host.Files.ContainsKey(Launcher)).IsTrue();
-        await Assert.That(this.Host.Files.ContainsKey("/etc/cogito/gateway/setup.json")).IsTrue();
+        await Assert.That(this.Host.Files.ContainsKey(state)).IsTrue();
         await Assert.That(this.Host.Lines.Any(line => line.Contains("cogito-gateway", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(this.Output.ToString()).Contains("A gateway is installed here");
+    }
+
+    // #20, R7: launcher 1.0's one state, and Setup's own records beside the gateways' folders, are no gateway installed.
+    [Test]
+    [Arguments("/etc/cogito/gateway/setup.json")]
+    [Arguments("/etc/cogito/gateway/launcher.json")]
+    public async Task UninstallWithNoGatewaysStateRemovesTheLauncher(string file)
+    {
+        await this.InstallAsync();
+        this.Host.Files[file] = "{}";
+
+        var exitCode = await this.UninstallAsync();
+
+        await Assert.That(exitCode).IsEqualTo(0);
+        await Assert.That(this.Host.Files.ContainsKey(Launcher)).IsFalse();
+        await Assert.That(this.Output.ToString()).Contains($"Removed {Sudoers} and {Launcher}.");
     }
 
     [Test]

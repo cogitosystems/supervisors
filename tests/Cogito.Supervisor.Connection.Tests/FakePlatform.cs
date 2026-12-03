@@ -290,10 +290,12 @@ public sealed class FakePlatform : HttpMessageHandler
 
     private HttpResponseMessage Events()
     {
-        Interlocked.Increment(ref this.streamsOpened);
+        // the stream is held before it is counted: a test that waits for StreamsOpened then writes to every stream must
+        // find this one among them
         var content = new EventStreamContent();
         this.streams.Add(content);
         content.Write("ready");
+        Interlocked.Increment(ref this.streamsOpened);
 
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
     }

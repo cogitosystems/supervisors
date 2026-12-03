@@ -39,34 +39,42 @@ the supervisor holds a signed event stream (`GET /supervisors/{id}/events`), rea
 each `work`, carries out each one through its **provider**, and reports each phase and how it ended. It decides
 nothing of its own: an assignment it loses (`409`, `urn:cogito2:supervisor:assignment-lost`) it stops acting on.
 
-Its provider is its variant's (ADR-0009): this one's is `local`, the machine's one harness, installed and run under
-systemd by Setup from the released bundle of its version, through the launcher (below). The provider is the kind it
+Its provider is its variant's (ADR-0009): this one's is `local`, harnesses on this machine, a gateway each, installed
+and run under systemd by Setup from the released bundle of its version, through the launcher (below). The provider is the kind it
 reports when it enrols, which its environment adopts (cogito2 ADR-0305). A variant takes no `--provider`.
 
 ### The provider `local`
 
-With `local` (cogito2 feature 0171), the machine holds one harness (cogito2 ADR-0281), set up by Setup, the program released with every
-harness version (cogito2's `gateway/README.md`, *Setting up a machine*). The supervisor reaches root only by running the
-**launcher**, `/usr/local/sbin/cogito-gateway-setup`, with `sudo -n`, through the one sudoers rule its install writes
-(cogito2 ADR-0340). Every
-action first runs the launcher's `status`, which says what the machine holds (the version installed, whether it is
-connected and as which harness, whether the gateway runs; cogito2 ADR-0343),
-and decides each step from that, so each is safe to repeat:
+With `local` (cogito2 feature 0171), the machine holds **a gateway per harness**
+([ADR-0028](../../docs/architecture/0028-setup-holds-a-gateway-per-harness.md)), each set up by Setup, the program
+released with every harness version (cogito2's `gateway/README.md`, *Setting up a machine*), with its own service
+(`cogito-gateway-<harness>`), user, data folder (`/var/lib/cogito/gateway/<harness>`), sealed credential and loopback
+ports. The supervisor reaches root only by running the **launcher**, `/usr/local/sbin/cogito-gateway-setup`, with
+`sudo -n`, through the one sudoers rule its install writes (cogito2 ADR-0340), and names the assignment's harness to every
+target (`--harness <id>`, 32 hexadecimal digits; [launcher contract `2.0`](../../protocol/launcher.md)). Every action
+first runs `status --harness`, which says what Setup holds of that harness (the version installed, whether its data
+folder holds a connection, whether its gateway runs; cogito2 ADR-0343), and decides each step from that, so each is
+safe to repeat:
 
-| Action | The machine | What it runs |
+| Action | The harness's gateway | What it runs, each with `--harness <id>` |
 |---|---|---|
-| deploy | runs the harness at the version | nothing |
-| deploy | is connected as the harness (its kept data, or an older version) | the bundle; `install --bundle` or `upgrade --bundle` |
+| deploy | runs at the version | nothing |
+| deploy | is connected (its kept data, or an older version) | the bundle; `install --bundle` or `upgrade --bundle` |
 | deploy | is not connected | the bundle; the harness's connection key; `install --bundle <b> --key -`, the key on standard input |
-| deploy | is connected as another harness, or one Setup cannot name | `purge` (its kept data is lost, until cogitosystems/cogito2#174), then as *not connected* |
-| update | holds the harness | the bundle unless it is at the version; `upgrade --bundle`; `start` or `stop` |
-| restart, stop, start | holds the harness | that target |
-| remove | holds the harness | `uninstall` (keeping its data) or `purge` |
-| remove | holds none of it | nothing |
+| update | is installed | the bundle unless it is at the version; `upgrade --bundle`; `start` or `stop` |
+| restart, stop, start | is installed | that target |
+| remove | is installed, or its data kept | `uninstall` (keeping its data) or `purge`, as the removal's *keep data* says |
+| remove | is nothing | nothing |
 
-A disabled harness is installed and then stopped. An action for a harness the machine does not hold fails, naming what
-it holds. The connection key is fetched only for a machine that is not connected (a fetch is a new key, cogito2 ADR-0298), and
-reaches the launcher's standard input alone. One action runs at a time.
+No action touches another harness's gateway: a deploy never purges another's kept data to make room. A disabled
+harness is installed and then stopped. An action for a harness with no gateway installed fails, saying so. A harness
+whose id is not a GUID fails before the launcher runs. The connection key is fetched only for a gateway that is not
+connected (a fetch is a new key, cogito2 ADR-0298), and reaches the launcher's standard input alone. One action runs at a
+time on the machine, whichever harness it is for, so a long install of one harness delays work on another.
+
+**Kept data.** A harness removed keeping its data leaves its folder, `/var/lib/cogito/gateway/<harness>`, on the
+machine; deployed again, it comes back with its data and its connection, and needs no new key. It stays until the
+harness is removed without keeping its data. Removed without it, nothing of the harness is left.
 
 **Bundles** ([ADR-0019](../../docs/architecture/0019-local-takes-the-assignments-bundle.md)).
 The version is the one the platform's owner made current (cogito2 spec 0007): with none, a deploy fails saying so. Its
@@ -83,10 +91,16 @@ Its preflight has one check of its own: `setup` (`sudo -n` runs the launcher's `
 
 An environment of kind `local` is **one machine** (cogito2 ADR-0339):
 the first supervisor to enrol with that kind holds it, a second supervisor is refused when it is added and when it
-enrols (`409`, problem type `urn:cogito2:supervisor:machine-taken`; it prints the platform's words and exits **4**),
-and a `local` environment holds one harness (a second is refused, and an environment holding two cannot become `local`:
-`urn:cogito2:supervisor:too-many-harnesses`). Each Pi, VM or desktop is its own environment. Deleting the supervisor
-frees the machine, and one added in its place deploys the harness afresh.
+enrols (`409`, problem type `urn:cogito2:supervisor:machine-taken`; it prints the platform's words and exits **4**).
+Each Pi, VM or desktop is its own environment, holding as many harnesses as its **`Capacity`** says
+([ADR-0029](../../docs/architecture/0029-no-kind-holds-one-harness.md)): its owner sets it on the platform, which
+refuses a harness beyond it, and it is unlimited until set. Set it to what the machine's CPU, memory and disk can run;
+the supervisor checks neither. Deleting the supervisor frees the machine, and one added in its place deploys its
+harnesses afresh.
+
+**From launcher `1.0`.** A machine set up by a Setup that speaks launcher contract `1.0` (one gateway, its state at
+`/etc/cogito/gateway/setup.json`) is not upgraded in place: remove its harness, uninstall its gateway
+(`sudo cogito-gateway-setup purge`) and the supervisor, and install again from an archive whose Setup speaks `2.0`.
 
 
 ## The store key
@@ -235,9 +249,9 @@ sudo ./supervisor.sh uninstall [--name <name>] [--delete-data]
 
 stops and disables the service and deletes its unit and its sealed key. The data folder is kept unless
 `--delete-data` is given; without the key it opens nothing, so keep it only if you hold the key yourself. A `local`
-supervisor's sudoers rule goes too, and the launcher with it unless a gateway is installed
-(`/etc/cogito/gateway/setup.json`), whose own Setup owns the launcher from then on. The gateway is never touched:
-`sudo cogito-gateway-setup uninstall` or `purge` removes it.
+supervisor's sudoers rule goes too, and the launcher with it unless any gateway is installed
+(`/etc/cogito/gateway/<harness>/setup.json`), whose own Setup owns the launcher from then on. No gateway is touched:
+`sudo cogito-gateway-setup uninstall --harness <id>` or `purge --harness <id>` removes one.
 
 #### Machines without a TPM
 
@@ -329,7 +343,8 @@ configuration, takes over its environment and harnesses once the old supervisor 
 
 When it enrols it reports the provider it runs harnesses on, `local`, which is the **kind** of every environment it
 declares (cogito2 ADR-0254, cogito2 ADR-0459), and what the kind means (ADR-0012): it is machine-bound, so an environment of
-it is the first supervisor's machine (cogito2 ADR-0339), and holds one harness. What it sends, and every refusal, is in
+it is the first supervisor's machine (cogito2 ADR-0339). How many harnesses it holds is the environment's `Capacity`,
+not the kind's (ADR-0029). What it sends, and every refusal, is in
 the [protocol](../../protocol/README.md).
 
 The platform **refuses** a supervisor it no longer accepts, and says why (cogito2 feature 0170, cogito2 ADR-0333, cogito2 ADR-0334), in this
@@ -342,7 +357,7 @@ still work, so once it is let back in a person starts it again with the same `--
 |---|---|---|
 | `2` | It has no store key, or the key does not open its store | See [The store key](#the-store-key): name the source, and give it the key the store was made with |
 | `3` | Refused until allowed: it is disabled, its tenant is not enabled, or its account was removed | Enable it on the Supervisors page (the plan may need room), or have the tenant enabled or the organization restored, then start it again |
-| `4` | Its environment is of another kind, or is another supervisor's machine, or holds more harnesses than its kind's one (the platform's words are printed) | Add a supervisor to an environment of its own kind, or to a new one |
+| `4` | Its environment is of another kind, or is another supervisor's machine (the platform's words are printed) | Add a supervisor to an environment of its own kind, or to a new one |
 | `5` | Refused for good: it was deleted | Nothing lets it back in: remove it from the machine |
 
 It logs the reason, the exit code and what to do, and prints them. Under a service manager, do not restart it on those

@@ -51,21 +51,21 @@ public sealed class ConnectionClientTests
         await Assert.That(handler.Requests.Single().Body).DoesNotContain("holds_one_harness");
     }
 
-    // ADR-0012: a supervisor reports what its kind means with the kind, false unless its registration says otherwise
+    // ADR-0012: a supervisor reports what its kind means with the kind, false unless its registration says otherwise;
+    // whether it holds one harness is no longer one of them (ADR-0029)
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(true, true)]
-    public async Task EnrollSendsWhatTheKindMeans(bool machineBound, bool holdsOneHarness)
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task EnrollSendsWhatTheKindMeans(bool machineBound)
     {
         var handler = new RecordingHandler(_ => HttpStatusCode.NoContent);
-        var client = ClientOver(handler, Connector.Supervisor with { Provider = "debug", MachineBound = machineBound, HoldsOneHarness = holdsOneHarness });
+        var client = ClientOver(handler, Connector.Supervisor with { Provider = "debug", MachineBound = machineBound });
 
         await client.EnrollAsync(NodeId, "the-token", "the-public-key", CancellationToken.None);
 
         var body = handler.Requests.Single().Body;
         await Assert.That(body).Contains($"\"machine_bound\":{(machineBound ? "true" : "false")}");
-        await Assert.That(body).Contains($"\"holds_one_harness\":{(holdsOneHarness ? "true" : "false")}");
+        await Assert.That(body).DoesNotContain("holds_one_harness");
     }
 
     [Test]
@@ -90,11 +90,10 @@ public sealed class ConnectionClientTests
         await Assert.That(outcome).IsEqualTo(EnrollOutcome.WrongKind);
     }
 
-    // ADR-0339: an environment of a machine-bound kind is one machine, so another supervisor's machine, or one holding
-    // more harnesses than its kind's one, refuses an enrolment as a kind does; the platform's detail says what to do.
+    // ADR-0339: an environment of a machine-bound kind is one machine, so another supervisor's machine refuses an
+    // enrolment as a kind does; the platform's detail says what to do.
     [Test]
     [Arguments(ConnectionClient.MachineTakenProblemType)]
-    [Arguments(ConnectionClient.TooManyHarnessesProblemType)]
     [Arguments(ConnectionClient.KindProblemType)]
     public async Task AnEnrollmentRefusedForItsMachineIsWrongKindWithThePlatformsDetail(string type)
     {
@@ -105,6 +104,20 @@ public sealed class ConnectionClientTests
 
         await Assert.That(answer.Outcome).IsEqualTo(EnrollOutcome.WrongKind);
         await Assert.That(answer.Detail).IsEqualTo("Add this supervisor to a new environment.");
+    }
+
+    // ADR-0029: a catalogue refused as another supervisor's machine is MachineTaken; a 409 of a type the supervisor does
+    // not know, such as the too-many-harnesses an older platform may still send, is any other conflict: not enrolled yet.
+    [Test]
+    [Arguments(ConnectionClient.MachineTakenProblemType, CatalogueOutcome.MachineTaken)]
+    [Arguments("urn:cogito2:supervisor:too-many-harnesses", CatalogueOutcome.Unreachable)]
+    public async Task ACatalogueRefusedWithAConflictIsMachineTakenOnlyForThatType(string type, CatalogueOutcome outcome)
+    {
+        var client = ClientOver(new RecordingHandler(_ => RecordingHandler.Problem(HttpStatusCode.Conflict, type, "the platform's detail")), Connector.Supervisor);
+
+        var result = await client.ReportCatalogueAsync(NodeId, new CatalogueBody([]), CancellationToken.None);
+
+        await Assert.That(result.Outcome).IsEqualTo(outcome);
     }
 
     // A conflict that says nothing of kinds is the one it has always been: already enrolled, or racing another call.

@@ -20,7 +20,7 @@ public sealed class SchemaTests
     /// <summary>The bodies a supervisor sends and reads, one schema each (R2).</summary>
     private static readonly string[] Bodies =
     [
-        "catalogue", "connection-key-request", "enroll-request", "machine-status", "preflight-report", "problem",
+        "catalogue", "connection-key-request", "enroll-request", "gateway-status", "preflight-report", "problem",
         "release-request", "release-response", "signed-beat", "work-assignments", "work-report",
     ];
 
@@ -73,7 +73,7 @@ public sealed class SchemaTests
         using var body = JsonDocument.Parse(platform.Body);
         await Assert.That(body.RootElement.GetProperty("provider").GetString()).IsEqualTo("local");
         await Assert.That(body.RootElement.GetProperty("machine_bound").GetBoolean()).IsTrue();
-        await Assert.That(body.RootElement.GetProperty("holds_one_harness").GetBoolean()).IsTrue();
+        await Assert.That(body.RootElement.TryGetProperty("holds_one_harness", out _)).IsFalse();
         await Assert.That(body.RootElement.GetProperty("build").GetString()).IsEqualTo(HostReport.Current.Build);
     }
 
@@ -88,7 +88,7 @@ public sealed class SchemaTests
         using var body = JsonDocument.Parse(platform.Body);
         await Assert.That(body.RootElement.GetProperty("provider").GetString()).IsEqualTo("silent");
         await Assert.That(body.RootElement.GetProperty("machine_bound").GetBoolean()).IsFalse();
-        await Assert.That(body.RootElement.GetProperty("holds_one_harness").GetBoolean()).IsFalse();
+        await Assert.That(body.RootElement.TryGetProperty("holds_one_harness", out _)).IsFalse();
     }
 
     [Test]

@@ -19,8 +19,6 @@ public sealed class LocalRegistration : ProviderRegistration
 
     public override bool MachineBound => true;
 
-    public override bool HoldsOneHarness => true;
-
     public override IHarnessProvider Create(ProviderContext context)
     {
         var processes = new Processes();

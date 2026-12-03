@@ -40,8 +40,11 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
     /// <summary>The Setup an official supervisor archive carries beside the supervisor (ADR-0020).</summary>
     private const string SetupBeside = "setup/Cogito2.Gateway.Setup";
 
-    /// <summary>What says a gateway is installed on this machine, whose Setup then owns the launcher (ADR-0340).</summary>
-    private const string GatewayInstalled = "/etc/cogito/gateway/setup.json";
+    /// <summary>
+    /// Where Setup keeps its state, a folder per harness whose gateway is installed (launcher contract <c>2.0</c>): a
+    /// <c>setup.json</c> in any of them says a gateway is installed, whose Setup then owns the launcher (ADR-0340).
+    /// </summary>
+    private const string GatewayStates = "/etc/cogito/gateway";
 
     /// <summary>The folders a unit with <c>ProtectHome=yes</c> cannot see, and so cannot be started from.</summary>
     private static readonly string[] Homes = ["/home/", "/root/", "/run/user/"];
@@ -304,7 +307,7 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
         if (hasRule)
         {
             host.DeleteFile(sudoersPath);
-            if (host.FileExists(GatewayInstalled))
+            if (this.AnyGatewayInstalled())
             {
                 output.WriteLine($"Removed {sudoersPath}. A gateway is installed here, so {Launcher.DefaultPath} and the gateway are kept.");
             }
@@ -481,6 +484,10 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
     }
 
     /// <summary>The key in hand, given to the store's composition as a source: a copy, since the composition zeroes what it reads.</summary>
+    // whether Setup holds a gateway for any harness: /etc/cogito/gateway/*/setup.json
+    private bool AnyGatewayInstalled() =>
+        host.DirectoriesIn(GatewayStates).Any(folder => host.FileExists($"{folder.TrimEnd('/')}/setup.json"));
+
     private sealed class InstallersKey(byte[] key) : IStoreKeySource
     {
         public string Description => "the installer";

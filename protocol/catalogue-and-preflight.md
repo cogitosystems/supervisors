@@ -30,7 +30,7 @@ what it last sent (it checks at every preflight run).
 |---|---|---|
 | `2xx` | Recorded. | |
 | `400` | A validation problem: `errors` names the field (`environments[0].sizes[1].vcpu`) and why. | Log it; don't send it again until it changes. |
-| `409` `urn:cogito2:supervisor:machine-taken`, `…:too-many-harnesses` | A machine-bound environment it declared is another supervisor's machine, or holds more harnesses than its kind's one. | Log the `detail`; don't send it again until it changes. |
+| `409` `urn:cogito2:supervisor:machine-taken` | A machine-bound environment it declared is another supervisor's machine. | Log the `detail`; don't send it again until it changes. |
 | `409` with no problem type | It hasn't enrolled yet. | Try again after a backoff. |
 | `403` | Refused ([refusals.md](refusals.md)). | |
 | `5xx`, no answer | | Try again after a backoff (1 second, doubling up to 30). |

@@ -17,7 +17,7 @@ public sealed class EnrolmentTests : EndToEndTest
         var enrolment = this.SupervisorSent("enroll").Single(enrolment => enrolment.Taken).Body!.Value;
         await Assert.That(enrolment.GetProperty("provider").GetString()).IsEqualTo("echo-test");
         await Assert.That(enrolment.GetProperty("machine_bound").GetBoolean()).IsFalse();
-        await Assert.That(enrolment.GetProperty("holds_one_harness").GetBoolean()).IsFalse();
+        await Assert.That(enrolment.TryGetProperty("holds_one_harness", out _)).IsFalse();
         await Assert.That(enrolment.GetProperty("public_key").GetString()).IsEqualTo(this.Platform.Supervisor.Enrolled);
 
         // the build digest of the executable it runs as, at enrolment and in the beat carrying its host (ADR-0018); every

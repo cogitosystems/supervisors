@@ -50,6 +50,9 @@ internal interface IHostCommands
 
     bool DirectoryExists(string path);
 
+    /// <summary>The folders directly in <paramref name="path"/>, by their full paths; none when it is not there.</summary>
+    IReadOnlyList<string> DirectoriesIn(string path);
+
     void CreateDirectory(string path, UnixFileMode mode);
 
     void DeleteDirectory(string path);

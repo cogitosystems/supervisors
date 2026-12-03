@@ -6,8 +6,9 @@ namespace Cogito.Supervisor.Providers.Local;
 
 /// <summary>
 /// <c>sudo -n /usr/local/sbin/cogito-gateway-setup …</c> (ADR-0278, ADR-0340): the launcher, run as root through the one
-/// sudoers rule the supervisor's install wrote, never prompting for a password. Each run is logged with its target, exit
-/// code and duration, and what Setup wrote at Debug; Setup writes no key, and the key given goes to its standard input.
+/// sudoers rule the supervisor's install wrote, never prompting for a password. Each run is logged with its target, the
+/// harness it names, its exit code and duration, and what Setup wrote at Debug; Setup writes no key, and the key given
+/// goes to its standard input.
 /// </summary>
 public sealed class Launcher(IProcesses processes, string workingDirectory, ILogger<Launcher> logger, string path = Launcher.DefaultPath) : ILauncher
 {
@@ -19,6 +20,7 @@ public sealed class Launcher(IProcesses processes, string workingDirectory, ILog
     public async Task<LauncherResult> RunAsync(IReadOnlyList<string> arguments, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var target = arguments.FirstOrDefault() ?? string.Empty;
+        var harness = HarnessIn(arguments);
         var watch = Stopwatch.StartNew();
 
         LauncherResult result;
@@ -34,16 +36,24 @@ public sealed class Launcher(IProcesses processes, string workingDirectory, ILog
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning("The launcher's {Target} did not finish within {Timeout}.", target, timeout);
-            throw new WorkFailedException($"Setup's {target} did not finish within {timeout}.");
+            logger.LogWarning("The launcher's {Target} for harness {Harness} did not finish within {Timeout}.", target, harness, timeout);
+            throw new WorkFailedException($"Setup's {target} for harness {harness} did not finish within {timeout}.");
         }
 
-        logger.LogInformation("The launcher's {Target} exited with code {ExitCode} after {Duration} ms.", target, result.ExitCode, watch.ElapsedMilliseconds);
+        logger.LogInformation(
+            "The launcher's {Target} for harness {Harness} exited with code {ExitCode} after {Duration} ms.", target, harness, result.ExitCode, watch.ElapsedMilliseconds);
         foreach (var line in result.Lines)
         {
-            logger.LogDebug("{Target}: {Line}", target, line);
+            logger.LogDebug("{Target} {Harness}: {Line}", target, harness, line);
         }
 
         return result;
+    }
+
+    // the harness a target names (--harness), or "none" for check, which acts on the machine
+    private static string HarnessIn(IReadOnlyList<string> arguments)
+    {
+        var at = arguments.ToList().IndexOf(SetupActions.HarnessOption);
+        return at >= 0 && at + 1 < arguments.Count ? arguments[at + 1] : "none";
     }
 }

@@ -5,14 +5,20 @@ gateway itself: it runs **Setup**, the program released with every harness versi
 (cogito2 ADR-0277), through the one path a sudoers rule lets it run as root (cogito2 ADR-0278). This page is what a
 supervisor expects of Setup. It is owned here, on the same terms as the platform protocol
 ([ADR-0010](../docs/architecture/0010-the-protocol-is-written-down-here.md)): Setup, which is cogito2's, checks itself
-against a copy. It is version `1.0`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
+against a copy. It is version `2.0`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
 and no target or option is removed or changes meaning within a major version.
+
+`2.0` ([ADR-0028](../docs/architecture/0028-setup-holds-a-gateway-per-harness.md)) gives a machine a gateway per
+harness: every target but `check` names its harness with `--harness`, and `status` answers for that harness's gateway,
+without `harness`. It breaks `1.0`, which held one gateway per machine; no `local` machine was in use, and a machine
+set up by a `1.0` Setup is reinstalled. A supervisor of this version needs a Setup that speaks `2.0`.
 
 ## The launcher
 
 - **Path:** `/usr/local/sbin/cogito-gateway-setup`, owned by root, `0755`. It is a Setup: the supervisor's install
-  places the one its archive carries when there is none, and Setup keeps it current as versions are installed. Whichever
-  Setup the launcher is, it runs the target with the Setup of the version installed, or of the bundle given.
+  places the one its archive carries when there is none, and Setup keeps it current as versions are installed, never
+  replacing it with an older version's. Whichever Setup the launcher is, it runs the target with the Setup of the version
+  installed for the harness named, or of the bundle given.
 - **The sudoers rule:** one file, `/etc/sudoers.d/cogito-{name}`, `0440`, owned by root, holding one rule: the
   supervisor's own user may run the launcher as root, and nothing else.
 
@@ -24,25 +30,49 @@ and no target or option is removed or changes meaning within a major version.
 - **How it is run:** `sudo -n /usr/local/sbin/cogito-gateway-setup {target} [options]`, never prompting for a password.
   Standard output and standard error are read together.
 
+## Gateways
+
+A machine holds a **gateway per harness**, each acted on alone. Each has its own:
+
+- service, `cogito-gateway-<id>`, started at boot;
+- user, which alone reads its data;
+- data folder, `/var/lib/cogito/gateway/<id>`: its connection (an identity, and on a sealing host a credential sealed
+  to the machine) and its data;
+- sealed credential, on a host that seals one;
+- loopback ports, which Setup chooses, free on the machine, and keeps with the gateway. A supervisor never sees a port.
+
+The versions under `/opt/cogito/gateway/<version>/` are shared: each gateway runs the version installed for it, and a
+version stays while any gateway runs it. While a gateway is installed, Setup's state for it is at
+`/etc/cogito/gateway/<id>/setup.json`; a supervisor reads nothing in it, but its uninstall keeps the launcher while any
+such file exists.
+
+`<id>` is the harness's id as the platform gives it, 32 hexadecimal digits.
+
 ## Targets
 
 The targets a supervisor runs. Every one but `status` changes the machine, and converges it to the end state, so each is
-safe to repeat.
+safe to repeat. Each acts on the gateway of the harness `--harness` names, and on nothing of another harness's.
 
 | Target | Options | What it does | Time allowed |
 |---|---|---|---|
-| `status` | | Prints what the machine holds (below). Changes nothing; stages nothing. | 1 minute |
-| `install` | `--bundle <path>` `[--key -]` | Installs the bundle's version. With `--key -`, connects the gateway as a harness with the key on standard input; without, keeps the connection the machine holds. Starts the gateway. | 15 minutes |
-| `upgrade` | `--bundle <path>` | Moves the installed gateway to the bundle's version, keeping its connection and data. | 15 minutes |
-| `start`, `stop`, `restart` | | The gateway's service. | 1 minute |
-| `uninstall` | | Removes the gateway, keeping its connection and data. | 15 minutes |
-| `purge` | | Removes the gateway, its connection and its data. | 15 minutes |
+| `status` | `--harness <id>` | Prints what the harness's gateway is (below). Changes nothing; stages nothing. | 1 minute |
+| `install` | `--harness <id>` `--bundle <path>` `[--key -]` | Installs the bundle's version for the harness. With `--key -`, connects its gateway as the harness with the key on standard input; without, keeps the connection its data folder holds. Starts the gateway. | 15 minutes |
+| `upgrade` | `--harness <id>` `--bundle <path>` | Moves the harness's installed gateway to the bundle's version, keeping its connection and data. | 15 minutes |
+| `start`, `stop`, `restart` | `--harness <id>` | The harness's gateway's service. | 1 minute |
+| `uninstall` | `--harness <id>` | Removes the harness's gateway, keeping its data folder and connection. | 15 minutes |
+| `purge` | `--harness <id>` | Removes the harness's gateway, its data folder and its connection. | 15 minutes |
 
-Setup has other targets (`check`, `reconnect`, `windows-dev`) and options (`--key-source`, `--folder`) that a supervisor
-doesn't use; the key source is Setup's default.
+Setup has other targets (`check`, which reads the machine and takes no `--harness`; `reconnect`; `windows-dev`) and
+options (`--key-source`, `--folder`) that a supervisor doesn't use; the key source is Setup's default.
+
+Setup may assume that one target runs at a time on a machine: a supervisor runs one, whichever harness it names, and
+waits for it to end before the next.
 
 ### Options
 
+- **`--harness <id>`**: the harness whose gateway the target acts on, 32 hexadecimal digits. Every target but `check`
+  takes it. Setup refuses (`2`) a target without it, or with any other form, before changing anything; and an install
+  whose key on standard input names another harness.
 - **`--bundle <path>`**: a harness bundle (`.tar.gz`) on the machine, downloaded by the supervisor and checked against
   the assignment's `sha256` ([work.md](work.md)). Setup verifies the bundle's signature, stages it, and runs that
   version's Setup with the target.
@@ -52,20 +82,23 @@ doesn't use; the key source is Setup's default.
 
 ## `status`
 
-Setup prints log lines, then one line that is a JSON object ([`machine-status`](schemas/machine-status.schema.json)),
-compact, every field written, nulls too:
+`status --harness <id>` prints log lines, then one line that is a JSON object
+([`gateway-status`](schemas/gateway-status.schema.json)) describing that harness's gateway, compact, every field
+written, nulls too:
 
 ```json
-{"installed":"1.4.0","key_source":"systemd","connected":true,"harness":"a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d","active":true}
+{"installed":"1.4.0","key_source":"systemd","connected":true,"active":true}
 ```
 
 | Field | |
 |---|---|
-| `installed` | The gateway version installed, or `null`. |
+| `installed` | The gateway version installed for the harness, or `null`. |
 | `key_source` | The key source it was installed with, `systemd` or `cogito2`, or `null`. |
-| `connected` | Whether the machine holds a gateway connection: an identity, and its data. |
-| `harness` | The harness the machine was last connected as, 32 hexadecimal digits; `null` when it can't say (connected before Setup recorded it). |
-| `active` | Whether the gateway's service is active. |
+| `connected` | Whether the harness's data folder holds a connection: an identity, and its data. True for a gateway uninstalled with its data kept. |
+| `active` | Whether the harness's gateway's service is active. |
+
+A harness Setup holds nothing of is `{"installed":null,"key_source":null,"connected":false,"active":false}`. `1.0`'s
+`harness` is gone: the caller named it.
 
 A supervisor reads the **last line of the output that starts with `{`**, and ignores a field it doesn't know. Output
 with no such line, or one that isn't JSON, is a failure of the action.
