@@ -35,3 +35,6 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0021](0021-container-variants-images-are-pushed-to-ghcr-per-tag.md) | Container variants' images are pushed to GHCR per tag; the test variant's never; official when the supervisor index lists them | Accepted | #8 |
 | [0022](0022-an-image-runs-the-archives-executable.md) | An image runs the archive's self-contained single-file executable on `runtime-deps`, so its build digest labels it | Accepted | #8 |
 | [0023](0023-an-initial-key-is-used-only-when-none-is-held.md) | `Connection:InitialKey` is used only when no connection is held, so a container is deployed in one step; `--key` still replaces | Accepted | #8 |
+| [0024](0024-a-variant-is-declared-by-its-own-project.md) | A variant is declared by its own project (`SupervisorVariant`, `SupervisorContainer`); MSBuild checks it and tells the build program, so nothing in `build/` lists variants | Accepted | #17 |
+| [0025](0025-only-this-repository-publishes-a-fork-publishes-its-own.md) | Only this repository's tags publish; a fork publishes its own variants from a workflow of its own, with `images-push --variant` | Accepted | #17 |
+| [0026](0026-a-forks-rules-are-in-claude-rules-and-win.md) | A fork's own rules are in `.claude/rules/`, which this repository leaves empty, and win where they differ | Accepted | #17 |
