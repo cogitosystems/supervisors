@@ -6,6 +6,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Cogito.Supervisor.Local</RootNamespace>
+    <!-- The variant this executable is (ADR-0024): its archives are supervisor-local-<version>-<rid>.tar.gz. A container
+         variant also declares <SupervisorContainer>true</SupervisorContainer>. -->
+    <SupervisorVariant>local</SupervisorVariant>
     <!-- Every variant's binary is cogito-supervisor (#3, D4): the variant is told apart by its archive. -->
     <AssemblyName>cogito-supervisor</AssemblyName>
     <UserSecretsId>cogito-supervisor-host</UserSecretsId>

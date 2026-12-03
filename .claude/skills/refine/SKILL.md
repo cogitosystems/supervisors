@@ -50,3 +50,4 @@ Surface the split, promote one piece, open `provisional` issues for the rest, li
 - Nothing written here may be unpublishable, and no private code is copied in unless an ADR records the owner making
   it public (ADR-0004). A private package dependency is allowed
   only while the repository is private, and only with the issue that removes it named.
+- In a fork, its `.claude/rules/` override these where they differ (ADR-0026).

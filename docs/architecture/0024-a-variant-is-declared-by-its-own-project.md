@@ -23,7 +23,8 @@ merge conflicted there.
 - **MSBuild checks and provides it, during the build.** `Directory.Build.targets` runs a target after `Build` in every
   project:
   - an executable under `src/` named `cogito-supervisor` with no `SupervisorVariant` **fails the build**, naming the
-    project and the property; so does `SupervisorContainer` without `SupervisorVariant`, or a malformed name;
+    project and the property; so does `SupervisorContainer` without `SupervisorVariant` or not a boolean as MSBuild
+    reads one, or a malformed name;
   - a project with `SupervisorVariant` writes `artifacts/variants/<project>.json`: its name, its project folder and
     whether it is a container variant, as MSBuild evaluated them.
 - **The build program reads `artifacts/variants/`**, which its `build` target empties first, and refuses two variants

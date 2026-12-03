@@ -78,13 +78,13 @@ comes from nuget.org, so restore needs no token. Then:
 
 | Target | What it does |
 |---|---|
-| `build` | builds every project in Release |
+| `build` | builds every project in Release, writing `artifacts/variants/`: the variants the projects under `src/` declare (`SupervisorVariant`, ADR-0024) |
 | `test` | runs every test project; the reports go to `artifacts/test-results`. On Linux this includes the end-to-end suite, which downloads the published echo harness once into `artifacts/echo/`, and the image tests, for which it first builds the test variant's image |
-| `archive` | writes `artifacts/archives/supervisor-<variant>-<version>-<rid>.tar.gz` for each variant (`local`) on `linux-x64` and `linux-arm64`, logging each one's SHA-256 |
+| `archive` | writes `artifacts/archives/supervisor-<variant>-<version>-<rid>.tar.gz` for each variant declared (`local`) on `linux-x64` and `linux-arm64`, logging each one's SHA-256 |
 | `inputs` | gathers what a tag publishes into `artifacts/inputs/`: the archives (each with an `inputs.json` naming its variant, version, runtime identifier and commit), `install-<version>.sh` with the bundle keys and `https://downloads.cogito2.ai` written in, and `SHA256SUMS` over them |
 | `smoke` | on Linux, runs each variant's archive for this machine with no key source, and expects it to refuse with exit code 2 |
-| `image` | builds a container variant's image for this machine's architecture and loads it as `supervisor-<variant>:<version>`, reporting its size: `--variant <project>`, a project folder listed in `build/Image.cs` (`ContainerVariants`, or the test variant `tests/Cogito.Supervisor.EndToEnd.Variant`) |
-| `images-push` | builds each container variant's image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/<owner>/supervisor-<variant>:<version>`; with none listed, as today, it pushes nothing and says so |
+| `image` | builds a container variant's image for this machine's architecture and loads it as `supervisor-<variant>:<version>`, reporting its size: `--variant <project>`, the project folder of a container variant (`<SupervisorContainer>true</SupervisorContainer>`) or of the test variant, `tests/Cogito.Supervisor.EndToEnd.Variant` |
+| `images-push` | builds each container variant's image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/<owner>/supervisor-<variant>:<version>`, or with `--variant <project>` (repeatable) only those; with none declared, as today, it pushes nothing and says so |
 | `standalone` | fails if a project references or imports anything outside the repository, or restores a package from a source other than nuget.org |
 
 The version comes from this repository's tags (MinVer, from `0.1`). On Linux, `test` includes the installer's and the image's tests,
@@ -125,7 +125,20 @@ Each provider is a **variant** (ADR-0009): a library holding its `IHarnessProvid
 building it), and a
 thin executable whose `Main` calls `SupervisorProgram.Run(args, <registration>, Console.Out)`. The host names no
 provider and asks the registration for everything (ADR-0008), so a fork adds a provider as two projects of its own and
-edits no code here: it lists them in `Supervisors.slnx`, to be built and tested, and its variant in `build/Archive.cs`,
-to be archived, or, for a variant run as an image, in `ContainerVariants` in `build/Image.cs`, to be pushed with each
-tag. `local` is the example: `src/Cogito.Supervisor.Providers.Local` and `src/Cogito.Supervisor.Local`; a variant's
-project names its program `cogito-supervisor` and publishes it self-contained, as one file, as `local`'s does.
+edits no file here but `Supervisors.slnx`, where it lists them to be built and tested. `local` is the example:
+`src/Cogito.Supervisor.Providers.Local` and `src/Cogito.Supervisor.Local`; a variant's project names its program
+`cogito-supervisor` and publishes it self-contained, as one file, as `local`'s does.
+
+The variant's executable project declares itself (ADR-0024): `<SupervisorVariant>name</SupervisorVariant>`, the name
+its archives and image carry (lower-case letters and digits, words joined by `-`), and, for a variant run as an image,
+`<SupervisorContainer>true</SupervisorContainer>`. The build finds it there; nothing in `build/` lists variants. An
+executable under `src/` named `cogito-supervisor` that declares nothing fails the build (`SV0001`), as does a malformed
+declaration (`SV0002` to `SV0004`).
+
+Only this repository's tags publish (ADR-0025): in a fork, the build workflow builds and tests, and skips releasing and
+pushing. A fork publishes from a workflow file of its own, and pushes only its own images by naming them:
+`./build.sh images-push --variant src/<its project>`, repeated for each. Without `--variant`, `images-push` pushes every
+container variant it finds, this repository's included, to `ghcr.io/<owner>/supervisor-<variant>`.
+
+A fork's own instructions for Claude Code go in `.claude/rules/`, which this repository leaves empty; `CLAUDE.md` says
+they win where they differ (ADR-0026).

@@ -15,9 +15,9 @@ internal static class Smoke
 
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(1);
 
-    public static async Task RunAsync(string root, string artifacts)
+    public static async Task RunAsync(string root, string artifacts, IReadOnlyList<Variant> variants)
     {
-        foreach (var variant in Archive.Variants)
+        foreach (var variant in variants)
         {
             await RunAsync(root, artifacts, variant);
         }

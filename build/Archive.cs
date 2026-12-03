@@ -8,12 +8,6 @@ using System.Text.Json.Nodes;
 namespace Build;
 
 /// <summary>
-/// A variant (ADR-0009): its name, as its archive or image is named, and the folder of its executable project, from the
-/// repository's root.
-/// </summary>
-internal sealed record Variant(string Name, string Project);
-
-/// <summary>
 /// The supervisor archives (feature 0004 R4, feature 0003 R5): per variant and runtime identifier,
 /// <c>supervisor-&lt;variant&gt;-&lt;version&gt;-&lt;rid&gt;.tar.gz</c> holding <c>cogito-supervisor</c> (self-contained,
 /// one file), <c>appsettings.json</c>, <c>supervisor.sh</c> and <c>inputs.json</c> (feature 0012 R1), the programs
@@ -24,9 +18,6 @@ internal static class Archive
 {
     /// <summary>Every variant's binary (feature 0003 D4).</summary>
     public const string Program = "cogito-supervisor";
-
-    /// <summary>The variants, each a provider with an executable project of its own (ADR-0009).</summary>
-    public static readonly Variant[] Variants = [new("local", "src/Cogito.Supervisor.Local")];
 
     public static readonly string[] Rids = ["linux-x64", "linux-arm64"];
 
@@ -47,10 +38,11 @@ internal static class Archive
     public static string PathOf(string artifacts, Variant variant, string version, string rid) =>
         Path.Join(artifacts, "archives", $"supervisor-{variant.Name}-{version}-{rid}.tar.gz");
 
-    public static async Task BuildAsync(string root, string artifacts)
+    /// <summary>Writes the archives of <paramref name="variants"/>, as their projects declare them (ADR-0024).</summary>
+    public static async Task BuildAsync(string root, string artifacts, IReadOnlyList<Variant> variants)
     {
         var commit = await CommitAsync(root);
-        foreach (var variant in Variants)
+        foreach (var variant in variants)
         {
             var version = VersionOf(root, variant);
             foreach (var rid in Rids)

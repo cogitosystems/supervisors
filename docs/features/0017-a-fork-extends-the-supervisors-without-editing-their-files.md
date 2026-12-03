@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | In Progress |
 | Issue  | [#17](https://github.com/cogitosystems/supervisors/issues/17) |
 | ADRs   | ADR-0024, ADR-0025, ADR-0026; ADR-0006, ADR-0009, ADR-0014, ADR-0021 |
 
@@ -87,7 +87,8 @@ ADR-0009's "no edit to any file of this repository" true, apart from `Supervisor
   - `SV0001` — an `Exe` whose `AssemblyName` is `cogito-supervisor` declares no `SupervisorVariant`;
   - `SV0002` — `SupervisorVariant` on a project whose `OutputType` isn't `Exe`;
   - `SV0003` — a `SupervisorVariant` not matching `^[a-z0-9]+(-[a-z0-9]+)*$`;
-  - `SV0004` — `SupervisorContainer` set without `SupervisorVariant`, or to anything but `true` or `false`.
+  - `SV0004` — `SupervisorContainer` set without `SupervisorVariant`, or to anything MSBuild doesn't read as a boolean
+    (`true`, `yes`, `on`; `false`, `no`, `off`). What's written is always `true` or `false`.
 
   Each message names the project and what to write. Projects under `tests/`, the test variant included, aren't checked.
 - **R3 — MSBuild writes what it found.** A project under `src/` with `SupervisorVariant` writes
@@ -97,9 +98,14 @@ ADR-0009's "no edit to any file of this repository" true, apart from `Supervisor
   before `dotnet build`. Reading it refuses two variants of one name, naming both projects, and a missing folder
   (nothing built). `archive`, `inputs`, `smoke` list every variant; `image` and `images-push` list the container
   variants. `image` and `images-push` depend on `build`. The test variant is named in the build program, as now.
-- **R5 — `images-push --variant <project>`.** Repeatable. Given, only those container variants are pushed, each must be
-  one (the test variant isn't), and an unknown one fails before anything is built. Without it, every container
-  variant; with none, nothing, saying so, as now.
+- **R5 — A fork pushes only its own images: `images-push --variant <project>`.** Optional, as `image`'s is, and
+  repeatable. Given, only the named variants are pushed; each must be a container variant the build found (the test
+  variant isn't one), and an unknown or non-container project fails before any image is built, naming the ones it knows,
+  as `image` does. Without it, every container variant found is pushed, as before, and this repository's `images` job
+  doesn't change. The image name is unchanged: `ghcr.io/<owner>/supervisor-<variant>:<version>`. Why: the guard of R6
+  doesn't reach a fork's own workflow, and a fork under this repository's owner running plain `images-push` would push
+  this repository's container variants (`azure`, `aws`) into this repository's packages, at versions from the fork's own
+  tags, so it could overwrite an official tag such as `1.0.0`.
 - **R6 — Only this repository's tags publish.** `build.yml`'s `inputs` and `images` jobs also require
   `github.repository == 'cogitosystems/supervisors'`; `x64` and `arm64` are unchanged.
 - **R7 — A fork's rules win.** `CLAUDE.md`, `docs/methodology/Refinement.md` and `.claude/skills/refine/SKILL.md` each
@@ -171,15 +177,22 @@ ADR-0009's "no edit to any file of this repository" true, apart from `Supervisor
 
 ### R5: a fork pushes only its own
 
-> **Happy — named variants only**
-> Given container variants `azure` (`src/Cogito.Supervisor.Azure`) and `hetzner` (`src/Cogito.Supervisor.Hetzner`)
-> When `./build.sh images-push --variant src/Cogito.Supervisor.Hetzner` runs
-> Then only `ghcr.io/<owner>/supervisor-hetzner:<version>` is pushed
+> **Happy — a fork pushes one variant by naming it**
+> Given a fork whose build finds the container variants `azure` (`src/Cogito.Supervisor.Azure`, merged from here) and
+> `hetzner` (`src/Cogito.Supervisor.Hetzner`, its own)
+> When its workflow runs `./build.sh images-push --variant src/Cogito.Supervisor.Hetzner`
+> Then only `ghcr.io/<owner>/supervisor-hetzner:<version>` is built and pushed, and `supervisor-azure` is untouched
 
-> **Sad — not a container variant**
+> **Happy — this repository names none**
+> Given this repository's `images` job, which runs `./build.sh images-push` with no `--variant`
+> When a tag on `main` builds it
+> Then every container variant found is pushed, as ADR-0021 says
+
+> **Sad — not a container variant, or unknown**
 > When `./build.sh images-push --variant src/Cogito.Supervisor.Local` runs, or `--variant
-> tests/Cogito.Supervisor.EndToEnd.Variant`
-> Then it fails naming the container variants, and nothing is pushed
+> tests/Cogito.Supervisor.EndToEnd.Variant`, or `--variant src/Nothing.Here`
+> Then it fails before any image is built, naming the container variants it knows, as `image --variant` does, and
+> nothing is pushed
 
 > **Edge — no container variant, no option**
 > Given no project declares `SupervisorContainer`
@@ -231,11 +244,17 @@ ADR-0009's "no edit to any file of this repository" true, apart from `Supervisor
   <Error Code="SV0001" Condition="'$(SupervisorVariant)' == '' and '$(OutputType)' == 'Exe' and '$(AssemblyName)' == 'cogito-supervisor'" Text="…" />
   <Error Code="SV0002" Condition="'$(SupervisorVariant)' != '' and '$(OutputType)' != 'Exe'" Text="…" />
   <Error Code="SV0003" Condition="'$(SupervisorVariant)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(SupervisorVariant)', '^[a-z0-9]+(-[a-z0-9]+)*$'))" Text="…" />
-  <Error Code="SV0004" Condition="'$(SupervisorContainer)' != '' and ('$(SupervisorVariant)' == '' or ('$(SupervisorContainer)' != 'true' and '$(SupervisorContainer)' != 'false'))" Text="…" />
+  <Error Code="SV0004" Condition="'$(SupervisorContainer)' != '' and '$(SupervisorVariant)' == ''" Text="…" />
+  <!-- MSBuild compares true, yes and on equal to 'true', and false, no and off to 'false' -->
+  <Error Code="SV0004" Condition="'$(SupervisorContainer)' != '' and '$(SupervisorContainer)' != 'true' and '$(SupervisorContainer)' != 'false'" Text="…" />
+  <PropertyGroup>
+    <SupervisorIsContainer>false</SupervisorIsContainer>
+    <SupervisorIsContainer Condition="'$(SupervisorContainer)' == 'true'">true</SupervisorIsContainer>
+  </PropertyGroup>
   <MakeDir Condition="'$(SupervisorVariant)' != ''" Directories="$(MSBuildThisFileDirectory)artifacts/variants" />
   <WriteLinesToFile Condition="'$(SupervisorVariant)' != ''"
                     File="$(MSBuildThisFileDirectory)artifacts/variants/$(MSBuildProjectName).json"
-                    Lines="{ &quot;name&quot;: &quot;$(SupervisorVariant)&quot;, &quot;project&quot;: &quot;$(SupervisorProjectFolder)&quot;, &quot;container&quot;: $([MSBuild]::ValueOrDefault('$(SupervisorContainer)', 'false')) }"
+                    Lines="{ &quot;name&quot;: &quot;$(SupervisorVariant)&quot;, &quot;project&quot;: &quot;$(SupervisorProjectFolder)&quot;, &quot;container&quot;: $(SupervisorIsContainer) }"
                     Overwrite="true" WriteOnlyWhenDifferent="true" />
 </Target>
 ```
@@ -310,7 +329,7 @@ by CI as it is.
 | `local` is found and archived (R1, R3, R4) | Integration | CI as it is: `./build.sh default inputs` on x64 and `test smoke` on arm64 write and run `local`'s archives |
 | The checks `SV0001`–`SV0004`, a new variant, a removed variant, two of one name (R2–R4) | Integration | Manual: procedure A |
 | The test variant stays out (R2) | Integration | CI as it is: the solution builds and `test` builds its image on Linux |
-| `images-push --variant` (R5) | Integration | Manual: procedure B |
+| `images-push --variant` (R5) | Integration | Manual: procedure B. No automated test covers `image --variant` (feature 0008 proved it by hand, and the build program has no test project), so this is covered where that is: by hand |
 | A fork's tag publishes nothing (R6) | CI | Read the two `if`s in review; confirmed at the first tag of Cogito's private repository (Non-Development Tasks) |
 | A fork's rules win (R7) | Manual | Procedure C |
 
@@ -334,7 +353,7 @@ by CI as it is.
 **Procedure B — pushing only what's named** (with procedure A's `example` as a container variant, on Linux):
 
 1. `./build.sh images-push --variant src/Cogito.Supervisor.Local` and `--variant tests/Cogito.Supervisor.EndToEnd.Variant`
-   each fail naming the container variants, before anything is built.
+   each fail naming the container variants, before any image is built.
 2. With `--push` in `Image.PushAsync` replaced by `--output type=cacheonly` locally,
    `./build.sh images-push --variant src/Fork.Supervisor.Example` builds `supervisor-example` for both platforms and
    names no other variant. Revert.

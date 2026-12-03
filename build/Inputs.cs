@@ -13,7 +13,7 @@ internal static class Inputs
 {
     public const string Sums = "SHA256SUMS";
 
-    public static async Task GatherAsync(string root, string artifacts)
+    public static async Task GatherAsync(string root, string artifacts, IReadOnlyList<Variant> variants)
     {
         var folder = Path.Join(artifacts, "inputs");
         if (Directory.Exists(folder))
@@ -23,14 +23,19 @@ internal static class Inputs
 
         Directory.CreateDirectory(folder);
 
-        var versions = Archive.Variants.Select(variant => Archive.VersionOf(root, variant)).Distinct().ToList();
+        if (variants.Count == 0)
+        {
+            throw new BuildException("No project declares a variant (<SupervisorVariant>, ADR-0024): a tag's inputs have nothing to hold.");
+        }
+
+        var versions = variants.Select(variant => Archive.VersionOf(root, variant)).Distinct().ToList();
         if (versions.Count != 1)
         {
             throw new BuildException($"The variants are built at {string.Join(" and ", versions)}: a tag's inputs are of one version.");
         }
 
         var version = versions[0];
-        foreach (var variant in Archive.Variants)
+        foreach (var variant in variants)
         {
             foreach (var rid in Archive.Rids)
             {

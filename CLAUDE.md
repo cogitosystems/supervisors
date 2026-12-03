@@ -4,6 +4,9 @@ This repository is to hold Cogito²'s supervisors, open source under MIT (epic #
 lives in `cogitosystems/cogito2` (`supervisor/`, `shared/src/Cogito2.Shared.*`), checked out beside this one at
 `../cogito2`.
 
+In a fork, the fork's own rules in `.claude/rules/` override this file and `docs/methodology/` where they differ
+(ADR-0026). This repository adds no file to `.claude/rules/`.
+
 ## Feature methodology
 
 Work goes issue → refinement → Ready spec → implementation (`docs/methodology/README.md`).

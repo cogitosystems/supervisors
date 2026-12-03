@@ -7,19 +7,29 @@ var root = Repository.Root();
 var solution = Path.Join(root, "Supervisors.slnx");
 var artifacts = Path.Join(root, "artifacts");
 
-// `--variant <project>`, the container variant the target image builds (feature 0008 R3), is the build program's
-// option, not Bullseye's
-string? variant = null;
-if (Array.IndexOf(args, "--variant") is var at and >= 0)
+// `--variant <project>`, the container variant the target image builds (feature 0008 R3), or, repeated, those
+// images-push pushes (ADR-0025), is the build program's option, not Bullseye's
+var variants = new List<string>();
+while (Array.IndexOf(args, "--variant") is var at and >= 0)
 {
-    variant = at + 1 < args.Length ? args[at + 1] : null;
-    args = [.. args[..at], .. args[Math.Min(at + 2, args.Length)..]];
+    if (at + 1 >= args.Length)
+    {
+        Console.Error.WriteLine("--variant needs a project folder, such as src/Cogito.Supervisor.Local.");
+        Environment.Exit(2);
+    }
+
+    variants.Add(args[at + 1]);
+    args = [.. args[..at], .. args[(at + 2)..]];
 }
 
 Target(
     "build",
-    "Builds every project in Release.",
-    () => RunAsync("dotnet", ["build", solution, "-c", "Release"]));
+    "Builds every project in Release, and with it artifacts/variants: the variants the projects declare (ADR-0024).",
+    () =>
+    {
+        Variants.Clear(artifacts);
+        return RunAsync("dotnet", ["build", solution, "-c", "Release"]);
+    });
 
 Target(
     "test",
@@ -39,29 +49,31 @@ Target(
     "archive",
     "Writes a supervisor archive per variant and runtime identifier to artifacts/archives.",
     dependsOn: ["build"],
-    () => Archive.BuildAsync(root, artifacts));
+    () => Archive.BuildAsync(root, artifacts, Variants.Read(artifacts)));
 
 Target(
     "inputs",
     "Gathers what a tag publishes for the releases repository into artifacts/inputs: the archives, install-<version>.sh and SHA256SUMS.",
     dependsOn: ["archive"],
-    () => Inputs.GatherAsync(root, artifacts));
+    () => Inputs.GatherAsync(root, artifacts, Variants.Read(artifacts)));
 
 Target(
     "smoke",
     "Runs each variant's archive for this machine with no key source, and expects it to refuse with exit code 2.",
     dependsOn: ["archive"],
-    () => Smoke.RunAsync(root, artifacts));
+    () => Smoke.RunAsync(root, artifacts, Variants.Read(artifacts)));
 
 Target(
     "image",
     "Builds a container variant's image for this machine and loads it as supervisor-<variant>:<version>: --variant <project>.",
-    () => Image.BuildAsync(root, artifacts, Image.Named(variant)));
+    dependsOn: ["build"],
+    () => Image.BuildAsync(root, artifacts, Image.Named(variants, Variants.Read(artifacts))));
 
 Target(
     "images-push",
-    "Builds each container variant's image for linux/amd64 and linux/arm64 and pushes it to ghcr.io; with none, pushes nothing.",
-    () => Image.PushAsync(root, artifacts));
+    "Builds each container variant's image, or with --variant <project> (repeated) only those, for linux/amd64 and linux/arm64 and pushes it to ghcr.io; with none, pushes nothing.",
+    dependsOn: ["build"],
+    () => Image.PushAsync(root, artifacts, Variants.Read(artifacts), variants));
 
 Target(
     "standalone",

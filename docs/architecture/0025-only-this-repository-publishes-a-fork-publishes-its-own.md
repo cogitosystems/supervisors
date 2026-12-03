@@ -14,8 +14,11 @@
 (ADR-0014), and `images` pushes each container variant to `ghcr.io/<owner>/supervisor-<variant>` (ADR-0021). A fork
 carries the workflow. Cogito's private repository is in the same organisation as this one (ADR-0006), so its tag would
 make a release meant for no one and push this repository's image names, for the container variants it merged from here
-(`azure`, `aws`) as much as for its own. Supervisors are extended by forking, so a fork must publish its own variants
-without editing this repository's workflow.
+(`azure`, `aws`) as much as for its own. Guarding the job doesn't settle it: a fork publishes from a workflow of its
+own, and if that runs `images-push`, which pushes every container variant the build finds, it pushes this repository's
+variants into this repository's packages, at a version from the fork's own tags, so it can overwrite an official tag
+(`1.0.0`). Supervisors are extended by forking, so a fork must publish its own variants, and only those, without
+editing this repository's workflow.
 
 ## Decision
 
@@ -23,9 +26,12 @@ without editing this repository's workflow.
   `github.repository == 'cogitosystems/supervisors'`. In a fork, `x64` and `arm64` build and test unchanged, and the two
   publish jobs are skipped.
 - **A fork publishes from a workflow file of its own**, calling the same build targets (ADR-0003).
-- **`images-push` takes `--variant <project>`**, as `image` does, repeatable: given, it pushes only those, refusing one
-  that isn't a container variant; without it, every container variant, as this repository's `images` job does. A
-  fork's workflow names its own.
+- **`images-push` takes an optional `--variant <project>`**, as `image` does, repeatable: given, it pushes only those,
+  refusing an unknown or non-container project before any image is built, naming the ones it knows; without it, every
+  container variant found, as this repository's `images` job does. A fork's workflow names its own. The image name is
+  unchanged: `ghcr.io/<owner>/supervisor-<variant>:<version>`.
+- **ADR-0021's "each tag pushes each container variant's image" stays true for this repository**: its `images` job
+  passes no `--variant`.
 
 ## Consequences
 
