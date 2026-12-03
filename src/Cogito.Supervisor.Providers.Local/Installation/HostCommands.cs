@@ -85,6 +85,8 @@ internal sealed class HostCommands : IHostCommands
 
     public bool DirectoryExists(string path) => Directory.Exists(path);
 
+    public IReadOnlyList<string> DirectoriesIn(string path) => Directory.Exists(path) ? [.. Directory.EnumerateDirectories(path)] : [];
+
     public void CreateDirectory(string path, UnixFileMode mode)
     {
         if (OperatingSystem.IsWindows())

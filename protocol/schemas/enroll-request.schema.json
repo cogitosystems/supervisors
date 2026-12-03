@@ -26,10 +26,6 @@
       "description": "Whether the kind is bound to its machine: its environment is one machine, run by one supervisor (ADR-0012). Absent: the platform reads it from the kind's name.",
       "type": "boolean"
     },
-    "holds_one_harness": {
-      "description": "Whether an environment of the kind holds one harness (ADR-0012). Absent: the platform reads it from the kind's name.",
-      "type": "boolean"
-    },
     "build": {
       "description": "The build digest: the SHA-256 of the supervisor's own executable, lower-case hex (ADR-0018). Shown as Official or Custom, never relied on. Added in 1.1; absent when the executable can't be read.",
       "type": "string",

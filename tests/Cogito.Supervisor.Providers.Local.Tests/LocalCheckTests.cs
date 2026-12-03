@@ -60,11 +60,10 @@ public sealed class LocalCheckTests : IDisposable
     }
 
     [Test]
-    public async Task ItsRegistrationIsMachineBoundHoldsOneHarnessAndTakesNoSwitches()
+    public async Task ItsRegistrationIsMachineBoundAndTakesNoSwitches()
     {
         await Assert.That(LocalRegistration.Instance.Kind).IsEqualTo("local");
         await Assert.That(LocalRegistration.Instance.MachineBound).IsTrue();
-        await Assert.That(LocalRegistration.Instance.HoldsOneHarness).IsTrue();
         await Assert.That(LocalRegistration.Instance.Switches).IsEmpty();
     }
 }

@@ -3,11 +3,11 @@ using Microsoft.Extensions.Logging;
 namespace Cogito.Supervisor.Providers.Local;
 
 /// <summary>
-/// The provider <c>local</c> (feature 0171): the machine's one harness (ADR-0281), installed and run under
-/// systemd by Setup from signed bundles, reached as root only through the launcher (<see cref="ILauncher"/>, ADR-0278,
-/// ADR-0340). Each action first asks the machine what it holds (Setup's <c>status</c>, ADR-0343) and the decisions
-/// both Setup-driven providers share (<see cref="SetupActions"/>, ADR-0471) decide every step from that. One action
-/// runs at a time, since the machine is one.
+/// The provider <c>local</c> (feature 0171): harnesses on this machine, a gateway each (ADR-0028), installed and run
+/// under systemd by Setup from signed bundles, reached as root only through the launcher (<see cref="ILauncher"/>,
+/// ADR-0278, ADR-0340). Each action first asks Setup what it holds of the assignment's harness (<c>status --harness</c>,
+/// ADR-0343) and the decisions Setup-driven providers share (<see cref="SetupActions"/>, ADR-0471) decide every step
+/// from that. One action runs at a time, whichever harness it is for, since the machine is one.
 /// </summary>
 public sealed class LocalProvider(ILauncher launcher, AssignmentBundles bundles, ILogger<LocalProvider> logger, Func<SizeSpecification>? machine = null) : IHarnessProvider
 {
@@ -51,12 +51,14 @@ public sealed class LocalProvider(ILauncher launcher, AssignmentBundles bundles,
     public async Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) =>
         [await this.SetupCheckAsync(cancellationToken)];
 
-    private async Task ActAsync(IWorkReporter work, Func<IWorkReporter, MachineStatus, CancellationToken, Task> action, CancellationToken cancellationToken)
+    private async Task ActAsync(IWorkReporter work, Func<IWorkReporter, GatewayStatus, CancellationToken, Task> action, CancellationToken cancellationToken)
     {
+        // an id Setup could not name fails before anything waits or runs
+        var harness = SetupActions.HarnessOf(work);
         await this.acting.WaitAsync(cancellationToken);
         try
         {
-            await action(work, await this.actions.StatusAsync(cancellationToken), cancellationToken);
+            await action(work, await this.actions.StatusAsync(harness, cancellationToken), cancellationToken);
         }
         finally
         {

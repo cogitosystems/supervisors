@@ -103,6 +103,18 @@ internal sealed class FakeHost : IHostCommands
         this.Directories.Contains(path)
         || (Path.GetFullPath(path).StartsWith(Path.GetTempPath(), StringComparison.Ordinal) && Directory.Exists(path));
 
+    // the folders directly in path that hold a file the test wrote, or that were created
+    public IReadOnlyList<string> DirectoriesIn(string path)
+    {
+        var prefix = path.TrimEnd('/') + "/";
+        return [.. this.Files.Keys.Concat(this.Directories)
+            .Where(item => item.StartsWith(prefix, StringComparison.Ordinal) && item.Length > prefix.Length)
+            .Select(item => item[prefix.Length..])
+            .Where(rest => rest.Contains('/', StringComparison.Ordinal) || this.Directories.Contains(prefix + rest))
+            .Select(rest => prefix + rest.Split('/')[0])
+            .Distinct(StringComparer.Ordinal)];
+    }
+
     public void CreateDirectory(string path, UnixFileMode mode)
     {
         this.Directories.Add(path);

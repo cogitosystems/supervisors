@@ -16,7 +16,7 @@
       "type": "string"
     },
     "kind": {
-      "description": "On urn:cogito2:supervisor:kind, machine-taken and too-many-harnesses: the environment's kind.",
+      "description": "On urn:cogito2:supervisor:kind and machine-taken: the environment's kind.",
       "type": "string"
     },
     "errors": {

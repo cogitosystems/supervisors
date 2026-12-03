@@ -18,9 +18,6 @@ public sealed partial class ConnectionClient
     /// <summary>The problem type of the <c>409</c> that refuses a supervisor whose machine-bound environment is another supervisor's machine (ADR-0339).</summary>
     public const string MachineTakenProblemType = "urn:cogito2:supervisor:machine-taken";
 
-    /// <summary>The problem type of the <c>409</c> that refuses a kind holding one harness to an environment holding more (ADR-0339).</summary>
-    public const string TooManyHarnessesProblemType = "urn:cogito2:supervisor:too-many-harnesses";
-
     /// <summary>The problem type of the <c>403</c> that refuses a machine whose harness was given a new key (ADR-0260).</summary>
     public const string ReplacedProblemType = "urn:cogito2:harness:replaced";
 
@@ -52,7 +49,7 @@ public sealed partial class ConnectionClient
     public async Task<EnrollAnswer> EnrollDetailedAsync(string nodeId, string token, string publicKeySpki, CancellationToken cancellationToken)
     {
         var request = this.connector.Provider is { } provider
-            ? new EnrollRequest(token, publicKeySpki, provider, this.connector.MachineBound, this.connector.HoldsOneHarness, HostReport.Current.Build)
+            ? new EnrollRequest(token, publicKeySpki, provider, this.connector.MachineBound, HostReport.Current.Build)
             : new EnrollRequest(token, publicKeySpki);
         using var response = await this.http.PostAsJsonAsync(
             $"{this.segment}/{nodeId}/enroll", request, ConnectionJsonContext.Default.EnrollRequest, cancellationToken);
@@ -68,7 +65,7 @@ public sealed partial class ConnectionClient
         }
 
         if (response.StatusCode == HttpStatusCode.Conflict
-            && await ProblemAsync(response, cancellationToken) is { Type: KindProblemType or MachineTakenProblemType or TooManyHarnessesProblemType } problem)
+            && await ProblemAsync(response, cancellationToken) is { Type: KindProblemType or MachineTakenProblemType } problem)
         {
             // the platform's detail says what to do, which the node prints as it stops
             return new EnrollAnswer(EnrollOutcome.WrongKind, Detail: problem.Detail);

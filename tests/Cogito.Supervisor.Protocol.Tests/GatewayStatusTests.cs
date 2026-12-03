@@ -14,14 +14,14 @@ public sealed class GatewayStatusTests
         var sample = Protocol.Sample("gateway-status").Trim();
         string[] output = ["Staging nothing: status reads the machine.", sample];
 
-        var status = MachineStatus.Parse(output);
+        var status = GatewayStatus.Parse(output);
 
         await Assert.That(status).IsNotNull();
         using var expected = JsonDocument.Parse(sample);
         using var read = JsonDocument.Parse(JsonSerializer.Serialize(status, SnakeCase));
         foreach (var name in SchemaProperties())
         {
-            await Assert.That(read.RootElement.TryGetProperty(name, out var value)).IsTrue().Because($"MachineStatus reads '{name}'");
+            await Assert.That(read.RootElement.TryGetProperty(name, out var value)).IsTrue().Because($"GatewayStatus reads '{name}'");
             await Assert.That(value.GetRawText()).IsEqualTo(expected.RootElement.GetProperty(name).GetRawText());
         }
     }
@@ -29,9 +29,9 @@ public sealed class GatewayStatusTests
     [Test]
     public async Task ItIgnoresAFieldItDoesNotKnow()
     {
-        var status = MachineStatus.Parse(["""{"installed":null,"key_source":null,"connected":false,"active":false,"later":1}"""]);
+        var status = GatewayStatus.Parse(["""{"installed":null,"key_source":null,"connected":false,"active":false,"later":1}"""]);
 
-        await Assert.That(status).IsEqualTo(MachineStatus.Nothing);
+        await Assert.That(status).IsEqualTo(GatewayStatus.Nothing);
     }
 
     private static IEnumerable<string> SchemaProperties()

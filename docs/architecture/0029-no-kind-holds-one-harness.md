@@ -2,7 +2,7 @@
 
 | Field         | Value      |
 |---------------|------------|
-| Status        | Proposed   |
+| Status        | Accepted   |
 | Date          | 2026-12-03 |
 | Issue         | #20        |
 | Supersedes    | ADR-0012, in part: `holds_one_harness` and `ProviderRegistration.HoldsOneHarness` |

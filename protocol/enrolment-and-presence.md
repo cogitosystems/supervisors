@@ -33,7 +33,6 @@ Body: [`enroll-request`](schemas/enroll-request.schema.json). Not signed: the to
 | `public_key` | The identity key's public half: SubjectPublicKeyInfo (DER), standard base64. |
 | `provider` | The supervisor's kind: 1 to 32 lower-case letters, digits and single hyphens (`local`, `hetzner`, a fork's own). Absent, it is `local`. |
 | `machine_bound` | Whether the kind is bound to its machine (below). Optional. |
-| `holds_one_harness` | Whether an environment of the kind holds one harness (below). Optional. |
 | `build` | The build digest ([below](#the-build-build)). Optional; added in `1.1`. |
 
 A supervisor enrols when the platform says it isn't enrolled: at its first heartbeat (`409`), and when asking for its
@@ -44,36 +43,37 @@ with a used token is refused.
 |---|---|---|
 | `204` | Enrolled: the platform holds the public key. | Beat at once. |
 | `403` | Refused for a reason the problem type names ([refusals.md](refusals.md)). | Exit `3` or `5`, or wait. |
-| `409` `urn:cogito2:supervisor:kind`, `…:machine-taken`, `…:too-many-harnesses` | It can't join its environment ([refusals.md](refusals.md)). | Print the `detail`, exit `4`. |
+| `409` `urn:cogito2:supervisor:kind`, `…:machine-taken` | It can't join its environment ([refusals.md](refusals.md)). | Print the `detail`, exit `4`. |
 | `400` | The body is missing the token or key, or `provider` isn't a slug. | Log it, and try again after a backoff. |
 | `401` | The token is wrong or has expired. | Log that its owner must reissue the connection key, and try again after a backoff. |
 | `404` | No supervisor has that id. | As `401`. |
 | `409` with no problem type | It isn't registered, or its record changed while it enrolled. | Try again after a backoff. |
 
-### What the kind means: `machine_bound`, `holds_one_harness`
+### What the kind means: `machine_bound`
 
 An environment takes the kind of the first supervisor that enrols into it, and a supervisor of another kind can't join
-it (cogito2 ADR-0254). Two behaviours depend on the kind
+it (cogito2 ADR-0254). One behaviour depends on the kind
 ([ADR-0012](../docs/architecture/0012-a-supervisor-reports-what-its-kind-means.md)):
 
 - **Machine-bound**: the environment is one machine, run by one supervisor. Its catalogue declares exactly one
   environment ([catalogue-and-preflight.md](catalogue-and-preflight.md)), and a second supervisor declaring it is refused
   `…:machine-taken` (cogito2 ADR-0339).
-- **Holds one harness**: the environment holds at most one harness; joining one that holds more is refused
-  `…:too-many-harnesses`.
 
-A supervisor reports both, from its provider's registration (`ProviderRegistration.MachineBound`, `.HoldsOneHarness`,
-false unless the provider says otherwise). `local` reports `true` and `true`.
+A supervisor reports it from its provider's registration (`ProviderRegistration.MachineBound`, false unless the
+provider says otherwise). `local` reports `true`.
 
-- **With them**, an environment adopts them with its kind, from its first enrolling supervisor, and they never change
-  after. A supervisor of the same kind reporting other values is refused `urn:cogito2:supervisor:kind`.
-- **Without them**, the platform reads the kind's name as it always has: `local` and `process` are machine-bound, and
-  `local` holds one harness; every other kind is neither. So a fork's kind sends both, or is read as neither.
-- **A supervisor sends both or neither**, as this repository's always sends both. What the platform makes of one
-  alone is not part of the protocol.
+- **With it**, an environment adopts it with its kind, from its first enrolling supervisor, and it never changes
+  after. A supervisor of the same kind reporting another value is refused `urn:cogito2:supervisor:kind`.
+- **Without it**, the platform reads the kind's name as it always has: `local` and `process` are machine-bound; every
+  other kind is not. So a fork's kind sends it, or is read as not machine-bound.
 
-Until the platform adopts the fields (cogitosystems/cogito2#262) it ignores them, as a reader ignores what it doesn't
-know, and the names decide.
+How many harnesses an environment takes is not the kind's to say: it is the environment's `Capacity`, which its owner
+sets on the platform (cogito2 ADR-0316). `1.1`'s `holds_one_harness` is gone
+([ADR-0029](../docs/architecture/0029-no-kind-holds-one-harness.md)): a supervisor doesn't send it, and a platform
+ignores it from an older one.
+
+Until the platform adopts the field (cogitosystems/cogito2#262) it ignores it, as a reader ignores what it doesn't know,
+and the names decide.
 
 ## `POST /supervisors/{id}/heartbeat`
 

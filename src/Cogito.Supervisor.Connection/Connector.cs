@@ -22,7 +22,4 @@ public sealed record Connector(string Routes, string IdentityKeyName)
 
     /// <summary>Whether the provider is bound to its machine, reported with <see cref="Provider"/> (ADR-0012).</summary>
     public bool MachineBound { get; init; }
-
-    /// <summary>Whether an environment of the provider's kind holds one harness, reported with <see cref="Provider"/> (ADR-0012).</summary>
-    public bool HoldsOneHarness { get; init; }
 }

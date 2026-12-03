@@ -13,8 +13,8 @@ public enum CatalogueOutcome
     // the supervisor is refused (403), as at every signed request
     Refused,
 
-    // a machine-bound environment it declared is another supervisor's machine (409 machine-taken or too-many-harnesses):
-    // its configuration names another key
+    // a machine-bound environment it declared is another supervisor's machine (409 machine-taken): its configuration
+    // names another key
     MachineTaken,
 
     // the catalogue was invalid (400), or the signature, the clock or the request was refused
@@ -65,7 +65,7 @@ public sealed partial class ConnectionClient
             return response.StatusCode switch
             {
                 HttpStatusCode.Forbidden => new CatalogueResult(CatalogueOutcome.Refused, detail),
-                HttpStatusCode.Conflict when type is MachineTakenProblemType or TooManyHarnessesProblemType => new CatalogueResult(CatalogueOutcome.MachineTaken, detail),
+                HttpStatusCode.Conflict when type is MachineTakenProblemType => new CatalogueResult(CatalogueOutcome.MachineTaken, detail),
                 HttpStatusCode.Conflict or HttpStatusCode.NotFound or >= HttpStatusCode.InternalServerError => new CatalogueResult(CatalogueOutcome.Unreachable, detail),
                 _ => new CatalogueResult(CatalogueOutcome.Invalid, detail),
             };
