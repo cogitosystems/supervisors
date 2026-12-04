@@ -17,6 +17,10 @@ public enum CatalogueOutcome
     // names another key
     MachineTaken,
 
+    // the environment holds another behaviour for its kind (409 kind, ADR-0012): the variant reports machine_bound
+    // otherwise than the supervisor that created it
+    WrongKind,
+
     // the catalogue was invalid (400), or the signature, the clock or the request was refused
     Invalid,
 
@@ -66,6 +70,7 @@ public sealed partial class ConnectionClient
             {
                 HttpStatusCode.Forbidden => new CatalogueResult(CatalogueOutcome.Refused, detail),
                 HttpStatusCode.Conflict when type is MachineTakenProblemType => new CatalogueResult(CatalogueOutcome.MachineTaken, detail),
+                HttpStatusCode.Conflict when type is KindProblemType => new CatalogueResult(CatalogueOutcome.WrongKind, detail),
                 HttpStatusCode.Conflict or HttpStatusCode.NotFound or >= HttpStatusCode.InternalServerError => new CatalogueResult(CatalogueOutcome.Unreachable, detail),
                 _ => new CatalogueResult(CatalogueOutcome.Invalid, detail),
             };

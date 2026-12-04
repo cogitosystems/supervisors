@@ -19,6 +19,46 @@ public sealed class RefusalTests : EndToEndTest
         await Assert.That(run.Said()).Contains(detail);
     }
 
+    // Feature 0016: a catalogue refused for its kind's behaviour is final for that catalogue, and the supervisor carries on.
+    [Test]
+    public async Task RefusedAtItsCatalogueForItsKindItSaysWhyOnceAndKeepsRunning()
+    {
+        const string detail = "Environment echo was created by a supervisor that reports machine_bound true; this one reports false.";
+        this.Platform.RefuseCatalogue(HttpStatusCode.Conflict, "urn:cogito2:supervisor:kind", detail);
+
+        var run = this.Start();
+
+        await this.EventuallyAsync(() => this.SupervisorSent("catalogue").Count > 0, "the supervisor's catalogue");
+        var refused = DateTimeOffset.UtcNow;
+        await this.EventuallyAsync(() => this.Logged().Contains(detail, StringComparison.Ordinal), "the refusal's detail logged");
+
+        // it keeps beating, and neither sends the catalogue nor says why again
+        await this.BeatsAsync(refused + Heartbeat * 3);
+        await Assert.That(run.HasExited).IsFalse().Because(run.Said());
+        await Assert.That(this.SupervisorSent("catalogue").Count).IsEqualTo(1).Because(run.Said());
+        var logged = this.Logged();
+        await Assert.That(logged.Split('\n').Count(line => line.Contains(detail, StringComparison.Ordinal))).IsEqualTo(1).Because(logged);
+        await Assert.That(logged).Contains($"[ERR] Supervisor {this.Platform.Supervisor.Id}'s catalogue was refused for its kind: {detail}");
+        await Assert.That(await run.StopAsync()).IsEqualTo(0).Because(run.Said());
+    }
+
+    // what the supervisor logged: its log files, in its data folder, as they are now
+    private string Logged()
+    {
+        var logs = Path.Join(this.Data, "logs");
+        if (!Directory.Exists(logs))
+        {
+            return string.Empty;
+        }
+
+        return string.Concat(Directory.GetFiles(logs).Order(StringComparer.Ordinal).Select(file =>
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }));
+    }
+
     [Test]
     public async Task WithoutItsHarnessesFolderItExitsOneAndSaysSo()
     {

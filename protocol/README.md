@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.2
+# The supervisor protocol, version 1.3
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -64,7 +64,10 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.2`.** Nothing in a request names a version. `1.2` removed enrolment's optional
+- **This document is version `1.3`.** Nothing in a request names a version. `1.3` added `urn:cogito2:supervisor:kind`
+  to a catalogue's `409` answers ([refusals.md](refusals.md)): a catalogue declaring an environment whose kind holds
+  another `machine_bound` is logged and not sent again until it changes. The platform already sent it; an older
+  supervisor reads it as any other `409`. `1.2` removed enrolment's optional
   `holds_one_harness` and the problem type `urn:cogito2:supervisor:too-many-harnesses`
   ([ADR-0029](../docs/architecture/0029-no-kind-holds-one-harness.md)): an exception to the rule below, taken outright
   because nothing had adopted them, and harmless on the wire (a platform ignores the absent field; a supervisor treats

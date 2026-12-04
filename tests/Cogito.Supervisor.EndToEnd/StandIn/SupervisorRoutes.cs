@@ -21,12 +21,18 @@ public sealed partial class StandInPlatform
 
     private Answer? EnrolmentRefusal { get; set; }
 
+    private Answer? CatalogueRefusal { get; set; }
+
     /// <summary>A new connection key for its supervisor, as its owner is shown one when it is added.</summary>
     public string IssueSupervisorKey() => this.Supervisor.IssueKey(this.Address);
 
     /// <summary>Refuses every enrolment of its supervisor from now on, with a problem (refusals.md).</summary>
     public void RefuseEnrolment(HttpStatusCode status, string type, string detail) =>
         this.EnrolmentRefusal = new Answer(status, Problem(status, type, detail), Problem: true);
+
+    /// <summary>Refuses every catalogue of its supervisor from now on, with a problem (refusals.md).</summary>
+    public void RefuseCatalogue(HttpStatusCode status, string type, string detail) =>
+        this.CatalogueRefusal = new Answer(status, Problem(status, type, detail), Problem: true);
 
     /// <summary>
     /// Assigns <paramref name="harness"/> to its supervisor at a new epoch, replacing any live assignment of it, and says
@@ -54,6 +60,7 @@ public sealed partial class StandInPlatform
                 ?? this.ReleaseConnectionKey(harness!, body),
             "catalogue" => this.Verified(node, route, Purposes.Catalogue, request, body)
                 ?? this.Checked(node, route, "catalogue", body)
+                ?? this.CatalogueRefusal
                 ?? new Answer(HttpStatusCode.NoContent),
             "preflight" => this.Verified(node, route, Purposes.Preflight, request, body)
                 ?? this.Checked(node, route, "preflight-report", body)

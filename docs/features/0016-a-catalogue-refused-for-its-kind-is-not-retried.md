@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #16   |
 | ADRs   | ADR-0011, ADR-0012, ADR-0029 (no new ADR: see *Approach*) |
 

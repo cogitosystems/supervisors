@@ -5,7 +5,7 @@ using Cogito.Supervisor.Host.Tests.Fakes;
 using Cogito.Supervisor.Host.Tests.Preflight;
 using Cogito.Supervisor.Connection;
 using Cogito.Supervisor.Connection.Tests;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Host.Tests.Catalogue;
 
@@ -18,6 +18,8 @@ public sealed class CatalogueServiceTests : IAsyncDisposable
     private readonly FakePlatform platform = new("supervisors");
     private readonly IdentityKey identity = IdentityKey.Create();
     private readonly CatalogueSignal signal = new();
+    private readonly PreflightTests.FakeProvider provider = new();
+    private readonly RecordingLogger logger = new();
     private readonly ConnectionClient client;
     private readonly string folder = Path.Combine(Path.GetTempPath(), "cogito-supervisor-" + Guid.NewGuid().ToString("N"));
     private CatalogueService? service;
@@ -80,6 +82,44 @@ public sealed class CatalogueServiceTests : IAsyncDisposable
         await Assert.That(this.platform.Catalogues.Single().GetProperty("environments")[0].GetProperty("key").GetString()).IsEqualTo("pi-2");
     }
 
+    // Feature 0016, R2: a catalogue refused for its kind's behaviour (ADR-0012) is final until what it composes changes.
+    [Test]
+    public async Task ACatalogueRefusedForItsKindIsLoggedAndNotSentAgain()
+    {
+        const string detail = "Environment 'pi-2' is machine-bound, and this supervisor reports that it is not.";
+        var requests = 0;
+        var refusing = true;
+        this.platform.CatalogueRefusal = () =>
+        {
+            Interlocked.Increment(ref requests);
+            return Volatile.Read(ref refusing)
+                ? FakePlatform.Problem(HttpStatusCode.Conflict, ConnectionClient.KindProblemType, detail)
+                : null;
+        };
+        var time = new WatchedTime(DateTimeOffset.UtcNow);
+        await this.StartAsync(new CatalogueOptions([new ConfiguredEnvironment("pi-2", null, null, [])]), time);
+        await Waits.UntilAsync(() => time.Made(PreflightTimings.DefaultEvery) >= 1, "the service waiting");
+
+        // several preflight runs ask it to compare; an unchanged catalogue is neither sent nor logged again
+        for (var run = 2; run <= 4; run++)
+        {
+            this.signal.Request();
+            await Waits.UntilAsync(() => time.Made(PreflightTimings.DefaultEvery) >= run, "the service waiting again");
+        }
+
+        await Assert.That(Volatile.Read(ref requests)).IsEqualTo(1);
+        await Assert.That(this.logger.Errors).IsEquivalentTo([$"Supervisor {NodeId}'s catalogue was refused for its kind: {detail}"]);
+
+        // what it composes changes: the new catalogue is sent
+        Volatile.Write(ref refusing, false);
+        this.provider.TypeName = "Renamed";
+        this.signal.Request();
+        await Waits.UntilAsync(() => this.platform.Catalogues.Count == 1, "the changed catalogue taken");
+
+        await Assert.That(Volatile.Read(ref requests)).IsEqualTo(2);
+        await Assert.That(this.logger.Errors.Count).IsEqualTo(1);
+    }
+
     // Scenario: A misconfigured catalogue stops the supervisor.
     [Test]
     public async Task AMachineBoundSupervisorConfiguredWithAListOfEnvironmentsExitsWithTwo()
@@ -97,14 +137,43 @@ public sealed class CatalogueServiceTests : IAsyncDisposable
     private async Task StartAsync(CatalogueOptions configured, TimeProvider? time = null)
     {
         this.service = new CatalogueService(
-            new CatalogueSource(new PreflightTests.FakeProvider(), configured),
+            new CatalogueSource(this.provider, configured),
             this.client,
             Microsoft.Extensions.Options.Options.Create(new ConnectionOptions { NodeId = NodeId, PlatformBaseUrl = "http://platform.test/" }),
             this.signal,
             new PreflightTimings(PreflightTimings.DefaultEvery),
             time ?? TimeProvider.System,
-            NullLogger<CatalogueService>.Instance);
+            this.logger);
 
         await this.service.StartAsync(CancellationToken.None);
+    }
+
+    private sealed class RecordingLogger : ILogger<CatalogueService>
+    {
+        private readonly List<(LogLevel Level, string Message)> entries = [];
+
+        public List<string> Errors
+        {
+            get
+            {
+                lock (this.entries)
+                {
+                    return [.. this.entries.Where(entry => entry.Level == LogLevel.Error).Select(entry => entry.Message)];
+                }
+            }
+        }
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (this.entries)
+            {
+                this.entries.Add((logLevel, formatter(state, exception)));
+            }
+        }
     }
 }

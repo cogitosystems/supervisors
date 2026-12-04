@@ -336,7 +336,10 @@ was made at for good; an assignment names the environment's key and the harness'
 
 **A second machine of one account names its own key**: two machine-bound supervisors of an account declaring the same
 key are one machine, and the second is refused (`409` `urn:cogito2:supervisor:machine-taken`, logged as an error):
-set `Catalogue:Environment` (for example `pi-2`) and start it again. A machine that replaces one, with the same
+set `Catalogue:Environment` (for example `pi-2`) and start it again. A catalogue declaring an environment that a
+supervisor of kind `local` reporting another `machine_bound` created is refused the same way (`409`
+`urn:cogito2:supervisor:kind`, the platform's words logged as an error): it isn't sent again until it changes, and the
+supervisor keeps running. A machine that replaces one, with the same
 configuration, takes over its environment and harnesses once the old supervisor is deleted.
 
 ## Kind, and being refused

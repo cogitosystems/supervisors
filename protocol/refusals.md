@@ -29,16 +29,18 @@ A refused supervisor does one of two things, as it is started (`--on-refusal`, c
 - **`wait`**: it stays up, holds no event stream, takes no work, and asks again (beats) every hour; refused for good, it
   doesn't ask again and says so in its log once a day. The next accepted beat lets it carry on.
 
-### It can't join its environment: `409` at enrolment
+### It can't join its environment: `409` at enrolment or at its catalogue
 
 | `type` | Why | Exit |
 |---|---|---|
-| `urn:cogito2:supervisor:kind` | Its environment is of another kind; or, once the platform adopts ADR-0012, the same kind reported with another `machine_bound`. | `4` |
+| `urn:cogito2:supervisor:kind` | Its environment is of another kind; or the same kind reported with another `machine_bound` (ADR-0012). | `4` |
 | `urn:cogito2:supervisor:machine-taken` | Its environment is machine-bound, and another supervisor runs its machine. | `4` |
 
-Each carries `kind`, the environment's kind. `machine-taken` is also the answer of a
-[catalogue](catalogue-and-preflight.md) that declares such an environment; there the supervisor logs the `detail` and
-doesn't send that catalogue again. `1.1`'s `urn:cogito2:supervisor:too-many-harnesses` is gone (ADR-0029): no kind
+Each carries `kind`, the environment's kind. Both are also answers of a [catalogue](catalogue-and-preflight.md):
+`machine-taken` to one that declares such an environment, and `kind` to one that declares an environment created by a
+supervisor of the same kind that reported another `machine_bound`, which saves nothing. At its catalogue the supervisor
+doesn't exit: it logs the `detail` at Error and doesn't send that catalogue again until it changes. The exit code is for
+an enrolment. `1.1`'s `urn:cogito2:supervisor:too-many-harnesses` is gone (ADR-0029): no kind
 holds one harness, and how many harnesses an environment takes is its `Capacity`, which its owner sets on the platform. A
 `409` of a type a supervisor doesn't know is any other `409`.
 
@@ -73,7 +75,7 @@ What a supervisor process ends with, so that a service manager, or a person, kno
 | `1` | An argument, or a provider's option, isn't one it takes. | No: fix the command line. |
 | `2` | It can't open its store: no key from its key source, or a key that doesn't open the store; or its `Catalogue` configuration isn't one it can declare. | No: fix its configuration or key source. |
 | `3` | Refused until allowed: disabled, tenant not enabled, account removed or suspended. | Once it's let back in. |
-| `4` | It can't join its environment: another kind, another supervisor's machine, too many harnesses. | No: move it to another environment, or change what's there. |
+| `4` | It can't join its environment: another kind, another `machine_bound` for its kind, another supervisor's machine. | No: move it to another environment, or change what's there. |
 | `5` | Refused for good: deleted. | Never. |
 
 Setup, which a supervisor runs on a harness's machine, has exit codes of its own, passing the gateway's `3` to `5`

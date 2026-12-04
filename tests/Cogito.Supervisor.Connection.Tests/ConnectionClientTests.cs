@@ -106,18 +106,43 @@ public sealed class ConnectionClientTests
         await Assert.That(answer.Detail).IsEqualTo("Add this supervisor to a new environment.");
     }
 
-    // ADR-0029: a catalogue refused as another supervisor's machine is MachineTaken; a 409 of a type the supervisor does
-    // not know, such as the too-many-harnesses an older platform may still send, is any other conflict: not enrolled yet.
+    // ADR-0029: a catalogue refused as another supervisor's machine is MachineTaken; feature 0016: one refused for its
+    // kind's behaviour (ADR-0012) is WrongKind; both carry the platform's detail. A 409 of a type the supervisor does not
+    // know, such as the too-many-harnesses an older platform may still send, or of none, is any other conflict: not
+    // enrolled yet.
     [Test]
-    [Arguments(ConnectionClient.MachineTakenProblemType, CatalogueOutcome.MachineTaken)]
-    [Arguments("urn:cogito2:supervisor:too-many-harnesses", CatalogueOutcome.Unreachable)]
-    public async Task ACatalogueRefusedWithAConflictIsMachineTakenOnlyForThatType(string type, CatalogueOutcome outcome)
+    [Arguments(ConnectionClient.MachineTakenProblemType, CatalogueOutcome.MachineTaken, "the platform's detail")]
+    [Arguments(ConnectionClient.KindProblemType, CatalogueOutcome.WrongKind, "the platform's detail")]
+    [Arguments("urn:cogito2:supervisor:too-many-harnesses", CatalogueOutcome.Unreachable, "the platform's detail")]
+    public async Task ACatalogueRefusedWithAConflictIsFinalOnlyForItsTypes(string type, CatalogueOutcome outcome, string detail)
     {
         var client = ClientOver(new RecordingHandler(_ => RecordingHandler.Problem(HttpStatusCode.Conflict, type, "the platform's detail")), Connector.Supervisor);
 
         var result = await client.ReportCatalogueAsync(NodeId, new CatalogueBody([]), CancellationToken.None);
 
         await Assert.That(result.Outcome).IsEqualTo(outcome);
+        await Assert.That(result.Detail).IsEqualTo(detail);
+    }
+
+    [Test]
+    public async Task ACatalogueRefusedForItsKindWithNoDetailIsWrongKindWithNone()
+    {
+        var client = ClientOver(new RecordingHandler(_ => RecordingHandler.Problem(HttpStatusCode.Conflict, ConnectionClient.KindProblemType)), Connector.Supervisor);
+
+        var result = await client.ReportCatalogueAsync(NodeId, new CatalogueBody([]), CancellationToken.None);
+
+        await Assert.That(result.Outcome).IsEqualTo(CatalogueOutcome.WrongKind);
+        await Assert.That(result.Detail).IsNull();
+    }
+
+    [Test]
+    public async Task ACatalogueConflictWithNoProblemTypeIsStillNotEnrolledYet()
+    {
+        var client = ClientOver(new RecordingHandler(_ => HttpStatusCode.Conflict), Connector.Supervisor);
+
+        var result = await client.ReportCatalogueAsync(NodeId, new CatalogueBody([]), CancellationToken.None);
+
+        await Assert.That(result.Outcome).IsEqualTo(CatalogueOutcome.Unreachable);
     }
 
     // A conflict that says nothing of kinds is the one it has always been: already enrolled, or racing another call.
