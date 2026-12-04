@@ -1,0 +1,443 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using Azure;
+using Azure.Core;
+using Azure.Identity;
+using Azure.ResourceManager;
+using Azure.ResourceManager.Authorization;
+using Azure.ResourceManager.Compute;
+using Azure.ResourceManager.Compute.Models;
+using Azure.ResourceManager.Network;
+using Azure.ResourceManager.Network.Models;
+using Azure.ResourceManager.Resources;
+using Microsoft.Extensions.Logging;
+
+namespace Cogito.Supervisor.Providers.Azure;
+
+// IAzureCloud over Azure Resource Manager, as the supervisor's workload identity (DefaultAzureCredential), in the one
+// subscription and resource group it is given (ADR-0031). Whatever Azure refuses is a WorkFailedException carrying
+// Azure's code and message. Proven in a real subscription (feature 0009, Procedure A), not by unit tests.
+internal sealed class ArmAzureCloud : IAzureCloud
+{
+    // The one run command a VM ever has (smaller choice 4): replaced for each call and deleted after it.
+    public const string RunCommandName = "cogito-setup";
+
+    public const string AdminUser = "cogito";
+
+    public const int DiskGib = 64;
+
+    // ADR-0032: a network per region, one subnet.
+    public const string AddressSpace = "10.0.0.0/16";
+
+    public const string SubnetName = "harnesses";
+
+    public const string SubnetPrefix = "10.0.0.0/20";
+
+    public const string NetworkTag = "cogito-network";
+
+    // Ubuntu 24.04 LTS from Canonical (smaller choice 1), x64 or Arm64.
+    public const string ImagePublisher = "Canonical";
+
+    public const string ImageOffer = "ubuntu-24_04-lts";
+
+    public const string ImageSkuX64 = "server";
+
+    public const string ImageSkuArm64 = "server-arm64";
+
+    private static readonly string[] ManagementScope = ["https://management.azure.com/.default"];
+
+    private readonly TokenCredential credential;
+    private readonly ArmClient arm;
+    private readonly AzureOptions options;
+    private readonly ILogger logger;
+
+    public ArmAzureCloud(AzureOptions options, ILogger logger, TokenCredential? credential = null)
+    {
+        this.options = options;
+        this.logger = logger;
+        this.credential = credential ?? new DefaultAzureCredential();
+        this.arm = new ArmClient(this.credential, options.Subscription.ToString());
+    }
+
+    private SubscriptionResource Subscription =>
+        this.arm.GetSubscriptionResource(SubscriptionResource.CreateResourceIdentifier(this.options.Subscription.ToString()));
+
+    private ResourceGroupResource Group =>
+        this.arm.GetResourceGroupResource(ResourceGroupResource.CreateResourceIdentifier(this.options.Subscription.ToString(), this.options.ResourceGroup));
+
+    public Task AuthenticateAsync(CancellationToken ct) =>
+        AskAsync("issue the identity a token", async () =>
+        {
+            await this.credential.GetTokenAsync(new TokenRequestContext(ManagementScope), ct);
+            return 0;
+        });
+
+    // R3: Resource SKUs of the region, virtual machines not restricted for the subscription there, x64 or Arm64, booting
+    // the image's generation 2 (the Ubuntu images used are Gen2).
+    public Task<IReadOnlyList<ProviderType>> SizesAsync(string region, CancellationToken ct) =>
+        AskAsync($"list the VM sizes of {region}", async () =>
+        {
+            var sizes = new List<ProviderType>();
+            await foreach (var sku in this.Subscription.GetComputeResourceSkusAsync(filter: $"location eq '{region}'", cancellationToken: ct))
+            {
+                if (!string.Equals(sku.ResourceType, "virtualMachines", StringComparison.OrdinalIgnoreCase) || sku.Name is null)
+                {
+                    continue;
+                }
+
+                // a Location restriction is the subscription's: NotAvailableForSubscription, or the region's capacity
+                if (sku.Restrictions.Any(restriction => restriction.RestrictionsType == ComputeResourceSkuRestrictionsType.Location))
+                {
+                    continue;
+                }
+
+                var capabilities = sku.Capabilities.Where(capability => capability.Name is not null).GroupBy(capability => capability.Name!).ToDictionary(group => group.Key, group => group.First().Value);
+                var architecture = capabilities.GetValueOrDefault("CpuArchitectureType") switch
+                {
+                    "x64" => "x64",
+                    "Arm64" => "arm64",
+                    _ => null,
+                };
+                if (architecture is null
+                    || !(capabilities.GetValueOrDefault("HyperVGenerations")?.Contains("V2", StringComparison.OrdinalIgnoreCase) ?? false)
+                    || !int.TryParse(capabilities.GetValueOrDefault("vCPUs"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var vcpu)
+                    || !decimal.TryParse(capabilities.GetValueOrDefault("MemoryGB"), NumberStyles.Number, CultureInfo.InvariantCulture, out var memory))
+                {
+                    continue;
+                }
+
+                sizes.Add(new ProviderType(sku.Name, new SizeSpecification(vcpu, (int)(memory * 1024), DiskGib, null, architecture, "linux")));
+            }
+
+            return (IReadOnlyList<ProviderType>)[.. sizes.DistinctBy(size => size.Type, StringComparer.OrdinalIgnoreCase)];
+        });
+
+    public Task<bool> IsRegionAsync(string region, CancellationToken ct) =>
+        AskAsync($"list the subscription's regions", async () =>
+        {
+            await foreach (var location in this.Subscription.GetLocationsAsync(cancellationToken: ct))
+            {
+                if (string.Equals(location.Name, region, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        });
+
+    public Task<HarnessVm?> FindAsync(string name, CancellationToken ct) =>
+        AskAsync($"read {name}", async () =>
+        {
+            var found = await this.Group.GetVirtualMachines().GetIfExistsAsync(name, InstanceViewType.InstanceView, ct);
+            return found.HasValue && found.Value is { } vm ? Describe(vm.Data) : null;
+        });
+
+    // ADR-0032: cogito-<region>, made on the first deploy there and never deleted by the supervisor.
+    public Task EnsureNetworkAsync(string region, CancellationToken ct) =>
+        AskAsync($"make the network of {region}", async () =>
+        {
+            var name = NetworkName(region);
+            var networks = this.Group.GetVirtualNetworks();
+            if ((await networks.ExistsAsync(name, cancellationToken: ct)).Value)
+            {
+                return 0;
+            }
+
+            var network = new VirtualNetworkData { Location = new AzureLocation(region) };
+            network.AddressPrefixes.Add(AddressSpace);
+            network.Subnets.Add(new SubnetData { Name = SubnetName, AddressPrefix = SubnetPrefix });
+            network.Tags[NetworkTag] = region;
+            await networks.CreateOrUpdateAsync(WaitUntil.Completed, name, network, ct);
+            this.logger.LogInformation("Made the network {Network} in {Region}, in {Group}.", name, region, this.options.ResourceGroup);
+            return 0;
+        });
+
+    // R5: in one request, the VM with its Standard static IPv4 and NIC (both named as the VM) and its OS disk, each
+    // deleted with it; Ubuntu 24.04; the admin user's SSH key the public half of one made and discarded here; no network
+    // security group; the tags; the user data.
+    public Task<HarnessVm> CreateAsync(VmRequest request, CancellationToken ct) =>
+        AskAsync($"make {request.Name}", async () =>
+        {
+            var data = new VirtualMachineData(new AzureLocation(request.Region))
+            {
+                HardwareProfile = new VirtualMachineHardwareProfile { VmSize = new VirtualMachineSizeType(request.Size) },
+                StorageProfile = new VirtualMachineStorageProfile
+                {
+                    ImageReference = new ImageReference
+                    {
+                        Publisher = ImagePublisher,
+                        Offer = ImageOffer,
+                        Sku = request.Architecture == "arm64" ? ImageSkuArm64 : ImageSkuX64,
+                        Version = "latest",
+                    },
+                    OSDisk = new VirtualMachineOSDisk(DiskCreateOptionType.FromImage)
+                    {
+                        Name = request.Name,
+                        DiskSizeGB = DiskGib,
+                        ManagedDisk = new VirtualMachineManagedDisk { StorageAccountType = StorageAccountType.StandardSsdLrs },
+                        DeleteOption = DiskDeleteOptionType.Delete,
+                    },
+                },
+                OSProfile = new VirtualMachineOSProfile
+                {
+                    ComputerName = request.Name,
+                    AdminUsername = AdminUser,
+                    LinuxConfiguration = new LinuxConfiguration
+                    {
+                        IsPasswordAuthenticationDisabled = true,
+                        ProvisionVmAgent = true,
+                        SshPublicKeys = { new SshPublicKeyConfiguration { Path = $"/home/{AdminUser}/.ssh/authorized_keys", KeyData = ThrowawayKey() } },
+                    },
+                },
+                NetworkProfile = new VirtualMachineNetworkProfile
+                {
+                    NetworkApiVersion = NetworkApiVersion.v2022_11_01,
+                    NetworkInterfaceConfigurations =
+                    {
+                        new VirtualMachineNetworkInterfaceConfiguration(request.Name)
+                        {
+                            Primary = true,
+                            DeleteOption = ComputeDeleteOption.Delete,
+                            IPConfigurations =
+                            {
+                                new VirtualMachineNetworkInterfaceIPConfiguration(request.Name)
+                                {
+                                    Primary = true,
+                                    SubnetId = SubnetResource.CreateResourceIdentifier(
+                                        this.options.Subscription.ToString(), this.options.ResourceGroup, NetworkName(request.Region), SubnetName),
+                                    PublicIPAddressConfiguration = new VirtualMachinePublicIPAddressConfiguration(request.Name)
+                                    {
+                                        Sku = new ComputePublicIPAddressSku { Name = ComputePublicIPAddressSkuName.Standard, Tier = ComputePublicIPAddressSkuTier.Regional },
+                                        PublicIPAllocationMethod = PublicIPAllocationMethod.Static,
+                                        PublicIPAddressVersion = IPVersion.IPv4,
+                                        DeleteOption = ComputeDeleteOption.Delete,
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                UserData = Convert.ToBase64String(Encoding.UTF8.GetBytes(request.UserData)),
+            };
+            data.Tags[AzureProvider.HarnessTag] = request.Harness;
+            data.Tags[AzureProvider.EnvironmentTag] = request.Region;
+
+            var made = await this.Group.GetVirtualMachines().CreateOrUpdateAsync(WaitUntil.Completed, request.Name, data, cancellationToken: ct);
+            return Describe(made.Value.Data) with { Power = VmPower.Running };
+        });
+
+    public Task StartAsync(string name, CancellationToken ct) =>
+        AskAsync($"start {name}", async () =>
+        {
+            await (await this.VmAsync(name, ct)).PowerOnAsync(WaitUntil.Completed, ct);
+            return 0;
+        });
+
+    public Task DeallocateAsync(string name, CancellationToken ct) =>
+        AskAsync($"deallocate {name}", async () =>
+        {
+            await (await this.VmAsync(name, ct)).DeallocateAsync(WaitUntil.Completed, cancellationToken: ct);
+            return 0;
+        });
+
+    // R12: its disk, NIC and address go with it (deleteOption Delete, R5).
+    public Task DeleteAsync(string name, CancellationToken ct) =>
+        AskAsync($"delete {name}", async () =>
+        {
+            var found = await this.Group.GetVirtualMachines().GetIfExistsAsync(name, cancellationToken: ct);
+            if (found.HasValue && found.Value is { } vm)
+            {
+                await vm.DeleteAsync(WaitUntil.Completed, cancellationToken: ct);
+            }
+
+            return 0;
+        });
+
+    // R7: the instance view's VM agent reports Ready.
+    public Task<bool> AgentReadyAsync(string name, CancellationToken ct) =>
+        AskAsync($"read {name}'s agent", async () =>
+        {
+            var view = (await (await this.VmAsync(name, ct)).InstanceViewAsync(ct)).Value;
+            return view.VmAgent?.Statuses.Any(status => string.Equals(status.DisplayStatus, "Ready", StringComparison.OrdinalIgnoreCase)) ?? false;
+        });
+
+    // R8, smaller choice 4: the run command cogito-setup put on the VM synchronously (asyncExecution false), its script's
+    // parameters its environment, run as root (Run Command's default on Linux, runAsUser unset), its instance view read
+    // for the exit code and output, and deleted after, whatever happened, so no protected parameter outlives its run.
+    public async Task<RunResult> RunAsync(
+        string name,
+        string script,
+        IReadOnlyDictionary<string, string> parameters,
+        IReadOnlyDictionary<string, string> protectedParameters,
+        TimeSpan timeout,
+        CancellationToken ct)
+    {
+        var vm = await AskAsync($"read {name}", () => this.VmAsync(name, ct));
+        var commands = vm.GetVirtualMachineRunCommands();
+        var data = new VirtualMachineRunCommandData(vm.Data.Location)
+        {
+            Source = new VirtualMachineRunCommandScriptSource { Script = script },
+            AsyncExecution = false,
+            TimeoutInSeconds = (int)Math.Ceiling(timeout.TotalSeconds),
+            TreatFailureAsDeploymentFailure = false,
+        };
+        foreach (var (key, value) in parameters)
+        {
+            data.Parameters.Add(new RunCommandInputParameter(key, value));
+        }
+
+        foreach (var (key, value) in protectedParameters)
+        {
+            data.ProtectedParameters.Add(new RunCommandInputParameter(key, value));
+        }
+
+        // the run's own timeout, and a margin for Azure to report it
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(timeout + TimeSpan.FromMinutes(5));
+        try
+        {
+            return await AskAsync($"run a command on {name}", async () =>
+            {
+                try
+                {
+                    await commands.CreateOrUpdateAsync(WaitUntil.Completed, RunCommandName, data, limit.Token);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    return new RunResult(-1, string.Empty, TimedOut: true);
+                }
+
+                var view = (await commands.GetAsync(RunCommandName, "instanceView", limit.Token)).Value.Data.InstanceView;
+                if (view is null)
+                {
+                    throw new WorkFailedException($"Azure gave no result for the run command on {name}.");
+                }
+
+                var output = string.Join('\n', new[] { view.Output, view.Error }.Where(text => !string.IsNullOrEmpty(text)));
+                return view.ExecutionState == ExecutionState.TimedOut
+                    ? new RunResult(view.ExitCode ?? -1, output, TimedOut: true)
+                    : new RunResult(view.ExitCode ?? -1, output, TimedOut: false);
+            });
+        }
+        finally
+        {
+            await this.DeleteRunCommandAsync(commands, name);
+        }
+    }
+
+    // R13: the identity's permissions on the group, each action allowed by an Actions pattern of a permission and not
+    // excluded by that permission's NotActions.
+    public Task<IReadOnlyList<string>> MissingPermissionsAsync(IReadOnlyList<string> actions, CancellationToken ct) =>
+        AskAsync($"read the identity's permissions on {this.options.ResourceGroup}", async () =>
+        {
+            var permissions = new List<(IList<string> Actions, IList<string> NotActions)>();
+            await foreach (var permission in this.Group.GetAzurePermissionsForResourceGroupsAsync(ct))
+            {
+                permissions.Add((permission.Actions, permission.NotActions));
+            }
+
+            return (IReadOnlyList<string>)[
+                .. actions.Where(action => !permissions.Any(permission =>
+                    permission.Actions.Any(allowed => Matches(allowed, action)) && !permission.NotActions.Any(denied => Matches(denied, action)))),
+            ];
+        });
+
+    // An action pattern as Azure RBAC reads it: case-insensitive, '*' any run of characters.
+    public static bool Matches(string pattern, string action)
+    {
+        var regex = "^" + string.Join(".*", pattern.Split('*').Select(System.Text.RegularExpressions.Regex.Escape)) + "$";
+        return System.Text.RegularExpressions.Regex.IsMatch(action, regex, System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    }
+
+    // The OpenSSH public key of an RSA key made here and discarded: Azure requires a key for a Linux VM's admin user, and
+    // nothing ever signs in with it (ADR-0030).
+    public static string ThrowawayKey()
+    {
+        using var rsa = RSA.Create(3072);
+        var key = rsa.ExportParameters(includePrivateParameters: false);
+        using var blob = new MemoryStream();
+        Write(blob, Encoding.ASCII.GetBytes("ssh-rsa"));
+        Write(blob, Positive(key.Exponent!));
+        Write(blob, Positive(key.Modulus!));
+        return $"ssh-rsa {Convert.ToBase64String(blob.ToArray())} cogito-throwaway";
+
+        static void Write(Stream stream, byte[] value)
+        {
+            Span<byte> length = stackalloc byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(length, value.Length);
+            stream.Write(length);
+            stream.Write(value);
+        }
+
+        // an mpint: a leading zero when the high bit is set, so it reads as positive
+        static byte[] Positive(byte[] value) => (value[0] & 0x80) != 0 ? [0, .. value] : value;
+    }
+
+    private static string NetworkName(string region) => $"cogito-{region}";
+
+    private static HarnessVm Describe(VirtualMachineData data)
+    {
+        var statuses = data.InstanceView?.Statuses.Select(status => status.Code).Where(code => code is not null).ToList() ?? [];
+        var power = statuses.FirstOrDefault(code => code!.StartsWith("PowerState/", StringComparison.OrdinalIgnoreCase)) switch
+        {
+            "PowerState/running" => VmPower.Running,
+            "PowerState/starting" => VmPower.Starting,
+            "PowerState/stopped" => VmPower.Stopped,
+            "PowerState/deallocated" => VmPower.Deallocated,
+            _ => VmPower.Other,
+        };
+
+        var sku = data.StorageProfile?.ImageReference?.Sku ?? string.Empty;
+        return new HarnessVm(
+            data.Name,
+            data.Tags.TryGetValue(AzureProvider.HarnessTag, out var harness) ? harness : null,
+            data.Location.Name,
+            data.HardwareProfile?.VmSize?.ToString() ?? string.Empty,
+            sku.Contains("arm64", StringComparison.OrdinalIgnoreCase) ? "arm64" : "x64",
+            power);
+    }
+
+    // What Azure refused, as the action's failure: its code and message.
+    private static async Task<T> AskAsync<T>(string doing, Func<Task<T>> call)
+    {
+        try
+        {
+            return await call();
+        }
+        catch (RequestFailedException exception)
+        {
+            throw new WorkFailedException($"Azure refused to {doing}: {exception.ErrorCode ?? exception.Status.ToString(CultureInfo.InvariantCulture)}: {FirstLine(exception.Message)}", exception);
+        }
+        catch (AuthenticationFailedException exception)
+        {
+            // CredentialUnavailableException too: no identity was found at all
+            throw new WorkFailedException($"The identity could not {doing}: {FirstLine(exception.Message)}", exception);
+        }
+    }
+
+    private static async Task AskAsync(string doing, Func<Task<int>> call) => await AskAsync<int>(doing, call);
+
+    private static string FirstLine(string message) => message.Split('\n', 2)[0].Trim();
+
+    private async Task<VirtualMachineResource> VmAsync(string name, CancellationToken ct) =>
+        (await this.Group.GetVirtualMachines().GetAsync(name, cancellationToken: ct)).Value;
+
+    private async Task DeleteRunCommandAsync(VirtualMachineRunCommandCollection commands, string name)
+    {
+        try
+        {
+            var found = await commands.GetIfExistsAsync(RunCommandName, cancellationToken: CancellationToken.None);
+            if (found.HasValue && found.Value is { } command)
+            {
+                await command.DeleteAsync(WaitUntil.Completed, CancellationToken.None);
+            }
+        }
+        catch (RequestFailedException exception)
+        {
+            // the next call replaces it, and deletes it after
+            this.logger.LogWarning("The run command {RunCommand} on {Vm} was not deleted: {Message}", RunCommandName, name, FirstLine(exception.Message));
+        }
+    }
+}

@@ -63,5 +63,17 @@ public sealed class AzureRegistrationTests
         await Assert.That(refused.Message).Contains(message);
     }
 
+    // Building it asks Azure nothing: check builds it before anything is checked.
+    [Test]
+    public async Task ItBuildsTheProviderWithoutAskingAzure()
+    {
+        var configuration = Configuration(Valid);
+        var catalogue = CatalogueOptions.Read(configuration, machineBound: false);
+
+        var provider = AzureRegistration.Instance.Create(new ProviderContext(configuration, Path.GetTempPath(), new ListLogger(), catalogue));
+
+        await Assert.That(provider.Kind).IsEqualTo("azure");
+    }
+
     private static IConfiguration Configuration(Dictionary<string, string?> settings) => new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
 }

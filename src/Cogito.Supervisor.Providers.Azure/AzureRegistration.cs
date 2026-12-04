@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Providers.Azure;
 
@@ -44,6 +45,8 @@ public sealed class AzureRegistration : ProviderRegistration
     public override IHarnessProvider Create(ProviderContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        throw new NotSupportedException("The azure provider is not built yet.");
+        var options = AzureOptions.Read(context.Configuration);
+        var cloud = new ArmAzureCloud(options, context.Loggers.CreateLogger<ArmAzureCloud>());
+        return new AzureProvider(cloud, context, options, new AzureSizes(cloud, TimeProvider.System), context.Loggers.CreateLogger<AzureProvider>());
     }
 }
