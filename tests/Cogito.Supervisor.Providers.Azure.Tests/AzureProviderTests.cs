@@ -1,0 +1,509 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Cogito.Supervisor.Providers.Azure.Tests;
+
+/// <summary>
+/// The azure provider's actions (R4 to R7, R10 to R12) against a fake Azure whose VMs run a fake Setup: a VM per harness,
+/// found by name and acted on only when tagged as the harness's, made with its network, started before Setup runs and
+/// deallocated when its harness is left stopped, and deleted to remove it.
+/// </summary>
+public sealed class AzureProviderTests
+{
+    private static readonly AzureOptions Options = new(Guid.Parse("00000000-0000-0000-0000-000000000001"), "harnesses");
+
+    private static readonly CatalogueOptions Catalogue = new(
+    [
+        new ConfiguredEnvironment(
+            "westeurope",
+            null,
+            null,
+            [
+                new ConfiguredSize("small", null, null, "Standard_B2s", false),
+                new ConfiguredSize("large", null, null, "Standard_D4s_v5", true),
+                new ConfiguredSize("arm", null, null, "Standard_D2ps_v5", false),
+                new ConfiguredSize("gone", null, null, "Standard_Retired", false),
+            ]),
+    ]);
+
+    private readonly FakeAzureCloud cloud = new();
+    private readonly FakeVms vms = new();
+    private readonly ListLogger logger = new();
+    private readonly FakeTimeProvider time = new();
+
+    public AzureProviderTests()
+    {
+        this.cloud.Runner = this.vms.Run;
+        this.cloud.Sizes["westeurope"] =
+        [
+            new ProviderType("Standard_B2s", new SizeSpecification(2, 4096, 64, null, "x64", "linux")),
+            new ProviderType("Standard_D4s_v5", new SizeSpecification(4, 16384, 64, null, "x64", "linux")),
+            new ProviderType("Standard_D2ps_v5", new SizeSpecification(2, 8192, 64, null, "arm64", "linux")),
+        ];
+    }
+
+    private static string Vm => Assignments.Vm;
+
+    // Scenario: A first deploy makes the harness's VM and installs its gateway
+    [Test]
+    public async Task AFirstDeployMakesTheVmAndInstallsItsGateway()
+    {
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, version: "1.2.0", size: "small"));
+
+        await this.Provider().DeployAsync(work, CancellationToken.None);
+
+        await Assert.That(this.cloud.NetworksMade).IsEquivalentTo(["westeurope"]);
+        var made = this.cloud.Created.Single();
+        await Assert.That(made.Name).IsEqualTo(Vm);
+        await Assert.That(made.Harness).IsEqualTo(Assignments.Harness);
+        await Assert.That(made.Region).IsEqualTo("westeurope");
+        await Assert.That(made.Size).IsEqualTo("Standard_B2s");
+        await Assert.That(made.Architecture).IsEqualTo("x64");
+        await Assert.That(made.UserData).Contains(Assignments.Address("1.2.0", "linux-x64"));
+        await Assert.That(made.UserData).Contains(Assignments.Sha256("1.2.0", "linux-x64"));
+        await Assert.That(made.UserData).DoesNotContain(FakeWork.Key);
+
+        await Assert.That(work.Reports.Any(report => report.Phase == WorkPhases.Provisioning && report.Reference == $"{Vm} (westeurope, Standard_B2s)")).IsTrue();
+
+        // its agent and cloud-init first, then Setup's status, install and nothing more: install leaves it started
+        await Assert.That(this.cloud.Calls).Contains(nameof(IAzureCloud.AgentReadyAsync));
+        await Assert.That(this.Scripts()).IsEquivalentTo(
+            ["cloud-init", "status", "fetch", "install", "delete"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        var install = this.cloud.Runs.Single(run => run.ProtectedParameters.Count > 0);
+        await Assert.That(install.Parameters[RunCommandLauncher.ArgumentsParameter]).StartsWith("install --bundle ");
+        await Assert.That(install.ProtectedParameters).IsEquivalentTo(new Dictionary<string, string> { [RunCommandLauncher.InputParameter] = FakeWork.Key });
+        await Assert.That(this.cloud.Runs.SelectMany(run => run.Parameters.Values).Any(value => value.Contains(FakeWork.Key, StringComparison.Ordinal))).IsFalse();
+        await Assert.That(this.logger.Lines.Any(line => line.Contains(FakeWork.Key, StringComparison.Ordinal))).IsFalse();
+
+        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
+        await Assert.That(this.vms.Gateway(Vm)).IsEqualTo(new GatewayStatus("1.2.0", "cogito2", true, true));
+        await Assert.That(this.logger.Lines).Contains($"Information: Made {Vm} for harness {Assignments.Harness}: Standard_B2s in westeurope.");
+    }
+
+    [Test]
+    public async Task ADeployOfNoSizeMakesTheEnvironmentsDefault()
+    {
+        await this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, size: null)), CancellationToken.None);
+
+        await Assert.That(this.cloud.Created.Single().Size).IsEqualTo("Standard_D4s_v5");
+    }
+
+    [Test]
+    public async Task AnArmSizeIsMadeArm64WithItsBundle()
+    {
+        await this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, size: "arm")), CancellationToken.None);
+
+        var made = this.cloud.Created.Single();
+        await Assert.That(made.Architecture).IsEqualTo("arm64");
+        await Assert.That(made.UserData).Contains(Assignments.Address("1.2.0", "linux-arm64"));
+        await Assert.That(this.vms.Fetched).IsEquivalentTo([Assignments.Sha256("1.2.0", "linux-arm64")]);
+    }
+
+    [Test]
+    public async Task AReleaseWithNoBundleForTheSizeFailsBeforeAnythingIsMade()
+    {
+        var assignment = Assignments.Of(WorkAssignment.Deploy, size: "arm") with
+        {
+            Bundles = [new WorkBundle("linux-x64", Assignments.Address("1.2.0", "linux-x64"), Assignments.Sha256("1.2.0", "linux-x64"))],
+        };
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(new FakeWork(assignment), CancellationToken.None));
+
+        await Assert.That(failed!.Message).Contains("no bundle for linux-arm64");
+        await Assert.That(this.cloud.NetworksMade).IsEmpty();
+        await Assert.That(this.cloud.Created).IsEmpty();
+    }
+
+    // Scenario: A deploy given again finds the VM and does nothing new
+    [Test]
+    public async Task ADeployGivenAgainFindsTheVmAndDoesNothingNew()
+    {
+        this.cloud.Add(Assignments.Harness);
+        this.cloud.Networks.Add("westeurope");
+        this.vms.Gateways[Vm] = new GatewayStatus("1.2.0", "cogito2", true, true);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, version: "1.2.0"));
+
+        await this.Provider().DeployAsync(work, CancellationToken.None);
+
+        await Assert.That(this.cloud.Created).IsEmpty();
+        await Assert.That(work.KeysAsked).IsEqualTo(0);
+        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init", "status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(work.Reports.Single().Phase).IsEqualTo(WorkPhases.Started);
+    }
+
+    // Scenario: A deploy whose size is not in the catalogue fails
+    [Test]
+    public async Task ADeployWhoseSizeIsNotInTheCatalogueFailsAndMakesNothing()
+    {
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, size: "huge")), CancellationToken.None));
+
+        await Assert.That(failed!.Message).Contains("westeurope offers no size \"huge\"");
+        await Assert.That(this.cloud.NetworksMade).IsEmpty();
+        await Assert.That(this.cloud.Created).IsEmpty();
+    }
+
+    [Test]
+    public async Task ADeployOfASizeAzureNoLongerOffersFailsNamingItsType()
+    {
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, size: "gone")), CancellationToken.None));
+
+        await Assert.That(failed!.Message).Contains("Standard_Retired, which Azure doesn't offer");
+        await Assert.That(this.cloud.Created).IsEmpty();
+    }
+
+    [Test]
+    public async Task ADeployToAnEnvironmentTheCatalogueDoesNotDeclareFails()
+    {
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, environment: "northeurope")), CancellationToken.None));
+
+        await Assert.That(failed!.Message).Contains("no environment northeurope");
+        await Assert.That(this.cloud.Created).IsEmpty();
+    }
+
+    // Scenario: A VM of the harness's name that isn't tagged as its own is never touched
+    [Test]
+    [Arguments(WorkAssignment.Deploy, null)]
+    [Arguments(WorkAssignment.Update, null)]
+    [Arguments(WorkAssignment.Restart, null)]
+    [Arguments(WorkAssignment.Stop, null)]
+    [Arguments(WorkAssignment.Start, null)]
+    [Arguments(WorkAssignment.Remove, null)]
+    [Arguments(WorkAssignment.Remove, "0123456789abcdef0123456789abcdef")]
+    public async Task AVmOfTheHarnesssNameNotTaggedAsItsOwnIsNeverTouched(string action, string? tag)
+    {
+        this.cloud.Add(Assignments.Harness, tag: tag);
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Act(action, new FakeWork(Assignments.Of(action))));
+
+        await Assert.That(failed!.Message).IsEqualTo($"{Vm} in harnesses is not this harness's VM: nothing was done.");
+        await Assert.That(this.cloud.Calls).IsEquivalentTo([nameof(IAzureCloud.FindAsync)]);
+        await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Warning: {Vm} in harnesses is tagged", StringComparison.Ordinal))).IsTrue();
+    }
+
+    // Scenario: A bootstrap that failed on an empty VM is undone
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ABootstrapThatFailedOnAnEmptyVmIsUndone(bool launcherPlaced)
+    {
+        this.vms.Bootstrap = 1;
+        this.vms.LauncherPlaced = launcherPlaced;
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy)), CancellationToken.None));
+
+        await Assert.That(failed!.Message).Contains("the next attempt makes it again");
+        await Assert.That(this.cloud.Vms).IsEmpty();
+        await Assert.That(this.cloud.Calls).Contains(nameof(IAzureCloud.DeleteAsync));
+        await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Warning: {Vm}'s bootstrap failed", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(this.logger.Lines).Contains($"Information: Deleted {Vm} for harness {Assignments.Harness}: Standard_B2s in westeurope.");
+    }
+
+    [Test]
+    public async Task ABootstrapThatFailedWhereSomethingIsInstalledIsLoggedAndTheActionGoesOn()
+    {
+        this.cloud.Add(Assignments.Harness);
+        this.vms.Gateways[Vm] = new GatewayStatus("1.2.0", "cogito2", true, false);
+        this.vms.Bootstrap = 1;
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Start));
+
+        await this.Provider().StartAsync(work, CancellationToken.None);
+
+        await Assert.That(this.cloud.Vms.ContainsKey(Vm)).IsTrue();
+        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
+        await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Warning: {Vm}'s bootstrap failed", StringComparison.Ordinal) && line.Contains("going on", StringComparison.Ordinal))).IsTrue();
+    }
+
+    [Test]
+    public async Task AnAgentThatIsNeverReadyFailsTheActionAfterTenMinutes()
+    {
+        this.cloud.Add(Assignments.Harness);
+        this.cloud.AgentReady = false;
+
+        var acting = this.Provider().RestartAsync(new FakeWork(Assignments.Of(WorkAssignment.Restart)), CancellationToken.None);
+        while (!acting.IsCompleted)
+        {
+            var seen = this.cloud.Calls.Count;
+            this.time.Advance(AzureProvider.AgentPoll);
+            for (var spin = 0; spin < 1000 && !acting.IsCompleted && this.cloud.Calls.Count == seen; spin++)
+            {
+                await Task.Delay(1);
+            }
+        }
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => acting);
+        await Assert.That(failed!.Message).Contains("did not report ready within 10 minutes");
+        await Assert.That(this.cloud.Runs).IsEmpty();
+    }
+
+    // Scenario: Azure refuses the size for capacity or quota
+    [Test]
+    public async Task AzureRefusingTheSizeFailsTheDeployWithItsMessageLeavingOnlyTheNetwork()
+    {
+        this.cloud.CreateFailure = new WorkFailedException("Azure refused: SkuNotAvailable: The requested VM size Standard_B2s is currently not available in location 'westeurope'.");
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy)), CancellationToken.None));
+
+        await Assert.That(failed!.Message).Contains("SkuNotAvailable");
+        await Assert.That(this.cloud.Vms).IsEmpty();
+        await Assert.That(this.cloud.Networks).IsEquivalentTo(["westeurope"]);
+        await Assert.That(this.cloud.Runs).IsEmpty();
+    }
+
+    // Scenario: Stopping a harness deallocates its VM
+    [Test]
+    public async Task StoppingAHarnessDeallocatesItsVm()
+    {
+        this.cloud.Add(Assignments.Harness);
+        this.vms.Gateways[Vm] = new GatewayStatus("1.2.0", "cogito2", true, true);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Stop, run: "stopped"));
+
+        await this.Provider().StopAsync(work, CancellationToken.None);
+
+        await Assert.That(this.Scripts()).IsEquivalentTo(["status", "stop"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.cloud.Vms[Vm].Power).IsEqualTo(VmPower.Deallocated);
+        await Assert.That(this.cloud.Calls[^1]).IsEqualTo(nameof(IAzureCloud.DeallocateAsync));
+        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Stopped);
+        await Assert.That(this.logger.Lines).Contains($"Information: Deallocated {Vm} for harness {Assignments.Harness}: Standard_B2s in westeurope.");
+    }
+
+    // Scenario: Stopping a harness already deallocated changes nothing
+    [Test]
+    public async Task StoppingAHarnessAlreadyDeallocatedChangesNothing()
+    {
+        this.cloud.Add(Assignments.Harness, VmPower.Deallocated);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Stop, run: "stopped"));
+
+        await this.Provider().StopAsync(work, CancellationToken.None);
+
+        await Assert.That(this.cloud.Runs).IsEmpty();
+        await Assert.That(this.cloud.Calls).IsEquivalentTo([nameof(IAzureCloud.FindAsync)]);
+        await Assert.That(work.Reports.Single().Phase).IsEqualTo(WorkPhases.Stopped);
+    }
+
+    [Test]
+    public async Task StoppingAHarnessWhoseVmIsPoweredOffDeallocatesItWithoutSetup()
+    {
+        this.cloud.Add(Assignments.Harness, VmPower.Stopped);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Stop, run: "stopped"));
+
+        await this.Provider().StopAsync(work, CancellationToken.None);
+
+        await Assert.That(this.cloud.Runs).IsEmpty();
+        await Assert.That(this.cloud.Vms[Vm].Power).IsEqualTo(VmPower.Deallocated);
+        await Assert.That(work.Reports.Single().Phase).IsEqualTo(WorkPhases.Stopped);
+    }
+
+    // Scenario: Starting a harness starts its VM first
+    [Test]
+    public async Task StartingAHarnessStartsItsVmFirst()
+    {
+        this.cloud.Add(Assignments.Harness, VmPower.Deallocated);
+        this.vms.Gateways[Vm] = new GatewayStatus("1.2.0", "cogito2", true, false);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Start));
+
+        await this.Provider().StartAsync(work, CancellationToken.None);
+
+        var calls = this.cloud.Calls;
+        await Assert.That(calls.IndexOf(nameof(IAzureCloud.StartAsync))).IsLessThan(calls.IndexOf(nameof(IAzureCloud.AgentReadyAsync)));
+        await Assert.That(calls.IndexOf(nameof(IAzureCloud.AgentReadyAsync))).IsLessThan(calls.IndexOf(nameof(IAzureCloud.RunAsync)));
+        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init", "status", "start"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.vms.Gateway(Vm).Active).IsTrue();
+        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
+        await Assert.That(this.logger.Lines).Contains($"Information: Started {Vm} for harness {Assignments.Harness}: Standard_B2s in westeurope.");
+    }
+
+    // Scenario: Updating a disabled harness boots, upgrades and deallocates it
+    [Test]
+    public async Task UpdatingADisabledHarnessBootsUpgradesAndDeallocatesIt()
+    {
+        this.cloud.Add(Assignments.Harness, VmPower.Deallocated);
+        this.vms.Gateways[Vm] = new GatewayStatus("1.2.0", "cogito2", true, false);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Update, version: "1.3.0", run: "stopped"));
+
+        await this.Provider().UpdateAsync(work, CancellationToken.None);
+
+        await Assert.That(this.cloud.Calls.First(call => call is nameof(IAzureCloud.StartAsync) or nameof(IAzureCloud.RunAsync))).IsEqualTo(nameof(IAzureCloud.StartAsync));
+        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init", "status", "fetch", "upgrade", "delete", "stop"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.vms.Fetched).IsEquivalentTo([Assignments.Sha256("1.3.0", "linux-x64")]);
+        await Assert.That(this.vms.Deleted).IsEquivalentTo([Assignments.Sha256("1.3.0", "linux-x64")]);
+        await Assert.That(this.vms.Gateway(Vm)).IsEqualTo(new GatewayStatus("1.3.0", "cogito2", true, false));
+        await Assert.That(this.cloud.Calls[^1]).IsEqualTo(nameof(IAzureCloud.DeallocateAsync));
+        await Assert.That(this.cloud.Vms[Vm].Power).IsEqualTo(VmPower.Deallocated);
+        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Stopped);
+    }
+
+    [Test]
+    public async Task AFirstDeployOfADisabledHarnessLeavesItsVmDeallocated()
+    {
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, run: "stopped"));
+
+        await this.Provider().DeployAsync(work, CancellationToken.None);
+
+        await Assert.That(this.vms.Gateway(Vm)).IsEqualTo(new GatewayStatus("1.2.0", "cogito2", true, false));
+        await Assert.That(this.cloud.Vms[Vm].Power).IsEqualTo(VmPower.Deallocated);
+    }
+
+    [Test]
+    public async Task ARestartOfARunningVmRunsSetupsRestartAndLeavesItRunning()
+    {
+        this.cloud.Add(Assignments.Harness);
+        this.vms.Gateways[Vm] = new GatewayStatus("1.2.0", "cogito2", true, true);
+
+        await this.Provider().RestartAsync(new FakeWork(Assignments.Of(WorkAssignment.Restart)), CancellationToken.None);
+
+        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init", "status", "restart"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAzureCloud.StartAsync));
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAzureCloud.DeallocateAsync));
+    }
+
+    // Scenario: Removing a harness deletes its VM and everything made with it
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task RemovingAHarnessDeletesItsVmWhateverKeepDataSays(bool keepData)
+    {
+        this.cloud.Add(Assignments.Harness, VmPower.Deallocated);
+        this.cloud.Networks.Add("westeurope");
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Remove, keepData: keepData));
+
+        await this.Provider().RemoveAsync(work, CancellationToken.None);
+
+        await Assert.That(work.Reports.Select(report => report.Phase)).IsEquivalentTo([WorkPhases.Removing, WorkPhases.Gone], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.cloud.Calls).IsEquivalentTo([nameof(IAzureCloud.FindAsync), nameof(IAzureCloud.DeleteAsync)], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.cloud.Vms).IsEmpty();
+        await Assert.That(this.cloud.Networks).IsEquivalentTo(["westeurope"]);
+    }
+
+    // Scenario: Removing a harness with no VM is done
+    [Test]
+    public async Task RemovingAHarnessWithNoVmIsDone()
+    {
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Remove));
+
+        await this.Provider().RemoveAsync(work, CancellationToken.None);
+
+        await Assert.That(work.Reports.Single().Phase).IsEqualTo(WorkPhases.Gone);
+        await Assert.That(this.cloud.Calls).IsEquivalentTo([nameof(IAzureCloud.FindAsync)]);
+    }
+
+    // Scenario: An action on a harness with no VM fails
+    [Test]
+    [Arguments(WorkAssignment.Restart)]
+    [Arguments(WorkAssignment.Update)]
+    [Arguments(WorkAssignment.Stop)]
+    [Arguments(WorkAssignment.Start)]
+    public async Task AnActionOnAHarnessWithNoVmFails(string action)
+    {
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Act(action, new FakeWork(Assignments.Of(action))));
+
+        await Assert.That(failed!.Message).IsEqualTo($"There is no VM for harness {Assignments.Harness}: deploy it first.");
+        await Assert.That(this.cloud.Calls).IsEquivalentTo([nameof(IAzureCloud.FindAsync)]);
+    }
+
+    [Test]
+    public async Task AHarnessThatIsNotAGuidFailsBeforeAzureIsAsked()
+    {
+        await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, harness: "../etc")), CancellationToken.None));
+        await Assert.That(this.cloud.Calls).IsEmpty();
+    }
+
+    // R10: actions for different harnesses run at once.
+    [Test]
+    public async Task ActionsForDifferentHarnessesRunAtOnce()
+    {
+        var other = Guid.NewGuid().ToString("N");
+        var both = new TaskCompletionSource();
+        var waiting = 0;
+        this.cloud.Runner = run =>
+        {
+            if (run.Script == AzureProvider.ReadyScript && Interlocked.Increment(ref waiting) == 2)
+            {
+                both.SetResult();
+            }
+
+            if (run.Script == AzureProvider.ReadyScript)
+            {
+                // each waits until both are here: one action at a time would never get past this
+                both.Task.Wait(TimeSpan.FromSeconds(10));
+            }
+
+            return this.vms.Run(run);
+        };
+        this.cloud.Add(Assignments.Harness);
+        this.cloud.Add(other);
+        this.vms.Gateways[Vm] = new GatewayStatus("1.2.0", "cogito2", true, true);
+        this.vms.Gateways[$"harness-{other}"] = new GatewayStatus("1.2.0", "cogito2", true, true);
+
+        var provider = this.Provider();
+        var first = Task.Run(() => provider.RestartAsync(new FakeWork(Assignments.Of(WorkAssignment.Restart)), CancellationToken.None));
+        var second = Task.Run(() => provider.RestartAsync(new FakeWork(Assignments.Of(WorkAssignment.Restart, harness: other)), CancellationToken.None));
+        await Task.WhenAll(first, second);
+
+        await Assert.That(both.Task.IsCompletedSuccessfully).IsTrue();
+    }
+
+    [Test]
+    public async Task TheUserDataFetchesChecksAndPlacesSetupAndHoldsNoCredential()
+    {
+        var bundle = new WorkBundle("linux-x64", "https://releases.example/it's/echo.tar.gz", Assignments.Sha256("1.2.0", "linux-x64"));
+
+        var script = CloudInit.Render(bundle);
+
+        await Assert.That(script).StartsWith("#!/bin/sh\n");
+        await Assert.That(script).Contains("url='https://releases.example/it'\\''s/echo.tar.gz'");
+        await Assert.That(script).Contains($"sha256={bundle.Sha256}");
+        await Assert.That(script).Contains("curl -fsSL --retry 10");
+        await Assert.That(script).Contains("sha256sum -c");
+        await Assert.That(script).Contains("install -o root -g root -m 0755 \"$work/bundle/setup/Cogito2.Gateway.Setup\" /usr/local/sbin/cogito-gateway-setup");
+        await Assert.That(script).DoesNotContain("\r");
+    }
+
+    [Test]
+    public async Task ItsTypesAreAzuresSizesOfTheRegion()
+    {
+        var types = await this.Provider().TypesAsync("westeurope", CancellationToken.None);
+
+        await Assert.That(types.Select(type => type.Type)).IsEquivalentTo(["Standard_B2s", "Standard_D4s_v5", "Standard_D2ps_v5"]);
+    }
+
+    private IEnumerable<string> Scripts() =>
+        this.cloud.Runs.Select(run =>
+            run.Script == AzureProvider.ReadyScript ? "cloud-init"
+            : run.Script == VmBundles.Script ? run.Parameters[VmBundles.ActionParameter]
+            : run.Parameters[RunCommandLauncher.ArgumentsParameter].Split(' ')[0]);
+
+    private Task Act(string action, IWorkReporter work)
+    {
+        var provider = this.Provider();
+        return action switch
+        {
+            WorkAssignment.Deploy => provider.DeployAsync(work, CancellationToken.None),
+            WorkAssignment.Update => provider.UpdateAsync(work, CancellationToken.None),
+            WorkAssignment.Restart => provider.RestartAsync(work, CancellationToken.None),
+            WorkAssignment.Stop => provider.StopAsync(work, CancellationToken.None),
+            WorkAssignment.Start => provider.StartAsync(work, CancellationToken.None),
+            _ => provider.RemoveAsync(work, CancellationToken.None),
+        };
+    }
+
+    private AzureProvider Provider() =>
+        new(
+            this.cloud,
+            new ProviderContext(new ConfigurationBuilder().Build(), Path.GetTempPath(), this.logger, Catalogue),
+            Options,
+            new AzureSizes(this.cloud, this.time),
+            new Logger(this.logger),
+            this.time);
+
+    private sealed class Logger(ListLogger lines) : ILogger<AzureProvider>
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            lines.Log(logLevel, eventId, state, exception, formatter);
+    }
+}
