@@ -18,6 +18,7 @@ order they're refined in.
 | [0005](0005-the-supervisors-are-tested-end-to-end-without-cogito2s-source.md) | The supervisors are tested end to end without cogito2's source | Complete | [#5](https://github.com/cogitosystems/supervisors/issues/5) |
 | [0007](0007-supervisors-take-their-bundle-from-the-assignment.md) | Supervisors take their bundle from the assignment | Complete | [#7](https://github.com/cogitosystems/supervisors/issues/7) |
 | [0008](0008-a-public-supervisor-image-runs-unattended.md) | A public supervisor image runs unattended | Complete | [#8](https://github.com/cogitosystems/supervisors/issues/8) |
+| [0009](0009-the-azure-provider.md) | The azure provider | Ready | [#9](https://github.com/cogitosystems/supervisors/issues/9) |
 | [0012](0012-official-supervisors-are-released-by-the-releases-repository.md) | Official supervisors are released by the releases repository (with #14's label) | Complete | [#12](https://github.com/cogitosystems/supervisors/issues/12), [#14](https://github.com/cogitosystems/supervisors/issues/14) |
 | [0016](0016-a-catalogue-refused-for-its-kind-is-not-retried.md) | A catalogue refused for its kind's behaviour is not retried | Ready | [#16](https://github.com/cogitosystems/supervisors/issues/16) |
 | [0017](0017-a-fork-extends-the-supervisors-without-editing-their-files.md) | A fork extends the supervisors without editing their files | In Progress | [#17](https://github.com/cogitosystems/supervisors/issues/17) |

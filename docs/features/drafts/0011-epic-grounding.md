@@ -114,6 +114,8 @@ make. There is no #6.
 6. **#12** (releases to the download host), then **#13** (going public), which waits on #1.
 7. **#7**, here, once the code is.
 8. **#8**, after a problem-space pass.
+9. **#9**, refined 2026-12-04 ([feature 0009](../0009-the-azure-provider.md)): two implementation sessions; its operator-given
+   subnet split out as #28.
 
 ## Decisions log
 
