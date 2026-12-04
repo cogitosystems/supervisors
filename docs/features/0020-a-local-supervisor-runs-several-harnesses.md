@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | In Progress |
+| Status | Complete |
 | Issue  | #20   |
 | ADRs   | ADR-0028, ADR-0029 |
 
