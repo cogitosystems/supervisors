@@ -884,6 +884,48 @@ offers.
 | Non-development tasks | Met | Non-Development Tasks |
 | DoR walked | Met | 2026-12-04, with the developer |
 
+## Implementation Notes
+
+**Session 1: done (2026-12-04).** R1–R4 and R8–R17 are implemented and tested, and `./build.sh default smoke image
+--variant src/Cogito.Supervisor.Azure` passes on Linux. From session 2, `deploy/azure/` (step 1) is written, and
+`az bicep build` and `az bicep lint` are clean. What is left is Procedure A (step 2) and recording its results (step 3).
+The spec stays Ready until then.
+
+Where session 1 departs from *Design*:
+
+- `IAzureCloud` gains `AuthenticateAsync`, for `azure-identity`. `AzureProvider` also takes `AzureOptions` and a
+  `TimeProvider`.
+- `sudoRefused` is a real message, not `""`: a missing launcher exits `127`, which `LauncherResult` counts as a sudo
+  refusal. It says that the VM's bootstrap didn't place the launcher.
+- If creating a VM fails after Azure has begun it, a VM tagged as the harness's is deleted. Only the region's network
+  is left.
+- A `stop` that finds the VM powered off but still allocated deallocates it and reports `stopped`, without running
+  Setup.
+- R7's wait (the agent, then `cloud-init status --wait`) runs on every action that reaches a running VM, as the sketch's
+  "Ensure running → Ready" says. A `cloud-init` exit code of `2` (done with warnings) counts as done.
+- `RunCommandLauncher` refuses an argument holding spaces, quotes or glob characters, because `$SETUP_ARGS` is
+  expanded unquoted.
+- A failed delete of the fetched bundle (`InstalledAsync`) is logged at Warning and doesn't fail the action.
+- R3's sizes are also narrowed to those that support Hyper-V generation 2, which the Ubuntu 24.04 images need.
+- `StoreOptions.Resolve` answers the vault's `Uri`, or none for the file store. `CheckCommand` takes the store's
+  opener. A credential that fails, or a vault that can't be reached, also exits `2`.
+- Setting `Log=console` writes the file sink's line template to standard output, without colours.
+
+**What Procedure A must check in `ArmAzureCloud`**, which is built but has never run:
+
+- Run commands run as root with `RunAsUser` unset.
+- `Parameters` and `ProtectedParameters` reach the script as environment variables.
+- A synchronous `CreateOrUpdate` returns once the script ends, and its instance view gives the exit code and output.
+- No run command is left on the VM (`az vm run-command list`).
+- Which permission managed Run Command needs: preflight checks `Microsoft.Compute/virtualMachines/runCommands/write`.
+- The NIC, public IP and disk are named `harness-<id>`.
+- The images exist and boot: `Canonical:ubuntu-24_04-lts:server` and `server-arm64`.
+- The SKU restriction filter is right.
+- A found VM's power state and architecture are read correctly. The architecture is inferred from the image SKU.
+- The agent counts as ready when `VmAgent` displays `Ready`.
+- Permission matching over `Actions` and `NotActions` is right.
+- The user data's assumption holds that Setup is at `setup/Cogito2.Gateway.Setup` in a real bundle.
+
 ## References
 
 - Issue #9; the epic #11; #10 (`aws`), #17, #18, #28; cogitosystems/cogito2#276.
