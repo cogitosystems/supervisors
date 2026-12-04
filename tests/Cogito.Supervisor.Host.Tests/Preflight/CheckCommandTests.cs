@@ -47,7 +47,7 @@ public sealed class CheckCommandTests : IDisposable
         Directory.CreateDirectory(this.Data);
 
         var exitCode = await CheckCommand.RunAsync(
-            new ConfiguredStoreKey(this.key, isDevelopment: true, NullLogger.Instance),
+            () => SecretStoreComposition.Open(this.Data, new ConfiguredStoreKey(this.key, isDevelopment: true, NullLogger.Instance)),
             released: null,
             this.Data,
             new PreflightTests.FakeProvider(),

@@ -65,7 +65,8 @@ public static class SupervisorProgram
         // `--key <connection key>` gives it a key without asking, and replaces one it already holds (#138);
         // `Connection:InitialKey` gives it one only while it holds none, for a runtime that starts it with the same
         // settings every time (ADR-0023);
-        // `--key-source <source>` says where the store's key comes from, and is required (ADR-0263).
+        // `--key-source <source>` says where the store's key comes from, and is required (ADR-0263), unless
+        // `--store keyvault` keeps the store in the vault `--store-uri` names, which needs no key (ADR-0035).
         builder.Configuration.AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true);
 
         // R16, ADR-0033: `SettingsFile` names one more settings file, read after the executable's own and before the
@@ -98,6 +99,11 @@ public static class SupervisorProgram
             ["--on-refusal"] = OnRefusalKey,
             ["--log"] = LogKey,
         };
+        foreach (var (name, key) in StoreOptions.SwitchMappings)
+        {
+            switches.Add(name, key);
+        }
+
         foreach (var (name, key) in provider.Switches)
         {
             switches.Add(name, key);
@@ -184,29 +190,41 @@ public static class SupervisorProgram
         ReleasedStoreKey? released = null;
         try
         {
-            // The store is opened here with the key its named source gives (ADR-0263): nothing is guessed, and with
-            // no key, or one that does not open the store, nothing starts. The container disposes the store.
-            var source = StoreKeyOptions.Resolve(
-                builder.Configuration,
-                builder.Environment,
-                logger,
-                named => named switch
-                {
-                    StoreKeySource.KeyVault => KeyVaultStoreKey.Create(builder.Configuration[StoreKeyOptions.KeySourceUriKey]),
-                    StoreKeySource.Cogito2 => released = new ReleasedStoreKey(
-                        connector,
-                        checking ? null : GivenKey(builder.Configuration["Connection:Key"]),
-                        checking ? () => null : () => InitialKey(builder.Configuration) ?? AskIfThereIsAConsole(),
-                        logger,
-                        onRefusal: checking ? OnRefusal.Exit : onRefusal,
-                        refusedRetry: builder.Configuration.GetValue<TimeSpan?>("Connection:RefusedRetry")),
-                    _ => null,
-                });
+            Func<ISecretsStore> open;
+            if (StoreOptions.Resolve(builder.Configuration) is { } vault)
+            {
+                // R14, ADR-0035: with Store=keyvault the store is the supervisor's own vault, read whole when it opens;
+                // there is no store key, so KeySource and KeySourceUri are not read.
+                logger.LogInformation("The secret store is the Key Vault {Vault}.", vault);
+                open = () => KeyVaultSecretsStore.Open(vault);
+            }
+            else
+            {
+                // The store is opened with the key its named source gives (ADR-0263): nothing is guessed, and with
+                // no key, or one that does not open the store, nothing starts.
+                var source = StoreKeyOptions.Resolve(
+                    builder.Configuration,
+                    builder.Environment,
+                    logger,
+                    named => named switch
+                    {
+                        StoreKeySource.KeyVault => KeyVaultStoreKey.Create(builder.Configuration[StoreKeyOptions.KeySourceUriKey]),
+                        StoreKeySource.Cogito2 => released = new ReleasedStoreKey(
+                            connector,
+                            checking ? null : GivenKey(builder.Configuration["Connection:Key"]),
+                            checking ? () => null : () => InitialKey(builder.Configuration) ?? AskIfThereIsAConsole(),
+                            logger,
+                            onRefusal: checking ? OnRefusal.Exit : onRefusal,
+                            refusedRetry: builder.Configuration.GetValue<TimeSpan?>("Connection:RefusedRetry")),
+                        _ => null,
+                    });
+                open = () => SecretStoreComposition.Open(dataDirectory, source);
+            }
 
             if (checking)
             {
                 return CheckCommand.RunAsync(
-                    source,
+                    open,
                     released,
                     dataDirectory,
                     Provide(loggers),
@@ -216,7 +234,10 @@ public static class SupervisorProgram
                     catalogue).GetAwaiter().GetResult();
             }
 
-            builder.Services.AddSecretStore(dataDirectory, source);
+            // Opened here, not on first use, so that a store that can't be opened stops the host before anything else
+            // starts. The container disposes the store.
+            var opened = open();
+            builder.Services.AddSingleton(_ => opened);
         }
         catch (StoreKeyException ex)
         {
