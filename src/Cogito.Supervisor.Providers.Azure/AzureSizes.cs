@@ -1,0 +1,26 @@
+using System.Collections.Concurrent;
+
+namespace Cogito.Supervisor.Providers.Azure;
+
+// The VM sizes of a region (R3), read from Azure at most once a day per region (smaller choice 8): the catalogue is
+// composed on every connect, and Resource SKUs is a large, slow answer that changes rarely. A read that fails is not kept.
+internal sealed class AzureSizes(IAzureCloud cloud, TimeProvider time)
+{
+    public static readonly TimeSpan Lifetime = TimeSpan.FromDays(1);
+
+    private readonly ConcurrentDictionary<string, (DateTimeOffset At, IReadOnlyList<ProviderType> Sizes)> read = new(StringComparer.OrdinalIgnoreCase);
+
+    public async Task<IReadOnlyList<ProviderType>> GetAsync(string region, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(region);
+        var now = time.GetUtcNow();
+        if (this.read.TryGetValue(region, out var held) && now - held.At < Lifetime)
+        {
+            return held.Sizes;
+        }
+
+        var sizes = await cloud.SizesAsync(region, cancellationToken);
+        this.read[region] = (now, sizes);
+        return sizes;
+    }
+}
