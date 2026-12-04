@@ -3,8 +3,8 @@
 A container variant (ADR-0009) is an image, `ghcr.io/cogitosystems/supervisor-<variant>:<version>`, for `linux/amd64`
 and `linux/arm64` (ADR-0021). It runs the variant's single-file `cogito-supervisor`, the one its archive would carry
 (ADR-0022), as the non-root user `1654`, on `mcr.microsoft.com/dotnet/runtime-deps:10.0-noble-chiseled`, which has no
-shell or package manager. Its data folder, `/data`, is a volume: its secret store, its identity and its logs. Its
-settings come from the environment, as any .NET setting does (`Section__Key`).
+shell or package manager. Its data folder, `/data`, is a volume: its secret store and its identity. Its settings come
+from the environment, as any .NET setting does (`Section__Key`), or from a settings file mounted at `/settings`.
 
 What the image sets (`build/container/Dockerfile`):
 
@@ -12,6 +12,8 @@ What the image sets (`build/container/Dockerfile`):
 |---|---|---|
 | `KeySource` | `cogito2` | The platform releases the store's key to the supervisor at each start, to the identity it enrolled (cogito2 ADR-0276), so nothing is provisioned for it. A deployment may name another source, as `keyvault`. |
 | `OnRefusal` | `wait` | Refused, it stays up, does no work and asks again every hour, rather than exit and be started again by its runtime (cogito2 ADR-0333). |
+| `Log` | `console` | Its log is its standard output, which its runtime collects (ADR-0037). `Log=file` writes it to `/data/logs` instead, a file a day kept for two weeks. |
+| `SettingsFile` | `/settings/appsettings.json` | A settings file read when it is there, after the image's own and before the environment and command line (ADR-0033): mount a folder holding one at `/settings`. |
 | entry point | `/app/cogito-supervisor --data /data` | Arguments after the image's name are added: `--key <key>`, for one. |
 
 [`compose.yaml`](compose.yaml) is a worked example for any container variant: one supervisor, its own volume, restarted
@@ -37,10 +39,10 @@ and keeps its connection in the volume, so it may stay set, and the container re
 times without enrolling again. It's never logged. A connection key is used once, so once the supervisor has connected
 the one in `initial-key.env` is spent; `docker inspect` shows it, as it shows any of a container's environment.
 
-`docker compose logs` shows what it says as it starts; its log, a file a day kept for two weeks, is in the volume:
+Its log is the container's:
 
 ```bash
-docker compose cp supervisor:/data/logs ./logs
+docker compose logs -f supervisor
 ```
 
 ## Giving it a new key

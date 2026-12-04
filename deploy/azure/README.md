@@ -1,0 +1,122 @@
+# An azure supervisor in Azure
+
+A worked example of standing up one supervisor of the `azure` variant (feature 0009, ADR-0033): one
+`az deployment group create`. It runs `ghcr.io/cogitosystems/supervisor-azure:<version>` in Azure Container Apps, as a
+managed identity that may act in one resource group (ADR-0031), with its store in a Key Vault of its own (ADR-0035)
+and its log on the app's console (ADR-0037). The template is an example, not the only way: the image runs anywhere a
+managed identity reaches Azure ([the container README](../container/README.md)).
+
+| File | What |
+|---|---|
+| [`main.bicep`](main.bicep) | The identity, its role on the harnesses' group, the vault, the Container Apps environment and the app. |
+| [`harness-group.bicep`](harness-group.bicep) | *Contributor* for the identity on the harnesses' group alone, a module scoped there. |
+| [`appsettings.json`](appsettings.json) | The supervisor's settings, mounted at `/settings/appsettings.json`. An example: edit it. |
+
+## What it makes
+
+In the resource group you deploy it to:
+
+- a user-assigned **managed identity**, which the supervisor reads Azure as (`AZURE_CLIENT_ID`);
+- a **Key Vault** (`sv-<hash>`, Azure RBAC, soft delete), on which the identity is *Key Vault Secrets Officer*: the
+  supervisor's identity key and connection are its secrets `supervisor-private-key`, `supervisor-platform-url`,
+  `supervisor-node-id` and `supervisor-enrollment-token`;
+- a **Container Apps environment** (Consumption) and an **app** of exactly one replica, with no ingress, `Store=keyvault`
+  and `StoreUri` the vault, and two secrets: `settings` (mounted at `/settings`) and `initial-key`
+  (`Connection__InitialKey`).
+
+In the harnesses' group: *Contributor* for the identity. The supervisor makes everything else there itself, as it
+deploys harnesses: a virtual network per region (`cogito-<region>`, kept), and per harness a VM `harness-<id>` with its
+disk, network interface and public address, deleted with it.
+
+What it costs, roughly: an idle one-replica app (mostly inside Container Apps' monthly free grant) and a vault (cents
+a month). Each harness is its VM, a 64 GiB Standard SSD and a Standard public IPv4; deallocated while it is disabled,
+only the disk and the address.
+
+## Before
+
+1. **A resource group for the harnesses**, which the supervisors of one environment share (ADR-0031), and one for the
+   supervisor:
+
+   ```bash
+   az group create -n harnesses -l westeurope
+   az group create -n supervisor -l westeurope
+   ```
+
+   You need to be able to assign roles on both (*Owner*, or *User Access Administrator* beside *Contributor*).
+
+2. **A supervisor in the web app**, added to a new environment of kind `azure`. Copy the connection key it shows.
+
+3. **The settings**: edit `appsettings.json` beside the template.
+
+   | Setting | What |
+   |---|---|
+   | `Azure:Subscription` | The subscription's id. |
+   | `Azure:ResourceGroup` | The harnesses' group: the same as `harnessGroup` below. |
+   | `Catalogue:Environments` | Each a region (`Key`, as `westeurope`) and the VM sizes it offers, each by your name (`Key`) and Azure's (`Type`, as `Standard_B2s`); one is the `Default`. Every environment lists at least one size (ADR-0034). Azure says what each size is: its vCPUs, memory and architecture, x64 or Arm64. |
+
+## Deploying it
+
+```bash
+az deployment group create -g supervisor -f deploy/azure/main.bicep \
+  -p harnessGroup=harnesses version=<version> connectionKey=<connection key>
+```
+
+Within a few minutes the web app shows the supervisor present, and its catalogue the regions and sizes the settings
+list. The identity's roles can take a minute or two to reach Azure: until they do, the supervisor can't open its vault,
+exits `2` and is started again by Container Apps.
+
+A new version, or changed settings, is the same command again (`connectionKey` is then not read: the vault holds the
+connection). Its revision replaces the running one, and comes back as the same supervisor, from its vault.
+
+## Its log
+
+The app's console:
+
+```bash
+az containerapp logs show -g supervisor -n supervisor --follow
+```
+
+Container Apps keeps the log stream only while it is shown. To keep it, give the environment a Log Analytics workspace
+(`appLogsConfiguration`).
+
+To run its checks:
+
+```bash
+az containerapp exec -g supervisor -n supervisor --command "/app/cogito-supervisor check --data /data"
+```
+
+## Giving it a new key
+
+`Connection__InitialKey` is read only while the vault holds no connection (ADR-0023). To give it a new identity and
+connection, delete and purge its four secrets, then deploy again with the new key:
+
+```bash
+for secret in supervisor-private-key supervisor-platform-url supervisor-node-id supervisor-enrollment-token; do
+  az keyvault secret delete --vault-name <vault> -n $secret
+  az keyvault secret purge --vault-name <vault> -n $secret
+done
+az deployment group create -g supervisor -f deploy/azure/main.bicep \
+  -p harnessGroup=harnesses version=<version> connectionKey=<new connection key>
+```
+
+Deleting and purging needs a role on the vault's secrets yourself (*Key Vault Secrets Officer*): the vault uses Azure
+RBAC, so *Owner* of the group isn't enough.
+
+## When it's refused
+
+As any container variant ([the container README](../container/README.md#when-its-refused)): refused, it stays up and
+asks again every hour, and its log says why.
+
+## Removing it
+
+1. Remove its harnesses in the web app (each removal deletes its VM), then delete the supervisor there.
+2. Delete what the template made, and the identity's role on the harnesses' group:
+
+   ```bash
+   principal=$(az identity show -g supervisor -n supervisor --query principalId -o tsv)
+   az role assignment delete --assignee "$principal" -g harnesses
+   az group delete -n supervisor
+   ```
+
+   The vault is kept, soft-deleted, for 90 days: `az keyvault purge -n <vault>` removes it now. The region's network in
+   the harnesses' group stays, for the environment's other supervisors; delete it once none is left.
