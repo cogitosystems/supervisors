@@ -12,6 +12,7 @@ using Microsoft.Extensions.Logging;
 using Serilog;
 using Serilog.Events;
 using Serilog.Extensions.Logging;
+using Serilog.Sinks.SystemConsole.Themes;
 
 namespace Cogito.Supervisor.Host;
 
@@ -36,6 +37,15 @@ public static class SupervisorProgram
     // the exit code for a Catalogue section that is not one it can declare (R1)
     internal const int BadCatalogue = 2;
 
+    // the exit code for a settings file that isn't JSON, or a Log that is neither file nor console (feature 0009 R15, R16)
+    internal const int BadSettings = 2;
+
+    /// <summary>The setting naming one more JSON settings file, read after the executable's own (ADR-0033).</summary>
+    internal const string SettingsFileKey = "SettingsFile";
+
+    /// <summary>The setting saying where the log goes, <c>file</c> or <c>console</c>; <c>--log</c> (ADR-0037).</summary>
+    internal const string LogKey = "Log";
+
     /// <summary>
     /// Runs the supervisor with <paramref name="provider"/> until it is stopped, or its preflight alone when the first
     /// argument is <c>check</c> (ADR-0332), answering the exit code.
@@ -57,6 +67,24 @@ public static class SupervisorProgram
         // settings every time (ADR-0023);
         // `--key-source <source>` says where the store's key comes from, and is required (ADR-0263).
         builder.Configuration.AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true);
+
+        // R16, ADR-0033: `SettingsFile` names one more settings file, read after the executable's own and before the
+        // environment and command line, which are added again below; one that isn't there is skipped.
+        if (builder.Configuration[SettingsFileKey] is { Length: > 0 } settingsFile)
+        {
+            var path = Path.GetFullPath(settingsFile);
+            try
+            {
+                builder.Configuration.AddJsonFile(path, optional: true, reloadOnChange: false);
+            }
+            catch (Exception exception) when (exception is InvalidDataException or FormatException)
+            {
+                // the parser's own message is not repeated: it can quote the file, which can hold a connection key
+                output.WriteLine($"The settings file {path} (SettingsFile) is not JSON.");
+                return BadSettings;
+            }
+        }
+
         if (builder.Environment.IsDevelopment())
         {
             builder.Configuration.AddUserSecrets("cogito-supervisor-host");
@@ -68,6 +96,7 @@ public static class SupervisorProgram
             ["--key"] = "Connection:Key",
             ["--data"] = "DataDirectory",
             ["--on-refusal"] = OnRefusalKey,
+            ["--log"] = LogKey,
         };
         foreach (var (name, key) in provider.Switches)
         {
@@ -84,6 +113,13 @@ public static class SupervisorProgram
         {
             output.WriteLine($"--on-refusal is exit or wait, not '{builder.Configuration[OnRefusalKey]}'.");
             return BadArgument;
+        }
+
+        // R15, ADR-0037: `--log file|console`, file by default
+        if (LogOf(builder.Configuration[LogKey]) is not { } toConsole)
+        {
+            output.WriteLine($"Log is file or console, not '{builder.Configuration[LogKey]}'.");
+            return BadSettings;
         }
 
         // the provider's own options, checked before any store opens
@@ -115,20 +151,24 @@ public static class SupervisorProgram
         IHarnessProvider Provide(ILoggerFactory factory) => provider.Create(new ProviderContext(builder.Configuration, dataDirectory, factory, catalogue));
         Directory.CreateDirectory(dataDirectory);
 
-        // Logs go to the data folder, a file a day for two weeks, and not to the console, which is the prompt's.
+        // Logs go to the data folder, a file a day for two weeks, and not to the console, which is the prompt's; or, with
+        // Log=console, the same lines to standard output and no file, for a runtime that collects only that (ADR-0037).
         var logs = Path.Combine(dataDirectory, "logs");
 
         // The logger is made here, not by the container, because the key source logs before there is one.
-        using var serilog = new LoggerConfiguration()
+        var configuration = new LoggerConfiguration()
             .MinimumLevel.Information()
             .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
             .MinimumLevel.Override("Microsoft.Hosting.Lifetime", LogEventLevel.Information)
-            .MinimumLevel.Override("System.Net.Http", LogEventLevel.Warning)
-            .WriteTo.File(
+            .MinimumLevel.Override("System.Net.Http", LogEventLevel.Warning);
+        using var serilog = (toConsole
+            ? configuration.WriteTo.Console(outputTemplate: LogTemplate, formatProvider: CultureInfo.InvariantCulture, theme: ConsoleTheme.None)
+            : configuration.WriteTo.File(
                 Path.Combine(logs, "supervisor-.log"),
+                outputTemplate: LogTemplate,
                 formatProvider: CultureInfo.InvariantCulture,
                 rollingInterval: RollingInterval.Day,
-                retainedFileCountLimit: 14)
+                retainedFileCountLimit: 14))
             .CreateLogger();
         builder.Logging.ClearProviders();
         builder.Services.AddSerilog(serilog, dispose: false);
@@ -274,7 +314,7 @@ public static class SupervisorProgram
             output.WriteLine(check);
         }
 
-        output.WriteLine($"Logs are written to {logs}. Press Ctrl+C to stop.");
+        output.WriteLine(toConsole ? "Logs are written to standard output. Press Ctrl+C to stop." : $"Logs are written to {logs}. Press Ctrl+C to stop.");
 
         // read before it runs: running disposes the host
         var refusals = host.Services.GetRequiredService<IRefusalState>();
@@ -307,6 +347,18 @@ public static class SupervisorProgram
         {
             null or "" or "exit" => OnRefusal.Exit,
             "wait" => OnRefusal.Wait,
+            _ => null,
+        };
+
+    // the file sink's own default, which the console's takes too, so that both write the same lines (ADR-0037)
+    private const string LogTemplate = "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}";
+
+    /// <summary>Whether <c>Log</c> names the console: false for <c>file</c> or nothing, none for anything else (ADR-0037).</summary>
+    internal static bool? LogOf(string? value) =>
+        value?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "file" => false,
+            "console" => true,
             _ => null,
         };
 
