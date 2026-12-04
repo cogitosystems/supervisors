@@ -41,9 +41,9 @@ public sealed class AzureRegistrationTests
     {
         var settings = new Dictionary<string, string?>(Valid) { ["Catalogue:Environments:1:Key"] = "northeurope" };
 
-        var refused = await Assert.That(() => AzureRegistration.Instance.Validate(Configuration(settings))).Throws<ProviderOptionsException>();
+        var refused = Assert.Throws<ProviderOptionsException>(() => AzureRegistration.Instance.Validate(Configuration(settings)));
 
-        await Assert.That(refused!.Message).Contains("northeurope lists no sizes");
+        await Assert.That(refused.Message).Contains("northeurope lists no sizes");
         await Assert.That(refused.Message).Contains("each with its Type");
     }
 
@@ -58,9 +58,9 @@ public sealed class AzureRegistrationTests
     {
         var settings = new Dictionary<string, string?>(Valid) { [key] = value };
 
-        var refused = await Assert.That(() => AzureRegistration.Instance.Validate(Configuration(settings))).Throws<ProviderOptionsException>();
+        var refused = Assert.Throws<ProviderOptionsException>(() => AzureRegistration.Instance.Validate(Configuration(settings)));
 
-        await Assert.That(refused!.Message).Contains(message);
+        await Assert.That(refused.Message).Contains(message);
     }
 
     private static IConfiguration Configuration(Dictionary<string, string?> settings) => new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
