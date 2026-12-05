@@ -28,5 +28,5 @@ order they're refined in.
 | [0025](0025-a-supervisor-without-a-tpm-installs-as-a-weak-host.md) | A supervisor on a machine without a TPM installs as a weak host | Complete | [#25](https://github.com/cogitosystems/supervisors/issues/25) |
 | [0027](0027-setups-status-reports-the-harnesss-runtime-and-sandbox.md) | Setup's status reports the harness's runtime and sandbox (launcher contract 2.1, `versions.json`) | Complete | [#27](https://github.com/cogitosystems/supervisors/issues/27) |
 | [0029](0029-a-supervisor-reports-its-machines-and-carries-out-machine-work.md) | A supervisor reports its machines and carries out machine work (two phases) | Ready | [#29](https://github.com/cogitosystems/supervisors/issues/29) |
-| [0030](0030-a-weak-hosts-identity-is-sealed-where-it-can-be.md) | A weak host's identity is sealed where it can be | Ready | [#30](https://github.com/cogitosystems/supervisors/issues/30) |
+| [0030](0030-a-weak-hosts-identity-is-sealed-where-it-can-be.md) | A weak host's identity is sealed where it can be | Complete | [#30](https://github.com/cogitosystems/supervisors/issues/30) |
 | 0013 | The supervisors repository is made public | Provisional | [#13](https://github.com/cogitosystems/supervisors/issues/13) |

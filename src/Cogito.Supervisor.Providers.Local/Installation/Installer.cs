@@ -15,9 +15,11 @@ namespace Cogito.Supervisor.Providers.Local.Installation;
 /// places the launcher (the archive's Setup, ADR-0020) when there is none and the one sudoers rule naming it, and the
 /// unit may reach root through them (ADR-0340, ADR-0341). Install is <c>local</c>'s own (#3, D5).
 /// <para>
-/// On a machine where systemd has no TPM, or with <c>--key-source cogito2</c>, it installs a weak host instead
-/// (ADR-0040): nothing is sealed, and the supervisor is connected at install, as a gateway's <c>connect</c> connects
-/// it, so that the platform holds its store key and releases it at every start.
+/// By default, on every machine, it installs a weak host (ADR-0040, ADR-0045): the supervisor is connected at install, as
+/// a gateway's <c>connect</c> connects it, so that the platform holds its store key and releases it at every start, and
+/// its identity is sealed by <c>systemd-creds</c> instead of the key, with the TPM where there is one, and never written
+/// in the clear. <c>--key-source systemd</c> seals the store key instead, for a machine that must start while the
+/// platform is unreachable.
 /// </para>
 /// </summary>
 /// <param name="platform">What a weak host's requests to the platform are sent with; by default the system's handler.</param>
@@ -113,7 +115,7 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
 
         if (!(await host.RunAsync("systemd-creds", ["--version"])).Succeeded)
         {
-            throw Refuse($"install needs systemd-creds on the path, to seal the store key: it comes with systemd {MinimumSystemd} or later.");
+            throw Refuse($"install needs systemd-creds on the path, to seal the supervisor's identity or its store key: it comes with systemd {MinimumSystemd} or later.");
         }
 
         var systemd = await this.SystemdVersion();
@@ -134,28 +136,25 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         var service = SystemdUnit.ServiceName(name);
         var unitPath = SystemdUnit.UnitPath(name);
         var credentialPath = SystemdUnit.CredentialPath(name);
-        if (host.FileExists(unitPath) || host.FileExists(credentialPath))
+        var identityPath = SystemdUnit.IdentityCredentialPath(name);
+        if (host.FileExists(unitPath) || host.FileExists(credentialPath) || host.FileExists(identityPath))
         {
             var naming = name == SystemdUnit.DefaultName ? string.Empty : $" --name {name}";
             throw Refuse($"{service} is already installed. Remove it first with 'sudo ./supervisor.sh uninstall{naming}' (its data folder is kept), or install this one under another --name.");
         }
 
-        // Whether systemd has a TPM to seal with, asked before anything is made so that the key source, the seal, the unit
-        // and the closing message all say the same (ADR-0039). Without one the supervisor is a weak host, whose key Cogito²
-        // releases at every start, unless --key-source says otherwise (ADR-0040).
-        var tpm = (await host.RunAsync("systemd-creds", ["has-tpm2"])).Succeeded;
-        var source = options.KeySource ?? (tpm ? StoreKeySource.Systemd : StoreKeySource.Cogito2);
+        // The key source: cogito2 on every machine unless systemd is named (FR1, ADR-0045). Whether systemd has a TPM to
+        // seal with is asked before anything is made, so that the seal and the closing message say the same (ADR-0039):
+        // what it seals is the store key with systemd, and the identity with cogito2.
+        var source = options.KeySource ?? StoreKeySource.Cogito2;
         if (source == StoreKeySource.Cogito2 && options.StoreKeyFromStandardInput)
         {
             throw Refuse(options.KeySource is null
-                ? "--store-key - gives the store a key of its own, and this machine has no TPM that systemd can use, so the supervisor would be installed as a weak host, whose store key is the platform's. Pass --key-source systemd to give its own key, sealed with a secret on the same disk."
+                ? "--store-key - gives the store a key of its own, and the supervisor is installed as a weak host, whose store key is the platform's, unless --key-source systemd is given. Pass --key-source systemd to give its own key, sealed to this machine."
                 : "--store-key - gives the store a key of its own, and with --key-source cogito2 the store key is the platform's, released at every start.");
         }
 
-        if (options.KeySource is null && !tpm)
-        {
-            output.WriteLine("This machine has no TPM that systemd can use: the supervisor is installed as a weak host, whose store key Cogito² releases at every start (--key-source cogito2). To seal it to this machine instead, install with --key-source systemd.");
-        }
+        var tpm = (await host.RunAsync("systemd-creds", ["has-tpm2"])).Succeeded;
 
         // 1. The connection key, before anything is made.
         var connection = this.AcceptConnectionKey(options);
@@ -164,8 +163,23 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         if (source == StoreKeySource.Cogito2)
         {
             // 2c. A weak host is connected now, as a gateway's connect does (ADR-0040): a key the platform refuses, or a
-            // platform it can't reach, ends the install before a user, unit or rule is made.
-            this.ConnectWeakHost(data, connection);
+            // platform it can't reach, ends the install before a user, unit or rule is made. Its identity is handed back,
+            // never written, and sealed to this machine (ADR-0045).
+            var identity = this.ConnectWeakHost(data, connection);
+            try
+            {
+                await this.SealIdentityAsync(identity, tpm, identityPath, name);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(identity);
+            }
+
+            // an identity.json an earlier install left in this folder, which the sealed identity replaces
+            if (File.Exists(IdentityFile.PathIn(data)))
+            {
+                File.Delete(IdentityFile.PathIn(data));
+            }
         }
         else
         {
@@ -192,7 +206,7 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         // 8. Its preflight (ADR-0332), run as the service runs, its own user with its key source, before the service
         // starts and takes the store's lock; what it finds is printed, and a failed check does not fail the install. Its
         // setup line says whether sudo runs the launcher.
-        await this.CheckAsync(binary, data, service, source, credentialPath, protection);
+        await this.CheckAsync(binary, data, service, source, source == StoreKeySource.Systemd ? credentialPath : identityPath, protection);
 
         await this.Run("systemctl", ["enable", "--now", service]);
 
@@ -200,8 +214,12 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         output.WriteLine($"Installed {service}.service: supervisor {connection.NodeId}, connecting to {connection.PlatformBaseUrl}, as the user {service}, with its data in {data}.");
         if (source == StoreKeySource.Cogito2)
         {
+            // FR6: the key, and the identity, protected and how
             output.WriteLine("It is a weak host: its store key is released by Cogito² at every start, and disabling the supervisor in the web app stops it.");
-            output.WriteLine($"Its identity key is in {IdentityFile.PathIn(data)}, protected only by the file's permissions. It can't start while the platform is unreachable, and is started again until it can. To seal its key to this machine instead, install with --key-source systemd.");
+            output.WriteLine(tpm
+                ? "Its identity is sealed with this machine's TPM."
+                : "This machine has no TPM that systemd can use: its identity is sealed with a secret on the same disk, so whoever has the disk can ask for the store key until the supervisor is disabled.");
+            output.WriteLine("It can't start while the platform is unreachable, and is started again until it can. To start it while the platform is unreachable, install with --key-source systemd, which seals its store key to this machine instead.");
         }
         else
         {
@@ -216,11 +234,12 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
 
     /// <summary>
     /// A weak host's connection (ADR-0040), made in process as a gateway's <c>connect</c> makes it: a new identity is
-    /// enrolled with the connection key, the platform releases the store key to it, <c>identity.json</c> is written, and
-    /// the store is opened or made with the key, then closed; the key is zeroed. A refusal ends the install with the
-    /// release's exit code (3, 4 or 5), and a platform that can't be reached, or a store the key doesn't open, with 2.
+    /// enrolled with the connection key, the platform releases the store key to it, and the store is opened or made with
+    /// the key, then closed; the key is zeroed. The identity is not written: its content is answered, for the installer to
+    /// seal and zero (ADR-0045). A refusal ends the install with the release's exit code (3, 4 or 5), and a platform that
+    /// can't be reached, or a store the key doesn't open, with 2.
     /// </summary>
-    private void ConnectWeakHost(string data, ConnectionKey connection)
+    private byte[] ConnectWeakHost(string data, ConnectionKey connection)
     {
         var existed = File.Exists(StoreKeys.StorePath(data));
         Directory.CreateDirectory(data);
@@ -232,10 +251,15 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         };
 
         output.WriteLine($"Connecting supervisor {connection.NodeId} to {connection.PlatformBaseUrl}, to be released its store key …");
-        using var released = new ReleasedStoreKey(connector, connection, () => null, NullLogger.Instance, platform, retry: retry);
+        byte[]? identity = null;
+        using var released = new ReleasedStoreKey(
+            connector, connection, () => null, NullLogger.Instance, platform, retry: retry, save: (accepted, key) => identity = IdentityFile.Serialize(accepted, key));
         try
         {
             SecretStoreComposition.Open(data, released).Dispose();
+
+            // the identity an earlier install left in identity.json, when the key given is the one it holds
+            return identity ?? IdentityFile.Serialize(released.Connection!, released.Identity!);
         }
         catch (RefusedStoreKeyException ex)
         {
@@ -250,6 +274,32 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         {
             throw Refuse($"{ex.Message} No service was installed.");
         }
+    }
+
+    /// <summary>
+    /// A weak host's identity sealed to this machine (FR2, ADR-0045): with its TPM and the host's secret where systemd has
+    /// a TPM, with the host's secret alone where it hasn't, as the credential <c>identity</c>. It goes in on standard
+    /// input. A seal that fails ends the install before the unit is written; the connection key it enrolled with is spent.
+    /// </summary>
+    private async Task SealIdentityAsync(byte[] identity, bool tpm, string identityPath, string name)
+    {
+        if (!host.DirectoryExists(SystemdUnit.CredentialDirectory))
+        {
+            host.CreateDirectory(SystemdUnit.CredentialDirectory, OwnerOnly);
+        }
+
+        string[] encrypt = ["encrypt", tpm ? "--with-key=host+tpm2" : "--with-key=host", $"--name={IdentityFile.CredentialName}", "-", identityPath];
+        var sealedIdentity = await host.RunAsync("systemd-creds", encrypt, System.Text.Encoding.UTF8.GetString(identity));
+        if (!sealedIdentity.Succeeded)
+        {
+            var naming = name == SystemdUnit.DefaultName ? string.Empty : $" --name {name}";
+            throw new InstallException(
+                Failed,
+                $"The supervisor is connected, but its identity couldn't be sealed to this machine ('systemd-creds {string.Join(' ', encrypt)}' failed with exit code {sealedIdentity.ExitCode}: {sealedIdentity.Output}).{System.Environment.NewLine}Stopped there, and no unit was written. Its connection key is spent: reissue one in the web app, then 'sudo ./supervisor.sh uninstall{naming}' and install again with it.");
+        }
+
+        await this.Run("chown", ["root:root", identityPath]);
+        await this.Run("chmod", ["600", identityPath]);
     }
 
     /// <summary>
@@ -381,11 +431,13 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         var service = SystemdUnit.ServiceName(name);
         var unitPath = SystemdUnit.UnitPath(name);
         var credentialPath = SystemdUnit.CredentialPath(name);
+        var identityPath = SystemdUnit.IdentityCredentialPath(name);
         var sudoersPath = SystemdUnit.SudoersPath(name);
         var hasUnit = host.FileExists(unitPath);
         var hasCredential = host.FileExists(credentialPath);
+        var hasIdentity = host.FileExists(identityPath);
         var hasRule = host.FileExists(sudoersPath);
-        if (!hasUnit && !hasCredential && !hasRule)
+        if (!hasUnit && !hasCredential && !hasIdentity && !hasRule)
         {
             output.WriteLine($"{service} is not installed: there is nothing to remove.");
             return;
@@ -404,8 +456,20 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
             host.DeleteFile(credentialPath);
         }
 
+        // FR7: a weak host's sealed identity goes with its unit (ADR-0045)
+        if (hasIdentity)
+        {
+            host.DeleteFile(identityPath);
+        }
+
         await this.Run("systemctl", ["daemon-reload"]);
-        output.WriteLine(hasCredential ? $"Removed {service}.service and its sealed store key." : $"Removed {service}.service.");
+        output.WriteLine((hasCredential, hasIdentity) switch
+        {
+            (true, true) => $"Removed {service}.service, its sealed store key and its sealed identity.",
+            (true, false) => $"Removed {service}.service and its sealed store key.",
+            (false, true) => $"Removed {service}.service and its sealed identity.",
+            _ => $"Removed {service}.service.",
+        });
 
         // a local supervisor's rule goes with it; the launcher too, unless a gateway is installed, whose own Setup owns it
         // from then on (ADR-0340). The gateway itself is never touched.
@@ -429,12 +493,13 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
 
         if (!options.DeleteData)
         {
-            // a weak host's folder holds its identity, and its key is the platform's (ADR-0040)
+            // a weak host's key is the platform's (ADR-0040), and its identity went with its credential, or is in its
+            // folder when it was installed before its identity was sealed (ADR-0045)
             output.WriteLine(data is null
                 ? "Its data folder is kept."
-                : File.Exists(IdentityFile.PathIn(data))
-                    ? $"Its data folder, {data}, is kept. It opens again only with a connection key for the same supervisor, whose store key the platform holds: delete it, or install again with --key-source cogito2 and a connection key reissued in the web app."
-                    : $"Its data folder, {data}, is kept. Without the store key it opens nothing: delete it, or install again with the key the store was made with (--store-key -).");
+                : hasIdentity || File.Exists(IdentityFile.PathIn(data))
+                    ? $"Its data folder, {data}, is kept. It opens again only with a connection key for the same supervisor, whose store key the platform holds: delete it, or install again with a connection key reissued in the web app."
+                    : $"Its data folder, {data}, is kept. Without the store key it opens nothing: delete it, or install again with the key the store was made with (--key-source systemd --store-key -).");
             return;
         }
 
@@ -454,17 +519,16 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
     }
 
     /// <summary>
-    /// Runs <c>check</c> against the installed binary and data as the service would run (its user, its key source: the
-    /// sealed credential, or a weak host's <c>identity.json</c> with no credential at all), and prints what it said.
+    /// Runs <c>check</c> against the installed binary and data as the service would run (its user, its key source, and the
+    /// credential its unit loads: the sealed store key, or a weak host's sealed identity), and prints what it said.
     /// Nothing it answers stops the install: the platform decides whether the supervisor is given work.
     /// </summary>
     private async Task CheckAsync(string binary, string data, string service, StoreKeySource source, string credentialPath, string? protection)
     {
         List<string> run = ["--quiet", "--pipe", "--wait", "--collect", $"--uid={service}", $"--gid={service}"];
-        if (source == StoreKeySource.Systemd)
-        {
-            run.Add($"--property=LoadCredentialEncrypted={SystemdCredentialStoreKey.CredentialName}:{credentialPath}");
-        }
+        run.Add(source == StoreKeySource.Systemd
+            ? $"--property=LoadCredentialEncrypted={SystemdCredentialStoreKey.CredentialName}:{credentialPath}"
+            : $"--property=LoadCredentialEncrypted={IdentityFile.CredentialName}:{credentialPath}");
 
         run.AddRange(["--", binary, CheckCommand.Verb, "--data", data]);
         run.AddRange(source == StoreKeySource.Systemd
@@ -500,7 +564,7 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
 
         if (!host.IsRoot)
         {
-            throw Refuse($"{verb} needs sudo: it makes a user, seals the store key and writes a systemd unit. Run 'sudo ./supervisor.sh {verb} …'.");
+            throw Refuse($"{verb} needs sudo: it makes a user, seals a key to this machine and writes a systemd unit. Run 'sudo ./supervisor.sh {verb} …'.");
         }
     }
 
@@ -569,7 +633,7 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         catch (StoreKeyException ex)
         {
             throw Refuse(existed
-                ? $"{data} already holds a secret store, and this key does not open it. Install with the key it was made with (--store-key -), or into an empty folder. No service was installed. ({ex.Message})"
+                ? $"{data} already holds a secret store, and this key does not open it. Install with the key it was made with (--key-source systemd --store-key -), or into an empty folder. No service was installed. ({ex.Message})"
                 : $"{ex.Message} No service was installed.");
         }
     }
@@ -586,11 +650,11 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         }
     }
 
-    /// <summary>The key in hand, given to the store's composition as a source: a copy, since the composition zeroes what it reads.</summary>
     // whether Setup holds a gateway for any harness: /etc/cogito/gateway/*/setup.json
     private bool AnyGatewayInstalled() =>
         host.DirectoriesIn(GatewayStates).Any(folder => host.FileExists($"{folder.TrimEnd('/')}/setup.json"));
 
+    /// <summary>The key in hand, given to the store's composition as a source: a copy, since the composition zeroes what it reads.</summary>
     private sealed class InstallersKey(byte[] key) : IStoreKeySource
     {
         public string Description => "the installer";

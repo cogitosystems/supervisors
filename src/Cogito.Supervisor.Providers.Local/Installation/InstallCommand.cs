@@ -9,7 +9,8 @@ namespace Cogito.Supervisor.Providers.Local.Installation;
 /// <param name="StoreKeyFromStandardInput">Whether the person supplies the store key on standard input, <c>--store-key -</c>.</param>
 /// <param name="KeySource">
 /// The store key's source, <c>--key-source</c>: <see cref="StoreKeySource.Systemd"/> or <see cref="StoreKeySource.Cogito2"/>,
-/// or <see langword="null"/> for the machine to decide, by whether systemd has a TPM (feature 0025, ADR-0040).
+/// or <see langword="null"/> when none is named, which is <see cref="StoreKeySource.Cogito2"/> on every machine (Feature
+/// 0030, ADR-0045).
 /// </param>
 internal sealed record InstallOptions(
     string? DataDirectory,

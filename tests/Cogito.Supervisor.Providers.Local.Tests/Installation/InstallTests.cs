@@ -20,7 +20,7 @@ public sealed class InstallTests : InstallerTestBase
     [Test]
     public async Task ItSealsTheKeyMakesTheUserWritesTheUnitAndStartsTheServiceInThatOrder()
     {
-        var exitCode = await this.InstallAsync();
+        var exitCode = await this.InstallAsync(keySource: StoreKeySource.Systemd);
 
         await Assert.That(exitCode).IsEqualTo(0);
         await Assert.That(string.Join('\n', this.Host.Lines)).IsEqualTo(string.Join('\n',
@@ -82,7 +82,7 @@ public sealed class InstallTests : InstallerTestBase
     [Test]
     public async Task TheUnitRunsThisSupervisorOnItsDataFolderWithTheSystemdKeySource()
     {
-        await this.InstallAsync();
+        await this.InstallAsync(keySource: StoreKeySource.Systemd);
 
         await Assert.That(this.Host.Files[UnitPath])
             .IsEqualTo(SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", this.Data, "cogito-supervisor", StoreKeySource.Systemd, "hardware"));
@@ -96,7 +96,7 @@ public sealed class InstallTests : InstallerTestBase
     [Test]
     public async Task WithATpmItSealsWithTheTpmRecordsHardwareAndSaysTheTpmWasUsed()
     {
-        await this.InstallAsync();
+        await this.InstallAsync(keySource: StoreKeySource.Systemd);
 
         await Assert.That(this.Host.Lines).Contains($"systemd-creds encrypt --with-key=host+tpm2 --name=store-key - {CredentialPath}");
         await Assert.That(this.Host.Files[UnitPath]).Contains("--key-source systemd --key-protection hardware\n");
@@ -128,7 +128,7 @@ public sealed class InstallTests : InstallerTestBase
     {
         this.Host.Failing = "systemd-creds encrypt --with-key=host+tpm2";
 
-        var exitCode = await this.InstallAsync();
+        var exitCode = await this.InstallAsync(keySource: StoreKeySource.Systemd);
 
         await Assert.That(exitCode).IsEqualTo(1);
         await Assert.That(this.Output.ToString()).Contains("systemd says this machine has a TPM, but it couldn't seal the store key with it");
@@ -141,7 +141,7 @@ public sealed class InstallTests : InstallerTestBase
     [Test]
     public async Task TheStoreKeyGoesToSystemdCredsOnStandardInputAndIsInNoArgumentFileOrOutput()
     {
-        await this.InstallAsync();
+        await this.InstallAsync(keySource: StoreKeySource.Systemd);
 
         var key = this.Host.SealedInput!;
         await Assert.That(Convert.FromBase64String(key).Length).IsEqualTo(32);
@@ -167,7 +167,7 @@ public sealed class InstallTests : InstallerTestBase
     [Test]
     public async Task TheConnectionIsSavedInAStoreTheSealedKeyOpens()
     {
-        await this.InstallAsync(key: ConnectionKey("the-one-installed"));
+        await this.InstallAsync(key: ConnectionKey("the-one-installed"), keySource: StoreKeySource.Systemd);
 
         using var store = EncryptedFileSecretsStore.Open(this.StorePath, Convert.FromBase64String(this.Host.SealedInput!));
 
@@ -182,7 +182,7 @@ public sealed class InstallTests : InstallerTestBase
         var own = Convert.ToBase64String(Key(0x4D));
         this.Host.Input.Enqueue(own + "  ");
 
-        var exitCode = await this.InstallAsync(storeKeyFromStandardInput: true);
+        var exitCode = await this.InstallAsync(storeKeyFromStandardInput: true, keySource: StoreKeySource.Systemd);
 
         await Assert.That(exitCode).IsEqualTo(0);
         await Assert.That(this.Host.SealedInput).IsEqualTo(own);
@@ -206,7 +206,7 @@ public sealed class InstallTests : InstallerTestBase
 
         this.Host.Input.Enqueue(Convert.ToBase64String(Key(0x4D)));
 
-        var exitCode = await this.InstallAsync(storeKeyFromStandardInput: true);
+        var exitCode = await this.InstallAsync(storeKeyFromStandardInput: true, keySource: StoreKeySource.Systemd);
 
         await Assert.That(exitCode).IsEqualTo(0);
         using var again = EncryptedFileSecretsStore.Open(this.StorePath, Key(0x4D));
@@ -225,7 +225,7 @@ public sealed class InstallTests : InstallerTestBase
 
         var before = File.ReadAllBytes(this.StorePath);
 
-        var exitCode = await this.InstallAsync();
+        var exitCode = await this.InstallAsync(keySource: StoreKeySource.Systemd);
 
         await Assert.That(exitCode).IsEqualTo(2);
         await Assert.That(this.Output.ToString()).Contains("already holds a secret store");
@@ -244,7 +244,7 @@ public sealed class InstallTests : InstallerTestBase
             this.Host.Input.Enqueue(piped);
         }
 
-        var exitCode = await this.InstallAsync(storeKeyFromStandardInput: true);
+        var exitCode = await this.InstallAsync(storeKeyFromStandardInput: true, keySource: StoreKeySource.Systemd);
 
         await Assert.That(exitCode).IsEqualTo(2);
         await Assert.That(this.Output.ToString()).Contains("standard input");
@@ -348,11 +348,11 @@ public sealed class InstallTests : InstallerTestBase
     [Test]
     public async Task ASecondSupervisorHasItsOwnUnitUserCredentialAndFolder()
     {
-        await this.InstallAsync();
+        await this.InstallAsync(keySource: StoreKeySource.Systemd);
         var first = this.Host.Files[UnitPath];
         var edge = this.OtherData("edge-2");
 
-        var exitCode = await this.InstallAsync(data: edge, key: ConnectionKey("the-second"), name: "edge-2");
+        var exitCode = await this.InstallAsync(data: edge, key: ConnectionKey("the-second"), name: "edge-2", keySource: StoreKeySource.Systemd);
 
         await Assert.That(exitCode).IsEqualTo(0);
         await Assert.That(this.Host.Files["/etc/systemd/system/cogito-edge-2.service"])
@@ -405,7 +405,7 @@ public sealed class InstallTests : InstallerTestBase
         this.Host.Input.Enqueue("not-a-connection-key");
         this.Host.Input.Enqueue(ConnectionKey("asked-for"));
 
-        var exitCode = await this.InstallAsync(noKey: true);
+        var exitCode = await this.InstallAsync(noKey: true, keySource: StoreKeySource.Systemd);
 
         await Assert.That(exitCode).IsEqualTo(0);
         await Assert.That(this.Output.ToString()).Contains("Connection key: ");
@@ -419,7 +419,7 @@ public sealed class InstallTests : InstallerTestBase
         this.Host.IsInputRedirected = false;
         this.Host.Input.Enqueue(Convert.ToBase64String(Key(0x4D)));
 
-        var exitCode = await this.InstallAsync(noKey: true, storeKeyFromStandardInput: true);
+        var exitCode = await this.InstallAsync(noKey: true, storeKeyFromStandardInput: true, keySource: StoreKeySource.Systemd);
 
         await Assert.That(exitCode).IsEqualTo(2);
         await Assert.That(this.Output.ToString()).Contains("pass it with --key");
@@ -477,19 +477,17 @@ public sealed class InstallTests : InstallerTestBase
     {
         this.Host.Failing = "systemd-creds encrypt";
 
-        var exitCode = await this.InstallAsync();
+        var exitCode = await this.InstallAsync(keySource: StoreKeySource.Systemd);
 
         await Assert.That(exitCode).IsEqualTo(1);
         await Assert.That(this.Host.Files.ContainsKey(UnitPath)).IsFalse();
         await Assert.That(this.Host.Lines.Any(line => line.StartsWith("systemctl enable", StringComparison.Ordinal))).IsFalse();
     }
 
-    // Feature 0025, Scenario: No TPM, no key source named: a weak host
+    // Feature 0030, Scenario: A machine with a TPM, no key source named: a weak host, its identity sealed with the TPM
     [Test]
-    public async Task WithoutATpmItConnectsAWeakHostAndSealsNothing()
+    public async Task WithATpmAndNoKeySourceNamedItConnectsAWeakHostAndSealsItsIdentityWithTheTpm()
     {
-        this.Host.HasTpm = false;
-
         var exitCode = await this.InstallAsync(key: ConnectionKey(WeakHost));
 
         await Assert.That(exitCode).IsEqualTo(0);
@@ -500,6 +498,9 @@ public sealed class InstallTests : InstallerTestBase
             "sudo --version",
             "visudo --version",
             "systemd-creds has-tpm2",
+            $"systemd-creds encrypt --with-key=host+tpm2 --name=identity - {IdentityPath}",
+            $"chown root:root {IdentityPath}",
+            $"chmod 600 {IdentityPath}",
             "id -u cogito-supervisor",
             "useradd --system --user-group --no-create-home --shell /usr/sbin/nologin cogito-supervisor",
             $"chown root:root {Launcher}.new",
@@ -508,24 +509,28 @@ public sealed class InstallTests : InstallerTestBase
             $"chown -R cogito-supervisor: {this.Data}",
             $"chmod 700 {this.Data}",
             "systemctl daemon-reload",
-            $"systemd-run --quiet --pipe --wait --collect --uid=cogito-supervisor --gid=cogito-supervisor -- /opt/cogito/supervisor/cogito-supervisor check --data {this.Data} --key-source cogito2",
+            $"systemd-run --quiet --pipe --wait --collect --uid=cogito-supervisor --gid=cogito-supervisor --property=LoadCredentialEncrypted=identity:{IdentityPath} -- /opt/cogito/supervisor/cogito-supervisor check --data {this.Data} --key-source cogito2",
             "systemctl enable --now cogito-supervisor",
         ]));
 
-        // its identity, beside the store, and the store, opened or made with the platform's key (a new store is written
-        // once it holds a secret, as a gateway's connect leaves it)
-        var saved = IdentityFile.Read(this.Data)!.Value;
-        await Assert.That(saved.Connection.NodeId).IsEqualTo(WeakHost);
-        await Assert.That(this.Platform.Enrolled).IsEqualTo(saved.Identity.PublicKeySpki);
-        saved.Identity.Dispose();
-        if (!OperatingSystem.IsWindows())
+        // what was sealed is the identity the platform enrolled, as the service reads it from its credential
+        var sealedIdentity = this.SealedIdentity();
+        await Assert.That(sealedIdentity.Connection.NodeId).IsEqualTo(WeakHost);
+        await Assert.That(this.Platform.Enrolled).IsEqualTo(sealedIdentity.Identity.PublicKeySpki);
+        var privateKey = sealedIdentity.Identity.ExportPrivateKey();
+        sealedIdentity.Identity.Dispose();
+
+        // and it is nowhere else: no identity.json, and in no argument, file or output
+        await Assert.That(File.Exists(IdentityFile.PathIn(this.Data))).IsFalse();
+        foreach (var file in Directory.GetFiles(this.Data, "*", SearchOption.AllDirectories))
         {
-            await Assert.That(File.GetUnixFileMode(IdentityFile.PathIn(this.Data))).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            await Assert.That(File.ReadAllText(file)).DoesNotContain(privateKey);
         }
 
-        using (EncryptedFileSecretsStore.Open(this.StorePath, this.Platform.StoreKey))
-        {
-        }
+        await Assert.That(this.Host.Lines.Any(line => line.Contains(privateKey, StringComparison.Ordinal))).IsFalse();
+        await Assert.That(string.Concat(this.Host.Files.Values)).DoesNotContain(privateKey);
+        await Assert.That(this.Output.ToString()).DoesNotContain(privateKey);
+        await Assert.That(this.Host.Files.ContainsKey(CredentialPath)).IsFalse();
 
         // it enrols as the service would: kind local, bound to its machine, its key released by the platform
         var enrolment = this.Platform.EnrolmentBodies.Single();
@@ -534,52 +539,107 @@ public sealed class InstallTests : InstallerTestBase
         await Assert.That(enrolment.GetProperty("key_source").GetString()).IsEqualTo("cogito2");
         await Assert.That(enrolment.GetProperty("key_protection").GetString()).IsEqualTo("platform");
 
-        // nothing sealed
-        await Assert.That(this.Host.SealedInput).IsNull();
-        await Assert.That(this.Host.Files.Keys.Any(path => path.StartsWith("/etc/credstore.encrypted", StringComparison.Ordinal))).IsFalse();
-        await Assert.That(this.Host.Directories).DoesNotContain("/etc/credstore.encrypted");
-
         var unit = this.Host.Files[UnitPath];
         await Assert.That(unit).IsEqualTo(SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", this.Data, "cogito-supervisor", StoreKeySource.Cogito2, null));
         await Assert.That(unit).Contains($"ExecStart=/opt/cogito/supervisor/cogito-supervisor --data {this.Data} --key-source cogito2\n");
-        await Assert.That(unit).DoesNotContain("LoadCredentialEncrypted");
+        await Assert.That(unit).Contains($"LoadCredentialEncrypted=identity:{IdentityPath}\n");
         await Assert.That(unit).Contains("RestartPreventExitStatus=3 4 5\n");
 
         var said = this.Output.ToString();
-        await Assert.That(said).Contains("This machine has no TPM that systemd can use: the supervisor is installed as a weak host");
         await Assert.That(said).Contains("its store key is released by Cogito² at every start, and disabling the supervisor in the web app stops it");
-        await Assert.That(said).Contains($"Its identity key is in {IdentityFile.PathIn(this.Data)}, protected only by the file's permissions");
+        await Assert.That(said).Contains("Its identity is sealed with this machine's TPM.");
         await Assert.That(said).Contains("can't start while the platform is unreachable, and is started again until it can");
         await Assert.That(said).Contains("install with --key-source systemd");
-        await Assert.That(said).DoesNotContain("whoever has the disk has the key");
+        await Assert.That(said).DoesNotContain("whoever has the disk");
+        await Assert.That(said).DoesNotContain("identity.json");
     }
 
-    // Feature 0025, Scenario: A TPM, cogito2 named: a weak host
+    // Feature 0030, Scenario: A machine without a TPM: the identity sealed with the host secret alone
     [Test]
-    public async Task WithATpmAndCogito2NamedItIsAWeakHostAndNothingIsSealed()
+    public async Task WithoutATpmItSealsTheIdentityWithTheHostSecretAndSaysWhoeverHasTheDiskCanAskForTheKey()
+    {
+        this.Host.HasTpm = false;
+
+        var exitCode = await this.InstallAsync(key: ConnectionKey(WeakHost));
+
+        await Assert.That(exitCode).IsEqualTo(0);
+        await Assert.That(this.Host.Lines).Contains($"systemd-creds encrypt --with-key=host --name=identity - {IdentityPath}");
+        await Assert.That(this.Host.Files[UnitPath]).Contains($"LoadCredentialEncrypted=identity:{IdentityPath}\n");
+        await Assert.That(File.Exists(IdentityFile.PathIn(this.Data))).IsFalse();
+        this.SealedIdentity().Identity.Dispose();
+
+        var said = this.Output.ToString();
+        await Assert.That(said).Contains("released by Cogito² at every start");
+        await Assert.That(said).Contains("its identity is sealed with a secret on the same disk, so whoever has the disk can ask for the store key until the supervisor is disabled");
+        await Assert.That(said).DoesNotContain("sealed with this machine's TPM");
+    }
+
+    // Feature 0030, Scenario: cogito2 named is the default
+    [Test]
+    public async Task WithCogito2NamedItIsTheSameWeakHost()
     {
         var exitCode = await this.InstallAsync(key: ConnectionKey(WeakHost), keySource: StoreKeySource.Cogito2);
 
         await Assert.That(exitCode).IsEqualTo(0);
-        await Assert.That(this.Host.SealedInput).IsNull();
+        await Assert.That(this.Host.Lines).Contains($"systemd-creds encrypt --with-key=host+tpm2 --name=identity - {IdentityPath}");
         await Assert.That(this.Host.Files.ContainsKey(CredentialPath)).IsFalse();
         await Assert.That(this.Host.Files[UnitPath]).Contains("--key-source cogito2\n");
-        await Assert.That(File.Exists(IdentityFile.PathIn(this.Data))).IsTrue();
-        await Assert.That(this.Output.ToString()).Contains("released by Cogito² at every start");
-        await Assert.That(this.Output.ToString()).DoesNotContain("This machine has no TPM");
-        await Assert.That(this.Output.ToString()).DoesNotContain("sealed with this machine's TPM");
     }
 
-    // Feature 0025, Scenario: A TPM, no key source named: sealed as today
+    // Feature 0030, Scenario: systemd named: the store key sealed as Feature 0024 has it, and no identity credential
     [Test]
-    public async Task WithATpmAndNoKeySourceNamedItSealsAsBefore()
+    public async Task WithSystemdNamedItSealsTheStoreKeyAndMakesNoIdentityCredential()
     {
-        await this.InstallAsync();
+        await this.InstallAsync(keySource: StoreKeySource.Systemd);
 
         await Assert.That(this.Host.SealedInput).IsNotNull();
+        await Assert.That(this.Host.Lines).Contains($"systemd-creds encrypt --with-key=host+tpm2 --name=store-key - {CredentialPath}");
         await Assert.That(this.Host.Files[UnitPath]).Contains("--key-source systemd --key-protection hardware\n");
+        await Assert.That(this.Host.Files[UnitPath]).DoesNotContain("LoadCredentialEncrypted=identity");
+        await Assert.That(this.Host.Files.ContainsKey(IdentityPath)).IsFalse();
         await Assert.That(this.Platform.Paths).IsEmpty();
         await Assert.That(File.Exists(IdentityFile.PathIn(this.Data))).IsFalse();
+    }
+
+    // Feature 0030, Scenario: Sealing fails: the install fails, naming the step, and no unit is written
+    [Test]
+    public async Task AnIdentityThatCannotBeSealedFailsTheInstallNamingTheStepAndWritesNoUnit()
+    {
+        this.Host.Failing = "systemd-creds encrypt";
+
+        var exitCode = await this.InstallAsync(key: ConnectionKey(WeakHost));
+
+        await Assert.That(exitCode).IsEqualTo(1);
+        var said = this.Output.ToString();
+        await Assert.That(said).Contains("its identity couldn't be sealed to this machine");
+        await Assert.That(said).Contains($"'systemd-creds encrypt --with-key=host+tpm2 --name=identity - {IdentityPath}' failed with exit code 1");
+        await Assert.That(said).Contains("no unit was written");
+        await Assert.That(said).Contains("reissue one in the web app");
+        await Assert.That(this.Host.Files.ContainsKey(UnitPath)).IsFalse();
+        await Assert.That(this.Host.Users).IsEmpty();
+        await Assert.That(this.Host.Lines.Any(line => line.StartsWith("systemctl", StringComparison.Ordinal) && line != "systemctl --version")).IsFalse();
+        await Assert.That(File.Exists(IdentityFile.PathIn(this.Data))).IsFalse();
+    }
+
+    // An identity.json an earlier weak host left in the folder is sealed, when the key given is its own, and removed.
+    [Test]
+    public async Task AnIdentityJsonLeftInTheFolderIsSealedAndRemoved()
+    {
+        Directory.CreateDirectory(this.Data);
+        var connection = global::Cogito.Supervisor.Connection.ConnectionKey.TryParse(ConnectionKey(WeakHost), out var parsed)
+            ? parsed
+            : throw new InvalidOperationException("Not a connection key.");
+        using var earlier = IdentityKey.Create();
+        IdentityFile.Write(this.Data, connection, earlier);
+
+        var exitCode = await this.InstallAsync(key: ConnectionKey(WeakHost));
+
+        await Assert.That(exitCode).IsEqualTo(0);
+        await Assert.That(File.Exists(IdentityFile.PathIn(this.Data))).IsFalse();
+        var sealedIdentity = this.SealedIdentity();
+        await Assert.That(sealedIdentity.Identity.PublicKeySpki).IsEqualTo(earlier.PublicKeySpki);
+        await Assert.That(this.Platform.Enrolled).IsEqualTo(earlier.PublicKeySpki);
+        sealedIdentity.Identity.Dispose();
     }
 
     // Feature 0025, Scenario Outline: The platform refuses at install
@@ -589,7 +649,6 @@ public sealed class InstallTests : InstallerTestBase
     [Arguments(HttpStatusCode.Forbidden, "urn:cogito2:supervisor:deleted", false, 5, "it was deleted")]
     public async Task APlatformThatRefusesEndsTheInstallWithItsExitCodeAndNothingMade(HttpStatusCode status, string type, bool atEnrolment, int code, string detail)
     {
-        this.Host.HasTpm = false;
         if (atEnrolment)
         {
             // a supervisor of another kind is refused when it enrols, which the release asks it to first
@@ -614,7 +673,6 @@ public sealed class InstallTests : InstallerTestBase
     [Test]
     public async Task APlatformThatCannotBeReachedEndsTheInstallWithTwoAndARerunWorks()
     {
-        this.Host.HasTpm = false;
         this.Platform.Unreachable = int.MaxValue;
 
         var exitCode = await this.InstallAsync(key: ConnectionKey(WeakHost));
@@ -636,7 +694,6 @@ public sealed class InstallTests : InstallerTestBase
     [Arguments(StoreKeySource.Cogito2, "the store key is the platform's")]
     public async Task ItsOwnStoreKeyWithAWeakHostIsRefusedBeforeAnythingIsMade(StoreKeySource? named, string says)
     {
-        this.Host.HasTpm = named is not null;
         this.Host.Input.Enqueue(Convert.ToBase64String(Key(0x4D)));
 
         var exitCode = await this.InstallAsync(key: ConnectionKey(WeakHost), storeKeyFromStandardInput: true, keySource: named);
@@ -654,7 +711,6 @@ public sealed class InstallTests : InstallerTestBase
     [Test]
     public async Task AFolderMadeUnderAnotherKeyIsRefusedForAWeakHost()
     {
-        this.Host.HasTpm = false;
         Directory.CreateDirectory(this.Data);
         using (var store = EncryptedFileSecretsStore.Open(this.StorePath, Key(0x4D)))
         {
@@ -668,6 +724,22 @@ public sealed class InstallTests : InstallerTestBase
         await Assert.That(this.Output.ToString()).Contains("uninstall with --delete-data, or install into an empty folder");
         await this.NothingWasInstalled();
         await Assert.That(this.Host.Users).IsEmpty();
+    }
+
+    /// <summary>
+    /// The identity piped to <c>systemd-creds encrypt</c>, read as the service reads it from the credential its unit
+    /// decrypts into <c>$CREDENTIALS_DIRECTORY</c>.
+    /// </summary>
+    private (global::Cogito.Supervisor.Connection.ConnectionKey Connection, IdentityKey Identity) SealedIdentity()
+    {
+        var credentials = this.OtherData("credentials");
+        Directory.CreateDirectory(credentials);
+        File.WriteAllText(Path.Combine(credentials, "identity"), this.Host.SealedInput!);
+        var read = IdentityFile.Read(this.Data, credentials)!.Value;
+        File.Delete(Path.Combine(credentials, "identity"));
+        return read.Source == IdentitySource.Credential
+            ? (read.Connection, read.Identity)
+            : throw new InvalidOperationException("The identity was not read from the credential.");
     }
 
     /// <summary>No credential, no unit, and no service enabled.</summary>

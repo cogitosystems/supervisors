@@ -221,7 +221,9 @@ public static class SupervisorProgram
                             checking ? () => null : () => InitialKey(builder.Configuration) ?? AskIfThereIsAConsole(),
                             logger,
                             onRefusal: checking ? OnRefusal.Exit : onRefusal,
-                            refusedRetry: builder.Configuration.GetValue<TimeSpan?>("Connection:RefusedRetry")),
+                            refusedRetry: builder.Configuration.GetValue<TimeSpan?>("Connection:RefusedRetry"),
+                            // an installed weak host's identity is sealed, and its unit decrypts it here (Feature 0030)
+                            credentialsDirectory: builder.Configuration[SystemdCredentialStoreKey.CredentialsDirectoryVariable]),
                         _ => null,
                     });
                 open = () => SecretStoreComposition.Open(dataDirectory, source);

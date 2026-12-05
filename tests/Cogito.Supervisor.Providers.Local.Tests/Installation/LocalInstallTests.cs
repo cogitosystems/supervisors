@@ -1,4 +1,5 @@
 using Cogito.Supervisor.Providers.Local.Installation;
+using Cogito.Supervisor.Secrets;
 
 namespace Cogito.Supervisor.Providers.Local.Tests.Installation;
 
@@ -18,7 +19,7 @@ public sealed class LocalInstallTests : InstallerTestBase
     [Test]
     public async Task ItPlacesTheLauncherAndTheSudoersRuleAndALocalUnit()
     {
-        var exitCode = await this.InstallAsync();
+        var exitCode = await this.InstallAsync(keySource: StoreKeySource.Systemd);
 
         await Assert.That(exitCode).IsEqualTo(0);
         await Assert.That(this.Host.Files[Launcher]).IsEqualTo("setup, 1.2.0");
@@ -46,7 +47,7 @@ public sealed class LocalInstallTests : InstallerTestBase
     [Test]
     public async Task TheCheckRunsAfterTheRuleAndBeforeTheServiceStarts()
     {
-        await this.InstallAsync();
+        await this.InstallAsync(keySource: StoreKeySource.Systemd);
 
         var lines = this.Host.Lines.ToList();
         var rule = lines.IndexOf($"visudo -cf {Sudoers}.new");
@@ -59,12 +60,10 @@ public sealed class LocalInstallTests : InstallerTestBase
     }
 
     // Feature 0025, Scenario: A weak host's preflight at install: the launcher and the rule as for any local supervisor,
-    // and its check run as its user with its own key source and no credential.
+    // and its check run as its user with its own key source; Feature 0030: and with its sealed identity, as its unit loads it.
     [Test]
-    public async Task AWeakHostHasTheLauncherAndTheRuleAndItsCheckLoadsNoCredential()
+    public async Task AWeakHostHasTheLauncherAndTheRuleAndItsCheckLoadsItsSealedIdentity()
     {
-        this.Host.HasTpm = false;
-
         var exitCode = await this.InstallAsync(key: ConnectionKey(Guid.NewGuid().ToString("N")));
 
         await Assert.That(exitCode).IsEqualTo(0);
@@ -76,8 +75,8 @@ public sealed class LocalInstallTests : InstallerTestBase
         var check = lines.FindIndex(line => line.StartsWith("systemd-run ", StringComparison.Ordinal));
         await Assert.That(rule).IsLessThan(check);
         await Assert.That(lines[check]).IsEqualTo(
-            $"systemd-run --quiet --pipe --wait --collect --uid=cogito-supervisor --gid=cogito-supervisor -- /opt/cogito/supervisor/cogito-supervisor check --data {this.Data} --key-source cogito2");
-        await Assert.That(lines[check]).DoesNotContain("--property");
+            $"systemd-run --quiet --pipe --wait --collect --uid=cogito-supervisor --gid=cogito-supervisor --property=LoadCredentialEncrypted=identity:{IdentityPath} -- /opt/cogito/supervisor/cogito-supervisor check --data {this.Data} --key-source cogito2");
+        await Assert.That(lines[check]).DoesNotContain("store-key");
     }
 
     // #7, R4: where bundles come from is the assignment's to say, so install takes no --releases.

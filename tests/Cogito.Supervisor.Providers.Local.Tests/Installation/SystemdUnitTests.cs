@@ -59,10 +59,10 @@ public sealed class SystemdUnitTests
         await Assert.That(unit).Contains($"ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd --key-protection {protection}\n");
     }
 
-    // Feature 0025, ADR-0040: a weak host loads no credential, records no protection, and is started again after a start
-    // that couldn't reach the platform (2); a refusal (3, 4, 5) still keeps it down.
+    // Feature 0025, ADR-0040: a weak host records no protection, and is started again after a start that couldn't reach
+    // the platform (2); a refusal (3, 4, 5) still keeps it down. Feature 0030, ADR-0045: it loads its sealed identity.
     [Test]
-    public async Task AWeakHostsUnitNamesCogito2LoadsNoCredentialAndIsRestartedOnTwo()
+    public async Task AWeakHostsUnitNamesCogito2LoadsItsSealedIdentityAndIsRestartedOnTwo()
     {
         var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", StoreKeySource.Cogito2, null);
 
@@ -75,6 +75,7 @@ public sealed class SystemdUnitTests
             "[Service]\n" +
             "User=cogito-supervisor\n" +
             "ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source cogito2\n" +
+            "LoadCredentialEncrypted=identity:/etc/credstore.encrypted/cogito-supervisor-identity\n" +
             "Restart=on-failure\n" +
             "RestartSec=10\n" +
             "RestartPreventExitStatus=3 4 5\n" +
@@ -105,6 +106,7 @@ public sealed class SystemdUnitTests
         await Assert.That(SystemdUnit.ServiceName("edge-2")).IsEqualTo("cogito-edge-2");
         await Assert.That(SystemdUnit.UnitPath("edge-2")).IsEqualTo("/etc/systemd/system/cogito-edge-2.service");
         await Assert.That(SystemdUnit.CredentialPath("edge-2")).IsEqualTo("/etc/credstore.encrypted/cogito-edge-2-store-key");
+        await Assert.That(SystemdUnit.IdentityCredentialPath("edge-2")).IsEqualTo("/etc/credstore.encrypted/cogito-edge-2-identity");
         await Assert.That(unit).Contains("Description=Cogito² supervisor (edge-2)\n");
         await Assert.That(unit).Contains("User=cogito-edge-2\n");
         await Assert.That(unit).Contains("LoadCredentialEncrypted=store-key:/etc/credstore.encrypted/cogito-edge-2-store-key\n");

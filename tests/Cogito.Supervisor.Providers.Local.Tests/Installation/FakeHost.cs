@@ -59,7 +59,7 @@ internal sealed class FakeHost : IHostCommands
     /// <summary>The command lines run, in order.</summary>
     public IEnumerable<string> Lines => this.Commands.Select(command => command.Line);
 
-    /// <summary>What was piped to <c>systemd-creds encrypt</c>: the store key, as the installer hands it over.</summary>
+    /// <summary>What was piped to <c>systemd-creds encrypt</c>: the store key, or a weak host's identity, as the installer hands it over.</summary>
     public string? SealedInput => this.Commands.SingleOrDefault(command => command.Line.StartsWith("systemd-creds encrypt", StringComparison.Ordinal))?.StandardInput;
 
     public Task<CommandResult> RunAsync(string file, IReadOnlyList<string> arguments, string? standardInput = null)

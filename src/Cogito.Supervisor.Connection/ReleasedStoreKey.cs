@@ -16,7 +16,9 @@ public sealed class RefusedStoreKeyException(string message, int exitCode) : Sto
 /// The key source <c>cogito2</c> (ADR-0271, ADR-0276): the store key is held by Cogito² and released to the node at
 /// every start, for a host with nothing to seal a key with. The node's identity and connection therefore live beside
 /// its store, in <see cref="IdentityFile"/>, written when a connection key is accepted, which always makes a new
-/// identity (ADR-0260), and read at each start. Reading the key enrols the node if the platform does not know its
+/// identity (ADR-0260), and read at each start: from the credential an installed weak host's unit decrypts, when there
+/// is one, else from <c>identity.json</c> (Feature 0030, ADR-0045). The installer is handed a new identity to seal
+/// instead of having it written. Reading the key enrols the node if the platform does not know its
 /// identity yet, asks for the key by a signed request, and opens the sealed answer. A new connection key replaces the
 /// file only once the platform has released the key to its identity, so a key the platform refuses leaves the node as
 /// it was.
@@ -51,12 +53,21 @@ public sealed class ReleasedStoreKey : IStoreKeySource, IDisposable
     private readonly TimeSpan retry;
     private readonly OnRefusal onRefusal;
     private readonly TimeSpan refusedRetry;
+    private readonly string? credentialsDirectory;
+    private readonly Action<ConnectionKey, IdentityKey>? save;
 
     /// <param name="given">The connection key given at this start, or none.</param>
     /// <param name="ask">Asks for a connection key when there is none given and none saved; answers none when nobody can be asked.</param>
     /// <param name="transport">What the requests are sent with; by default the system's handler.</param>
     /// <param name="onRefusal">Whether a refusal exits, by default, or waits (ADR-0333).</param>
     /// <param name="refusedRetry">How long a node waiting on a refusal waits before it asks again.</param>
+    /// <param name="credentialsDirectory">
+    /// systemd's <c>$CREDENTIALS_DIRECTORY</c>, where an installed weak host's sealed identity is, or none (Feature 0030).
+    /// </param>
+    /// <param name="save">
+    /// What is done with a new identity once the platform has released the key to it; by default it is written to
+    /// <c>identity.json</c>. The installer seals it instead (ADR-0045).
+    /// </param>
     public ReleasedStoreKey(
         Connector connector,
         ConnectionKey? given,
@@ -66,7 +77,9 @@ public sealed class ReleasedStoreKey : IStoreKeySource, IDisposable
         TimeProvider? time = null,
         TimeSpan? retry = null,
         OnRefusal onRefusal = OnRefusal.Exit,
-        TimeSpan? refusedRetry = null)
+        TimeSpan? refusedRetry = null,
+        string? credentialsDirectory = null,
+        Action<ConnectionKey, IdentityKey>? save = null)
     {
         ArgumentNullException.ThrowIfNull(connector);
         ArgumentNullException.ThrowIfNull(ask);
@@ -81,6 +94,8 @@ public sealed class ReleasedStoreKey : IStoreKeySource, IDisposable
         this.retry = retry ?? DefaultRetry;
         this.onRefusal = onRefusal;
         this.refusedRetry = refusedRetry ?? new ConnectionOptions().RefusedRetry;
+        this.credentialsDirectory = string.IsNullOrWhiteSpace(credentialsDirectory) ? null : credentialsDirectory;
+        this.save = save;
     }
 
     public string Description => "cogito2 (released by the platform at each start)";
@@ -98,20 +113,39 @@ public sealed class ReleasedStoreKey : IStoreKeySource, IDisposable
     {
         ArgumentException.ThrowIfNullOrEmpty(dataDirectory);
 
-        var accepted = this.Settle(dataDirectory);
+        var read = this.Settle(dataDirectory);
 
-        this.logger.LogWarning(
-            "The key source cogito2 keeps this node's identity key in {IdentityFile}, protected only by the file's permissions. Use it on a host with nothing to seal a key with; anywhere else, seal one.",
-            IdentityFile.PathIn(dataDirectory));
+        // which identity it read (Feature 0030): the sealed credential, or identity.json, which is in plaintext
+        if (read == IdentitySource.Credential)
+        {
+            this.logger.LogInformation(
+                "Read this node's identity from the sealed credential '{Credential}' in {CredentialsDirectory}.",
+                IdentityFile.CredentialName,
+                this.credentialsDirectory);
+        }
+        else if (read == IdentitySource.File || this.save is null)
+        {
+            this.logger.LogWarning(
+                "The key source cogito2 keeps this node's identity key in {IdentityFile}, protected only by the file's permissions. Use it on a host with nothing to seal a key with; anywhere else, seal one, or install it with 'supervisor.sh install', which seals its identity.",
+                IdentityFile.PathIn(dataDirectory));
+        }
 
         // Before the host is built there is no loop to await on, and nothing else is running.
         var key = ReleaseAsync(this.connector, this.Connection!, this.Identity!, this.logger, this.transport, this.time, this.retry, CancellationToken.None, this.onRefusal, this.refusedRetry)
             .GetAwaiter()
             .GetResult();
 
-        if (accepted)
+        if (read is null)
         {
-            IdentityFile.Write(dataDirectory, this.Connection!, this.Identity!);
+            if (this.save is { } handOver)
+            {
+                handOver(this.Connection!, this.Identity!);
+            }
+            else
+            {
+                IdentityFile.Write(dataDirectory, this.Connection!, this.Identity!);
+            }
+
             this.logger.LogInformation("Accepted a connection key for {NodeId}: its new identity is saved.", this.Connection!.NodeId);
         }
 
@@ -337,24 +371,31 @@ public sealed class ReleasedStoreKey : IStoreKeySource, IDisposable
 
     /// <summary>
     /// The connection and identity to start with: a key given now that is not the one saved makes a new identity, to be
-    /// saved once the platform has taken it, and then this answers <see langword="true"/>; otherwise what is saved;
-    /// otherwise one asked for.
+    /// saved once the platform has taken it, and then this answers <see langword="null"/>; otherwise what is saved, and
+    /// where it was read from; otherwise one asked for. A sealed identity is never replaced at start (ADR-0045): the
+    /// process can't seal, and a plaintext identity beside the sealed one would undo it.
     /// </summary>
-    private bool Settle(string dataDirectory)
+    private IdentitySource? Settle(string dataDirectory)
     {
-        var saved = IdentityFile.Read(dataDirectory);
+        var saved = IdentityFile.Read(dataDirectory, this.credentialsDirectory);
 
         if (saved is { } held && (this.given is null || this.given == held.Connection))
         {
-            (this.Connection, this.Identity) = held;
-            return false;
+            (this.Connection, this.Identity) = (held.Connection, held.Identity);
+            return held.Source;
         }
 
         saved?.Identity.Dispose();
+        if (saved?.Source == IdentitySource.Credential)
+        {
+            throw new StoreKeyException(
+                "This supervisor's identity is sealed to this machine, and a new connection key can't be taken at start: reinstall it with the new key ('sudo ./supervisor.sh uninstall', then install).");
+        }
+
         this.Connection = this.given ?? this.ask() ?? throw new StoreKeyException(
             "The key source cogito2 has no connection key: run it once interactively, pass its key with --key <key>, or set Connection:InitialKey.");
         this.Identity = IdentityKey.Create();
-        return true;
+        return null;
     }
 
     private static Uri Address(Uri platform) =>

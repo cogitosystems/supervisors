@@ -1,12 +1,13 @@
 using System.Text.RegularExpressions;
+using Cogito.Supervisor.Connection;
 using Cogito.Supervisor.Secrets;
 
 namespace Cogito.Supervisor.Providers.Local.Installation;
 
 /// <summary>
 /// The names and the unit of an installed supervisor (ADR-0264): the service <c>cogito-&lt;name&gt;</c>, its user of the
-/// same name, and its store key sealed as a systemd credential, or released by Cogito² at every start (ADR-0040). The key
-/// is in none of them.
+/// same name, and its store key sealed as a systemd credential, or released by Cogito² at every start (ADR-0040), when
+/// its identity is the credential sealed instead (ADR-0045). Neither key is in any of them.
 /// </summary>
 internal static partial class SystemdUnit
 {
@@ -26,6 +27,9 @@ internal static partial class SystemdUnit
 
     public static string CredentialDirectory => "/etc/credstore.encrypted";
 
+    /// <summary>A weak host's sealed identity (Feature 0030, ADR-0045): <c>/etc/credstore.encrypted/cogito-&lt;name&gt;-identity</c>.</summary>
+    public static string IdentityCredentialPath(string name) => $"{CredentialDirectory}/{ServiceName(name)}-identity";
+
     /// <summary>Where a <c>local</c> supervisor's one sudoers rule is written (ADR-0340).</summary>
     public static string SudoersDirectory => "/etc/sudoers.d";
 
@@ -44,9 +48,10 @@ internal static partial class SystemdUnit
     /// With <see cref="StoreKeySource.Systemd"/> its store key is loaded from the sealed credential, it records how the key
     /// was sealed, <paramref name="protection"/> (<c>hardware</c> or <c>disk</c>), for the supervisor to report
     /// (ADR-0039), and it is not restarted on 2 (no store key), 3 (refused until allowed), 4 (wrong kind) or 5 (refused
-    /// for good). With <see cref="StoreKeySource.Cogito2"/>, a weak host (ADR-0040), there is no credential and no
-    /// protection to record (the source reports <c>platform</c> itself), and 2, a platform it couldn't reach, is
-    /// restarted, so that a weak host started while the network is down connects once it is back.
+    /// for good). With <see cref="StoreKeySource.Cogito2"/>, a weak host (ADR-0040), it loads its sealed identity, the
+    /// credential <c>identity</c> (ADR-0045), there is no protection to record (the source reports <c>platform</c>
+    /// itself), and 2, a platform it couldn't reach, is restarted, so that a weak host started while the network is down
+    /// connects once it is back.
     /// </para>
     /// </summary>
     public static string Render(string name, string binaryPath, string dataDirectory, string user, StoreKeySource source, string? protection)
@@ -57,7 +62,10 @@ internal static partial class SystemdUnit
                 $"--key-source systemd --key-protection {protection}",
                 $"LoadCredentialEncrypted=store-key:{CredentialPath(name)}\n",
                 "2 3 4 5"),
-            StoreKeySource.Cogito2 => ("--key-source cogito2", string.Empty, "3 4 5"),
+            StoreKeySource.Cogito2 => (
+                "--key-source cogito2",
+                $"LoadCredentialEncrypted={IdentityFile.CredentialName}:{IdentityCredentialPath(name)}\n",
+                "3 4 5"),
             _ => throw new ArgumentOutOfRangeException(nameof(source), source, "A unit is installed with the key source systemd or cogito2."),
         };
 
