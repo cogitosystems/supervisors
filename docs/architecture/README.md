@@ -51,3 +51,4 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0037](0037-a-container-logs-to-the-console.md) | A supervisor logs to files or the console, chosen by `Log`; the image chooses the console | Accepted | #9 |
 | [0038](0038-a-supervisor-reports-its-key-source-and-what-it-means.md) | A supervisor reports its key source and what protects its store (`key_source`, `key_protection`, protocol 1.4); each source says its protection | Accepted | #24 |
 | [0039](0039-the-installer-records-how-it-sealed-the-store-key.md) | The installer runs `has-tpm2` before sealing, seals explicitly, and records `--key-protection hardware` or `disk` in the unit | Accepted | #24 |
+| [0040](0040-a-supervisor-without-a-tpm-installs-as-a-weak-host.md) | A supervisor on a machine without a TPM installs as a weak host (`install --key-source` overrides), connected at install as a gateway is | Accepted | #25 |
