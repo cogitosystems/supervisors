@@ -104,7 +104,7 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
         await this.RunAsync(harness, runs ? "start" : "stop", [], null, ReadTimeout, cancellationToken);
         await work.ReportAsync(
             runs ? WorkPhases.Started : WorkPhases.Stopped,
-            runs ? $"The gateway is started at version {version}." : $"The gateway is installed at version {version}, and stopped.",
+            runs ? await this.StartedAsync(harness, version, cancellationToken) : $"The gateway is installed at version {version}, and stopped.",
             cancellationToken: cancellationToken);
     }
 
@@ -115,7 +115,10 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
         var harness = RequireInstalled(work, status);
         var phase = target == "stop" ? WorkPhases.Stopped : WorkPhases.Started;
         await this.RunAsync(harness, target, [], null, ReadTimeout, cancellationToken);
-        await work.ReportAsync(phase, phase == WorkPhases.Stopped ? "The gateway is stopped." : $"The gateway is started at version {status.Installed}.", cancellationToken: cancellationToken);
+        await work.ReportAsync(
+            phase,
+            phase == WorkPhases.Stopped ? "The gateway is stopped." : await this.StartedAsync(harness, status.Installed!, cancellationToken),
+            cancellationToken: cancellationToken);
     }
 
     // A removal of the harness's gateway, as the assignment's KeepData says: uninstalled, keeping its data folder and
@@ -203,7 +206,29 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
             await this.RunAsync(harness, "start", [], null, ReadTimeout, cancellationToken);
         }
 
-        await work.ReportAsync(WorkPhases.Started, $"The gateway is started at version {version}.", cancellationToken: cancellationToken);
+        await work.ReportAsync(WorkPhases.Started, await this.StartedAsync(harness, version, cancellationToken), cancellationToken: cancellationToken);
+    }
+
+    // What a started harness's report says (feature 0027, ADR-0041): its gateway's version, and its runtime and sandbox
+    // from status read again, since the read before the action describes the machine before it. Neither changes the
+    // phase or the outcome, and a second read that fails is logged and the report says the version alone.
+    private async Task<string> StartedAsync(string harness, string version, CancellationToken cancellationToken)
+    {
+        var started = $"The gateway is started at version {version}";
+        GatewayStatus status;
+        try
+        {
+            status = await this.StatusAsync(harness, cancellationToken);
+        }
+        catch (WorkFailedException failed)
+        {
+            logger.LogWarning("Harness {Harness}'s gateway is started, but its status could not be read again: {Reason}", harness, failed.Message);
+            return started + ".";
+        }
+
+        var message = status.Parts is { } parts ? $"{started}; {parts}." : started + ".";
+        logger.LogInformation("Harness {Harness}: {Message}", harness, message);
+        return message;
     }
 
     // Installs or upgrades from the bundle. A download is not kept either way: once installed it is not needed, and one

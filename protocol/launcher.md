@@ -5,13 +5,20 @@ gateway itself: it runs **Setup**, the program released with every harness versi
 (cogito2 ADR-0277), through the one path a sudoers rule lets it run as root (cogito2 ADR-0278). This page is what a
 supervisor expects of Setup. It is owned here, on the same terms as the platform protocol
 ([ADR-0010](../docs/architecture/0010-the-protocol-is-written-down-here.md)): Setup, which is cogito2's, checks itself
-against a copy. It is version `2.0`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
-and no target or option is removed or changes meaning within a major version.
+against a copy. It is version `2.1`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
+and no target or option is removed or changes meaning within a major version. Its version, and the supervisor
+protocol's, are also in [`versions.json`](versions.json)
+([ADR-0042](../docs/architecture/0042-the-contracts-versions-are-in-protocol-versions-json.md)).
 
 `2.0` ([ADR-0028](../docs/architecture/0028-setup-holds-a-gateway-per-harness.md)) gives a machine a gateway per
 harness: every target but `check` names its harness with `--harness`, and `status` answers for that harness's gateway,
 without `harness`. It breaks `1.0`, which held one gateway per machine; no `local` machine was in use, and a machine
 set up by a `1.0` Setup is reinstalled. A supervisor of this version needs a Setup that speaks `2.0`.
+
+`2.1` ([ADR-0041](../docs/architecture/0041-launcher-contract-2-1-adds-the-runtime-and-the-sandbox.md)) adds
+`runtime` and `sandbox` to `status`: what the agent runtime and the sandbox a harness version may carry beside its
+gateway are. It is additive: a `2.0` Setup writes neither, which a supervisor reads as `null`, and a `2.0` supervisor
+ignores them.
 
 ## The launcher
 
@@ -87,7 +94,7 @@ waits for it to end before the next.
 written, nulls too:
 
 ```json
-{"installed":"1.4.0","key_source":"systemd","connected":true,"active":true}
+{"installed":"1.4.0","key_source":"systemd","connected":true,"active":true,"runtime":"running","sandbox":"ready"}
 ```
 
 | Field | |
@@ -96,9 +103,17 @@ written, nulls too:
 | `key_source` | The key source it was installed with, `systemd` or `cogito2`, or `null`. |
 | `connected` | Whether the harness's data folder holds a connection: an identity, and its data. True for a gateway uninstalled with its data kept. |
 | `active` | Whether the harness's gateway's service is active. |
+| `runtime` | The agent runtime of the version installed for the harness: `running` (its service is active), `waiting` (its path unit is active and its service not: the gateway hasn't written its configuration yet), `failed` (its service failed), `stopped` (neither is active), or `null` (the version has no runtime, or none is installed). Since `2.1`. |
+| `sandbox` | The sandbox engine of the version installed for the harness: `ready` (the harness's Podman socket answers and its image is there), `unavailable` (the version has a sandbox that isn't ready), or `null` (the version has none, or none is installed). Since `2.1`. |
 
-A harness Setup holds nothing of is `{"installed":null,"key_source":null,"connected":false,"active":false}`. `1.0`'s
+A harness Setup holds nothing of is
+`{"installed":null,"key_source":null,"connected":false,"active":false,"runtime":null,"sandbox":null}`. `1.0`'s
 `harness` is gone: the caller named it.
+
+A supervisor reads an absent `runtime` or `sandbox` (a `2.0` Setup's) as `null`, and shows a value it doesn't know as
+it is. Neither fails an action: after one that leaves a harness started, a supervisor reads `status` again and its
+`started` report names them where they are not `null` (`The gateway is started at version 1.4.0; its runtime is
+waiting for its configuration.`).
 
 A supervisor reads the **last line of the output that starts with `{`**, and ignores a field it doesn't know. Output
 with no such line, or one that isn't JSON, is a failure of the action.

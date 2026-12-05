@@ -14,7 +14,8 @@ namespace Cogito.Supervisor.Providers.Local.Tests;
 /// <c>status --harness</c> reports it and changes it as each target would, and a fake download host: every row of R5's
 /// table, that the connection key is fetched only for a gateway that is not connected and goes to the launcher's standard
 /// input alone, its preflight; that it deploys the assignment's bundle, deleted once used (#7, R1 to R3); and that it acts
-/// on the assignment's harness's gateway alone, one action at a time (#20, R3 to R6).
+/// on the assignment's harness's gateway alone, one action at a time (#20, R3 to R6); and that an action leaving a
+/// harness started reads its status again and reports its runtime and sandbox, which fail nothing (#27, ADR-0041).
 /// </summary>
 public sealed partial class LocalProviderTests : IDisposable
 {
@@ -60,6 +61,7 @@ public sealed partial class LocalProviderTests : IDisposable
             ["install", "--bundle", this.Downloaded("1.2.0"), "--key", "-", "--harness", Harness], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(install.Input).IsEqualTo(FakeReporter.Key);
         await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
+        await Assert.That(work.Reports[^1].Message).IsEqualTo("The gateway is started at version 1.2.0.");
         await Assert.That(work.Reports.Select(report => report.Message)).Contains("Downloading 1.2.0.");
         await Assert.That(work.Reports.Select(report => report.Message)).Contains("Installing 1.2.0.");
 
@@ -94,7 +96,7 @@ public sealed partial class LocalProviderTests : IDisposable
 
         await this.Provider().DeployAsync(work, CancellationToken.None);
 
-        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status"]);
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "status"]);
         await Assert.That(this.downloads.Requested).IsEmpty();
         await Assert.That(work.KeysAsked).IsEqualTo(0);
         await Assert.That(work.Reports.Single().Phase).IsEqualTo(WorkPhases.Started);
@@ -109,7 +111,7 @@ public sealed partial class LocalProviderTests : IDisposable
 
         await this.Provider().DeployAsync(work, CancellationToken.None);
 
-        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install", "status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(this.launcher.Runs[1].Arguments).IsEquivalentTo(
             ["install", "--bundle", this.Downloaded("1.3.0"), "--harness", Harness], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(this.launcher.Runs[1].Input).IsNull();
@@ -125,7 +127,7 @@ public sealed partial class LocalProviderTests : IDisposable
 
         await this.Provider().DeployAsync(work, CancellationToken.None);
 
-        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "upgrade"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "upgrade", "status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(work.KeysAsked).IsEqualTo(0);
         await Assert.That(this.launcher.Gateway(Harness).Installed).IsEqualTo("1.3.0");
     }
@@ -142,7 +144,7 @@ public sealed partial class LocalProviderTests : IDisposable
 
         await this.Provider().DeployAsync(work, CancellationToken.None);
 
-        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install", "status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(this.launcher.Runs[1].Arguments).Contains("--key");
         await Assert.That(work.KeysAsked).IsEqualTo(1);
         await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
@@ -172,8 +174,10 @@ public sealed partial class LocalProviderTests : IDisposable
 
         await this.Provider().DeployAsync(work, CancellationToken.None);
 
+        // Scenario: A stopped harness is not read again
         await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install", "stop"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Stopped);
+        await Assert.That(work.Reports[^1].Message).IsEqualTo("The gateway is installed at version 1.2.0, and stopped.");
         await Assert.That(this.launcher.Gateway(Harness).Active).IsFalse();
     }
 
@@ -187,7 +191,7 @@ public sealed partial class LocalProviderTests : IDisposable
         await this.Provider().UpdateAsync(work, CancellationToken.None);
 
         await Assert.That(this.downloads.Requested).IsEquivalentTo([EchoRelease.Address("1.3.0", Rid)]);
-        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "upgrade", "start"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "upgrade", "start", "status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(this.launcher.Runs[1].Arguments).IsEquivalentTo(
             ["upgrade", "--bundle", this.Downloaded("1.3.0"), "--harness", Harness], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(work.KeysAsked).IsEqualTo(0);
@@ -314,7 +318,7 @@ public sealed partial class LocalProviderTests : IDisposable
         await provider.DeployAsync(new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0")), CancellationToken.None);
 
         await Assert.That(this.downloads.Requested).IsEquivalentTo([EchoRelease.Address("1.2.0", Rid), EchoRelease.Address("1.2.0", Rid)]);
-        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install", "status", "install"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install", "status", "status", "install", "status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(this.BundlesLeft).IsEmpty();
     }
 
@@ -346,7 +350,8 @@ public sealed partial class LocalProviderTests : IDisposable
         await this.ActAsync(work);
 
         await Assert.That(this.launcher.Runs[1].Arguments).IsEquivalentTo([target, "--harness", Harness], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", target], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        string[] read = phase == WorkPhases.Started ? ["status", target, "status"] : ["status", target];
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(read, TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(work.Reports.Single().Phase).IsEqualTo(phase);
         await Assert.That(this.launcher.Gateway(Other).Active).IsTrue();
     }
@@ -434,8 +439,8 @@ public sealed partial class LocalProviderTests : IDisposable
 
         this.launcher.Holding.SetResult();
         await Task.WhenAll(deploy, stop);
-        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install", "status", "stop"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(this.launcher.Runs[3].Arguments).IsEquivalentTo(["stop", "--harness", Other], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install", "status", "status", "stop"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.launcher.Runs[4].Arguments).IsEquivalentTo(["stop", "--harness", Other], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     // #20, Edge: an id Setup cannot name fails before the launcher is run, naming it.
@@ -522,6 +527,102 @@ public sealed partial class LocalProviderTests : IDisposable
         await Assert.That(setup.Message).Contains("Linux, x64 or arm64");
     }
 
+    // #27, Scenario: A runtime waiting for its configuration
+    [Test]
+    public async Task ADeployReportsARuntimeWaitingForItsConfiguration()
+    {
+        this.launcher.Runtime = "waiting";
+        var work = new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0"));
+
+        await this.Provider().DeployAsync(work, CancellationToken.None);
+
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install", "status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
+        await Assert.That(work.Reports[^1].Message).IsEqualTo("The gateway is started at version 1.2.0; its runtime is waiting for its configuration.");
+        await Assert.That(this.logger.Lines).Contains($"Information: Harness {Harness}: The gateway is started at version 1.2.0; its runtime is waiting for its configuration.");
+    }
+
+    // #27, Scenario: A runtime running and a sandbox ready
+    [Test]
+    public async Task ARestartReportsARuntimeRunningAndASandboxReady()
+    {
+        this.launcher.Gateways[Harness] = new GatewayStatus("1.2.0", "cogito2", true, true);
+        this.launcher.Runtime = "running";
+        this.launcher.Sandbox = "ready";
+        var work = new FakeReporter(Assignment(WorkAssignment.Restart, version: "1.2.0"));
+
+        await this.ActAsync(work);
+
+        await Assert.That(work.Reports.Single().Message).IsEqualTo("The gateway is started at version 1.2.0; its runtime is running, and its sandbox is ready.");
+    }
+
+    // #27, Scenario Outline: A broken part fails nothing
+    [Test]
+    [Arguments("failed", "ready", "its runtime failed, and its sandbox is ready")]
+    [Arguments("running", "unavailable", "its runtime is running, and its sandbox is unavailable")]
+    [Arguments("stopped", null, "its runtime is stopped")]
+    public async Task ABrokenPartFailsNothing(string runtime, string? sandbox, string said)
+    {
+        this.launcher.Gateways[Harness] = new GatewayStatus("1.2.0", "cogito2", true, false);
+        this.launcher.Runtime = runtime;
+        this.launcher.Sandbox = sandbox;
+        var work = new FakeReporter(Assignment(WorkAssignment.Start, version: "1.2.0"));
+
+        await this.ActAsync(work);
+
+        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
+        await Assert.That(work.Reports[^1].Message).IsEqualTo($"The gateway is started at version 1.2.0; {said}.");
+    }
+
+    // #27, Scenarios: A version with neither; A value the supervisor doesn't know
+    [Test]
+    [Arguments(null, "The gateway is started at version 1.2.0.")]
+    [Arguments("restarting", "The gateway is started at version 1.2.0; its runtime is restarting.")]
+    public async Task ADeploySaysWhatItsStatusSays(string? runtime, string message)
+    {
+        this.launcher.Runtime = runtime;
+        var work = new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0"));
+
+        await this.Provider().DeployAsync(work, CancellationToken.None);
+
+        await Assert.That(work.Reports[^1].Message).IsEqualTo(message);
+    }
+
+    [Test]
+    public async Task AnUpdateReadsItsStatusAgainAndReportsIt()
+    {
+        this.launcher.Gateways[Harness] = new GatewayStatus("1.2.0", "cogito2", true, true);
+        this.launcher.Runtime = "waiting";
+        this.launcher.Sandbox = "unavailable";
+        var work = new FakeReporter(Assignment(WorkAssignment.Update, version: "1.3.0"));
+
+        await this.Provider().UpdateAsync(work, CancellationToken.None);
+
+        await Assert.That(work.Reports[^1].Message).IsEqualTo(
+            "The gateway is started at version 1.3.0; its runtime is waiting for its configuration, and its sandbox is unavailable.");
+    }
+
+    // #27, Scenario: The second status fails
+    [Test]
+    [Arguments(WorkAssignment.Start)]
+    [Arguments(WorkAssignment.Deploy)]
+    public async Task ASecondStatusThatFailsIsLoggedAndTheReportIsTodays(string action)
+    {
+        this.launcher.Gateways[Harness] = new GatewayStatus("1.2.0", "cogito2", true, action == WorkAssignment.Deploy);
+        this.launcher.Runtime = "running";
+        this.launcher.FailingAgain["status"] = new LauncherResult(1, "error: systemctl is not answering.");
+        var work = new FakeReporter(Assignment(action, version: "1.2.0"));
+
+        await this.ActAsync(work);
+
+        await Assert.That(this.launcher.Targets.Count(target => target == "status")).IsEqualTo(2);
+        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
+        await Assert.That(work.Reports[^1].Message).IsEqualTo("The gateway is started at version 1.2.0.");
+        await Assert.That(this.logger.Lines.Any(line =>
+            line.StartsWith($"Warning: Harness {Harness}'s gateway is started, but its status could not be read again", StringComparison.Ordinal)
+            && line.Contains("error: systemctl is not answering.", StringComparison.Ordinal))).IsTrue();
+    }
+
     // launcher 2.0: 1.0's harness is gone from status, and is ignored as any field it does not know
     [Test]
     public async Task StatusIsReadSnakeCaseAndAFieldItDoesNotKnowIsIgnored()
@@ -570,7 +671,7 @@ public sealed partial class LocalProviderTests : IDisposable
     }
 
     /// <summary>
-    /// The launcher over a machine holding a gateway per harness (launcher contract <c>2.0</c>): <c>status --harness</c>
+    /// The launcher over a machine holding a gateway per harness (launcher contract <c>2.1</c>): <c>status --harness</c>
     /// answers that harness's entry in <see cref="Gateways"/>, and each other target changes it as Setup would. A target
     /// in <see cref="Failing"/> answers that instead. Its path is a real file, as the preflight looks for one.
     /// </summary>
@@ -588,6 +689,15 @@ public sealed partial class LocalProviderTests : IDisposable
         public Dictionary<string, GatewayStatus> Gateways { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, LauncherResult> Failing { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>A target here answers this from its second run on, its first as Setup would.</summary>
+        public Dictionary<string, LauncherResult> FailingAgain { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>What <c>status</c> says of an installed gateway's runtime (launcher contract <c>2.1</c>).</summary>
+        public string? Runtime { get; set; }
+
+        /// <summary>What <c>status</c> says of an installed gateway's sandbox (launcher contract <c>2.1</c>).</summary>
+        public string? Sandbox { get; set; }
 
         public List<(IReadOnlyList<string> Arguments, string? Input)> Runs { get; } = [];
 
@@ -630,6 +740,11 @@ public sealed partial class LocalProviderTests : IDisposable
                 return failing;
             }
 
+            if (this.FailingAgain.TryGetValue(target, out var again) && this.Targets.Count(run => run == target) > 1)
+            {
+                return again;
+            }
+
             if (target == "check")
             {
                 return new LauncherResult(0, "ok: Linux\nok: running as root");
@@ -645,7 +760,8 @@ public sealed partial class LocalProviderTests : IDisposable
             switch (target)
             {
                 case "status":
-                    return new LauncherResult(0, $"Staging nothing.\n{JsonSerializer.Serialize(gateway, GatewayStatusJsonContext.Default.GatewayStatus)}");
+                    var said = gateway.Installed is null ? gateway : gateway with { Runtime = this.Runtime, Sandbox = this.Sandbox };
+                    return new LauncherResult(0, $"Staging nothing.\n{JsonSerializer.Serialize(said, GatewayStatusJsonContext.Default.GatewayStatus)}");
                 case "install":
                     var installed = VersionOf(arguments[2]);
                     if (arguments.Contains("--key"))

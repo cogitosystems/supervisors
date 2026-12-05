@@ -24,6 +24,16 @@ internal sealed class FakeVms
     // The versions whose bundles a fetched SHA-256 names.
     public IReadOnlyList<string> Versions { get; set; } = ["1.2.0", "1.3.0"];
 
+    // What status says of an installed gateway's runtime and sandbox (launcher contract 2.1).
+    public string? Runtime { get; set; }
+
+    public string? Sandbox { get; set; }
+
+    // When set, status answers this on a VM from its second run there on.
+    public RunResult? StatusAgain { get; set; }
+
+    private readonly Dictionary<string, int> statuses = [];
+
     public GatewayStatus Gateway(string vm) => this.Gateways.GetValueOrDefault(vm) ?? GatewayStatus.Nothing;
 
     public RunResult Run(RunCall run)
@@ -55,7 +65,17 @@ internal sealed class FakeVms
         switch (arguments[0])
         {
             case "status":
-                return new RunResult(0, JsonSerializer.Serialize(gateway, Snake), false);
+                lock (this.statuses)
+                {
+                    this.statuses[run.Name] = this.statuses.GetValueOrDefault(run.Name) + 1;
+                    if (this.StatusAgain is { } again && this.statuses[run.Name] > 1)
+                    {
+                        return again;
+                    }
+                }
+
+                var said = gateway.Installed is null ? gateway : gateway with { Runtime = this.Runtime, Sandbox = this.Sandbox };
+                return new RunResult(0, JsonSerializer.Serialize(said, Snake), false);
             case "install" or "upgrade":
                 var version = this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]);
                 this.Gateways[run.Name] = arguments[0] == "install"

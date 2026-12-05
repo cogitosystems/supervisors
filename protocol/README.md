@@ -88,9 +88,15 @@ versioned by its rules, not on the wire.
 - Version 1 is today's routes, at today's paths: no prefix.
 
 The [launcher contract](launcher.md) is versioned by the same rules: `status` only ever gains fields, a target or option
-is never removed or changed in meaning within a major version. It is version `2.0`, which broke `1.0` to give a machine
-a gateway per harness ([ADR-0028](../docs/architecture/0028-setup-holds-a-gateway-per-harness.md)); with no `local`
-machine in use, the break was taken outright, and a `1.0` machine is reinstalled.
+is never removed or changed in meaning within a major version. It is version `2.1`, which added `runtime` and `sandbox`
+to `status` ([ADR-0041](../docs/architecture/0041-launcher-contract-2-1-adds-the-runtime-and-the-sandbox.md)). `2.0`
+broke `1.0` to give a machine a gateway per harness
+([ADR-0028](../docs/architecture/0028-setup-holds-a-gateway-per-harness.md)); with no `local` machine in use, the break
+was taken outright, and a `1.0` machine is reinstalled.
+
+[`versions.json`](versions.json) holds both versions, `MAJOR.MINOR`, for a reader of a copy of `protocol/`
+([ADR-0042](../docs/architecture/0042-the-contracts-versions-are-in-protocol-versions-json.md)). A change that moves a
+version changes it and the prose together, and the protocol's tests check that they agree.
 
 ## Changing the protocol
 

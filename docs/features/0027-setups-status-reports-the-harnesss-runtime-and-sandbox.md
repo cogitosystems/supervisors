@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #27   |
 | ADRs   | ADR-0041, ADR-0042 |
 

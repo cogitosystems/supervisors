@@ -7,7 +7,8 @@ namespace Cogito.Supervisor.Providers.Azure.Tests;
 /// <summary>
 /// The azure provider's actions (R4 to R7, R10 to R12) against a fake Azure whose VMs run a fake Setup: a VM per harness,
 /// found by name and acted on only when tagged as the harness's, made with its network, started before Setup runs and
-/// deallocated when its harness is left stopped, and deleted to remove it.
+/// deallocated when its harness is left stopped, and deleted to remove it; and, as on local, a harness left started has its
+/// status read again through Run Command and its runtime and sandbox reported (#27, ADR-0041).
 /// </summary>
 public sealed class AzureProviderTests
 {
@@ -66,10 +67,11 @@ public sealed class AzureProviderTests
 
         await Assert.That(work.Reports.Any(report => report.Phase == WorkPhases.Provisioning && report.Reference == $"{Vm} (westeurope, Standard_B2s)")).IsTrue();
 
-        // its agent and cloud-init first, then Setup's status, install and nothing more: install leaves it started
+        // its agent and cloud-init first, then Setup's status, install, and status again for the report: install leaves it
+        // started
         await Assert.That(this.cloud.Calls).Contains(nameof(IAzureCloud.AgentReadyAsync));
         await Assert.That(this.Scripts()).IsEquivalentTo(
-            ["cloud-init", "status", "fetch", "install", "delete"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            ["cloud-init", "status", "fetch", "install", "delete", "status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         var install = this.cloud.Runs.Single(run => run.ProtectedParameters.Count > 0);
         await Assert.That(install.Parameters[RunCommandLauncher.ArgumentsParameter]).StartsWith("install --bundle ");
         await Assert.That(install.ProtectedParameters).IsEquivalentTo(new Dictionary<string, string> { [RunCommandLauncher.InputParameter] = FakeWork.Key });
@@ -77,6 +79,7 @@ public sealed class AzureProviderTests
         await Assert.That(this.logger.Lines.Any(line => line.Contains(FakeWork.Key, StringComparison.Ordinal))).IsFalse();
 
         await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
+        await Assert.That(work.Reports[^1].Message).IsEqualTo("The gateway is started at version 1.2.0.");
         await Assert.That(this.vms.Gateway(Vm)).IsEqualTo(new GatewayStatus("1.2.0", "cogito2", true, true));
         await Assert.That(this.logger.Lines).Contains($"Information: Made {Vm} for harness {Assignments.Harness}: Standard_B2s in westeurope.");
     }
@@ -128,7 +131,7 @@ public sealed class AzureProviderTests
 
         await Assert.That(this.cloud.Created).IsEmpty();
         await Assert.That(work.KeysAsked).IsEqualTo(0);
-        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init", "status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init", "status", "status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(work.Reports.Single().Phase).IsEqualTo(WorkPhases.Started);
     }
 
@@ -307,7 +310,7 @@ public sealed class AzureProviderTests
         var calls = this.cloud.Calls;
         await Assert.That(calls.IndexOf(nameof(IAzureCloud.StartAsync))).IsLessThan(calls.IndexOf(nameof(IAzureCloud.AgentReadyAsync)));
         await Assert.That(calls.IndexOf(nameof(IAzureCloud.AgentReadyAsync))).IsLessThan(calls.IndexOf(nameof(IAzureCloud.RunAsync)));
-        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init", "status", "start"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init", "status", "start", "status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(this.vms.Gateway(Vm).Active).IsTrue();
         await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
         await Assert.That(this.logger.Lines).Contains($"Information: Started {Vm} for harness {Assignments.Harness}: Standard_B2s in westeurope.");
@@ -352,9 +355,72 @@ public sealed class AzureProviderTests
 
         await this.Provider().RestartAsync(new FakeWork(Assignments.Of(WorkAssignment.Restart)), CancellationToken.None);
 
-        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init", "status", "restart"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init", "status", "restart", "status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAzureCloud.StartAsync));
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAzureCloud.DeallocateAsync));
+    }
+
+    // #27: a deploy reads status again through Run Command, and its report names the runtime and sandbox
+    [Test]
+    public async Task ADeployReportsTheRuntimeAndSandboxItsStatusSaysAfterward()
+    {
+        this.vms.Runtime = "waiting";
+        this.vms.Sandbox = "unavailable";
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, version: "1.2.0", size: "small"));
+
+        await this.Provider().DeployAsync(work, CancellationToken.None);
+
+        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
+        await Assert.That(work.Reports[^1].Message).IsEqualTo(
+            "The gateway is started at version 1.2.0; its runtime is waiting for its configuration, and its sandbox is unavailable.");
+    }
+
+    [Test]
+    public async Task ARestartReportsARuntimeRunningAndASandboxReady()
+    {
+        this.cloud.Add(Assignments.Harness);
+        this.vms.Gateways[Vm] = new GatewayStatus("1.2.0", "cogito2", true, true);
+        this.vms.Runtime = "running";
+        this.vms.Sandbox = "ready";
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Restart));
+
+        await this.Provider().RestartAsync(work, CancellationToken.None);
+
+        await Assert.That(work.Reports[^1].Message).IsEqualTo("The gateway is started at version 1.2.0; its runtime is running, and its sandbox is ready.");
+    }
+
+    // #27, Scenario: The second status fails
+    [Test]
+    public async Task ASecondStatusThatFailsIsLoggedAndTheStartIsStillDone()
+    {
+        this.cloud.Add(Assignments.Harness, VmPower.Deallocated);
+        this.vms.Gateways[Vm] = new GatewayStatus("1.2.0", "cogito2", true, false);
+        this.vms.Runtime = "failed";
+        this.vms.StatusAgain = new RunResult(1, "error: systemctl is not answering.", false);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Start));
+
+        await this.Provider().StartAsync(work, CancellationToken.None);
+
+        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init", "status", "start", "status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
+        await Assert.That(work.Reports[^1].Message).IsEqualTo("The gateway is started at version 1.2.0.");
+        await Assert.That(this.logger.Lines.Any(line =>
+            line.StartsWith($"Warning: Harness {Assignments.Harness}'s gateway is started, but its status could not be read again", StringComparison.Ordinal))).IsTrue();
+    }
+
+    // #27, Scenario: A stopped harness is not read again
+    [Test]
+    public async Task AnUpdateLeavingAHarnessStoppedReadsItsStatusOnce()
+    {
+        this.cloud.Add(Assignments.Harness);
+        this.vms.Gateways[Vm] = new GatewayStatus("1.2.0", "cogito2", true, true);
+        this.vms.Runtime = "running";
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Update, version: "1.2.0", run: "stopped"));
+
+        await this.Provider().UpdateAsync(work, CancellationToken.None);
+
+        await Assert.That(this.Scripts().Count(script => script == "status")).IsEqualTo(1);
+        await Assert.That(work.Reports[^1].Message).IsEqualTo("The gateway is installed at version 1.2.0, and stopped.");
     }
 
     // Scenario: Removing a harness deletes its VM and everything made with it
