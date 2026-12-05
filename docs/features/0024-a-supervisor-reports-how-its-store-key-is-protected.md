@@ -87,7 +87,8 @@ The process can't read the sealed credential to learn how it was sealed: the uni
   succeeds and `--with-key=host` where it doesn't; the unit's `ExecStart` and the installer's preflight carry
   `--key-protection hardware` or `disk` to match; the closing message is worded from the same answer.
 - **FR6** `protocol/` is version `1.4`: `enrolment-and-presence.md` describes both fields and the vocabulary, the two
-  schemas and samples carry them, and `README.md` says what `1.4` added.
+  schemas and samples carry them, `README.md` says what `1.4` added, and `versions.json` says `"protocol": "1.4"`
+  (ADR-0042; Feature 0027 makes the file, and is implemented first).
 
 ### Non-functional
 
@@ -245,7 +246,8 @@ Nothing here waits for it: a platform at `1.3` ignores the fields.
 
 1. **Protocol** — `protocol/enrolment-and-presence.md` (both tables, a section *The store's protection*),
    `schemas/enroll-request.schema.json`, `schemas/signed-beat.schema.json` (descriptions say `1.4`),
-   `samples/enroll-request.json`, `samples/signed-beat.json`, `README.md` (version `1.4` and what it added).
+   `samples/enroll-request.json`, `samples/signed-beat.json`, `README.md` (version `1.4` and what it added),
+   `versions.json` (`1.4`).
 2. **Secrets** — `KeyProtection.cs` (new); `IStoreKeySource.Protection`; `Protection` on `SystemdCredentialStoreKey`
    (constructor parameter), `DpapiStoreKey`, `ConfiguredStoreKey`; `StoreKeyOptions.KeyProtectionKey`, the switch
    mapping, the warnings and log line in `Resolve`, `NameOf`. `KeyVaultStoreKey.Protection` in `.Azure`.
@@ -286,7 +288,7 @@ None.
 | Item | | |
 |---|---|---|
 | Narrative | Met | |
-| Independent | Met | Nothing here waits: cogitosystems/cogito2#274 consumes it, and a `1.3` platform ignores the fields |
+| Independent | Met | Implemented after Feature 0027 (Ready), which makes `protocol/versions.json`; cogitosystems/cogito2#274 consumes it, and a `1.3` platform ignores the fields |
 | Single session | Met | Six steps, each small |
 | Negotiable | Met | The outcome is the two fields; the plan is a means |
 | Testable | Met | Unit and end to end, and a written manual install |
@@ -310,4 +312,4 @@ None.
 
 - #24; #25 (a supervisor without a TPM installs as a weak host); cogitosystems/cogito2#274 (the platform stores and
   shows it)
-- ADR-0011, ADR-0012, ADR-0018, ADR-0035, ADR-0038, ADR-0039; cogito2 ADR-0263, ADR-0266, ADR-0271, ADR-0276
+- ADR-0011, ADR-0012, ADR-0018, ADR-0035, ADR-0038, ADR-0039, ADR-0042; cogito2 ADR-0263, ADR-0266, ADR-0271, ADR-0276

@@ -52,3 +52,5 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0038](0038-a-supervisor-reports-its-key-source-and-what-it-means.md) | A supervisor reports its key source and what protects its store (`key_source`, `key_protection`, protocol 1.4); each source says its protection | Accepted | #24 |
 | [0039](0039-the-installer-records-how-it-sealed-the-store-key.md) | The installer runs `has-tpm2` before sealing, seals explicitly, and records `--key-protection hardware` or `disk` in the unit | Accepted | #24 |
 | [0040](0040-a-supervisor-without-a-tpm-installs-as-a-weak-host.md) | A supervisor on a machine without a TPM installs as a weak host (`install --key-source` overrides), connected at install as a gateway is | Accepted | #25 |
+| [0041](0041-launcher-contract-2-1-adds-the-runtime-and-the-sandbox.md) | Launcher contract 2.1 adds `runtime` and `sandbox` to `status`; a started harness's report names them, and they fail nothing | Accepted | #27 |
+| [0042](0042-the-contracts-versions-are-in-protocol-versions-json.md) | The contracts' versions are in `protocol/versions.json`, and the prose agrees with it | Accepted | #27 |
