@@ -9,11 +9,21 @@ namespace Cogito.Supervisor.Connection;
 /// them (spike #138). The operating system is named as a person would: a Linux distribution by its
 /// <c>PRETTY_NAME</c>, Windows and macOS by their version. The build is the SHA-256 of the program's own executable,
 /// lower-case hex, which the platform matches against the supervisor index to label a supervisor Official or Custom
-/// (ADR-0018); none when the executable can't be read.
+/// (ADR-0018); none when the executable can't be read. The store key's source and what protects the store (ADR-0038)
+/// are the host's to settle once its store is (<see cref="Connector.Host"/>): <see cref="Current"/> knows neither.
 /// </summary>
-public sealed record HostReport(string Os, string Architecture, string? Version, string? Build = null)
+public sealed record HostReport(
+    string Os,
+    string Architecture,
+    string? Version,
+    string? Build = null,
+    string? KeySource = null,
+    string? KeyProtection = null)
 {
-    /// <summary>This process's machine, the version of the program it runs, and its executable's digest, computed once.</summary>
+    /// <summary>
+    /// This process's machine, the version of the program it runs, and its executable's digest, computed once; no key
+    /// source nor protection.
+    /// </summary>
     public static HostReport Current { get; } = new(
         OperatingSystemName(), RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant(), ProgramVersion(), DigestOf(Environment.ProcessPath));
 

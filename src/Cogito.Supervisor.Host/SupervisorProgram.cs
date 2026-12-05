@@ -197,6 +197,7 @@ public static class SupervisorProgram
                 // there is no store key, so KeySource and KeySourceUri are not read.
                 logger.LogInformation("The secret store is the Key Vault {Vault}.", vault);
                 open = () => KeyVaultSecretsStore.Open(vault);
+                connector = connector with { Host = Reported(builder.Configuration, null) };
             }
             else
             {
@@ -209,8 +210,13 @@ public static class SupervisorProgram
                     named => named switch
                     {
                         StoreKeySource.KeyVault => KeyVaultStoreKey.Create(builder.Configuration[StoreKeyOptions.KeySourceUriKey]),
+                        // it enrols before the store opens, so the connector it takes already reports its source and
+                        // what protects the store (ADR-0038)
                         StoreKeySource.Cogito2 => released = new ReleasedStoreKey(
-                            connector,
+                            connector = connector with
+                            {
+                                Host = HostReport.Current with { KeySource = StoreKeyOptions.NameOf(builder.Configuration), KeyProtection = KeyProtection.Platform },
+                            },
                             checking ? null : GivenKey(builder.Configuration["Connection:Key"]),
                             checking ? () => null : () => InitialKey(builder.Configuration) ?? AskIfThereIsAConsole(),
                             logger,
@@ -219,6 +225,9 @@ public static class SupervisorProgram
                         _ => null,
                     });
                 open = () => SecretStoreComposition.Open(dataDirectory, source);
+
+                // It reports the source it was named and what that source says protects the store (ADR-0038).
+                connector = connector with { Host = Reported(builder.Configuration, source) };
             }
 
             if (checking)
@@ -384,6 +393,16 @@ public static class SupervisorProgram
         };
 
     private static string Capitalized(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+
+    /// <summary>
+    /// The host the supervisor reports once its store is settled (ADR-0038): with <c>Store=keyvault</c>, which has no
+    /// key and so no <paramref name="source"/>, the store is protected by the vault; otherwise by what the source it was
+    /// named says, under the name it was given.
+    /// </summary>
+    internal static HostReport Reported(IConfiguration configuration, IStoreKeySource? source) =>
+        source is null
+            ? HostReport.Current with { KeyProtection = KeyProtection.Vault }
+            : HostReport.Current with { KeySource = StoreKeyOptions.NameOf(configuration), KeyProtection = source.Protection };
 
     /// <summary>
     /// The supervisor's identity key as the preflight reads it back (R1): from the store, which is read whichever key

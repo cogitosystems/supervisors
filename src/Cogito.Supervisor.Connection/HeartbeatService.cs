@@ -240,8 +240,16 @@ public sealed class HeartbeatService : BackgroundService
         var beat = new SignedBeat(now, this.identity.Sign(nodeId, now));
         if (!this.hostReported)
         {
-            var host = HostReport.Current;
-            beat = beat with { Os = host.Os, Architecture = host.Architecture, Version = this.options.ReportedVersion ?? host.Version, Build = host.Build };
+            var host = this.client.Connector.Host;
+            beat = beat with
+            {
+                Os = host.Os,
+                Architecture = host.Architecture,
+                Version = this.options.ReportedVersion ?? host.Version,
+                Build = host.Build,
+                KeySource = host.KeySource,
+                KeyProtection = host.KeyProtection,
+            };
         }
 
         return await this.client.HeartbeatDetailedAsync(nodeId, beat, cancellationToken);

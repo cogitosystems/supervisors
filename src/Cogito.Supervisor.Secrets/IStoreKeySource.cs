@@ -12,6 +12,13 @@ public interface IStoreKeySource
     string Description { get; }
 
     /// <summary>
+    /// What protects the store this source's key opens, one of <see cref="KeyProtection"/>'s values, which the node
+    /// reports as <c>key_protection</c> (ADR-0038); <see langword="null"/> when the source doesn't know, which is what a
+    /// source that doesn't say answers. Never the key, nor where it is kept.
+    /// </summary>
+    string? Protection => null;
+
+    /// <summary>
     /// The 32-byte store key, read once at start. The caller zeroes it when the store is open.
     /// </summary>
     /// <param name="dataDirectory">The node's data folder, which holds <c>secrets.dat</c>.</param>

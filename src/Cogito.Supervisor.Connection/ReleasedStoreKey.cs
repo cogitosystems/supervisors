@@ -85,6 +85,9 @@ public sealed class ReleasedStoreKey : IStoreKeySource, IDisposable
 
     public string Description => "cogito2 (released by the platform at each start)";
 
+    /// <summary>Released by Cogito² at every start: disabling the node stops it (ADR-0038).</summary>
+    public string? Protection => KeyProtection.Platform;
+
     /// <summary>The identity the node connects with, once <see cref="Read"/> has settled it. The host owns it from then.</summary>
     public IdentityKey? Identity { get; private set; }
 

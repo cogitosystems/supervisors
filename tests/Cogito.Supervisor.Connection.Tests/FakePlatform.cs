@@ -53,6 +53,12 @@ public sealed class FakePlatform : HttpMessageHandler
 
     public int Enrolments { get; private set; }
 
+    /// <summary>The enrolments' bodies, in order, as they were sent.</summary>
+    public ConcurrentQueue<JsonElement> EnrolmentBodies { get; } = new();
+
+    /// <summary>The heartbeats' bodies, in order, as they were sent.</summary>
+    public ConcurrentQueue<JsonElement> BeatBodies { get; } = new();
+
     public int Releases { get; private set; }
 
     /// <summary>The public key enrolled, base64 SubjectPublicKeyInfo.</summary>
@@ -212,7 +218,7 @@ public sealed class FakePlatform : HttpMessageHandler
         {
             "enroll" => this.Enrol(body),
             "storekey" => this.Release(request, Guid.ParseExact(parts[1], "N"), body),
-            "heartbeat" => this.Beat(),
+            "heartbeat" => this.Beat(body),
             "goodbye" => new HttpResponseMessage(HttpStatusCode.NoContent),
             "work" when Signed(request, Purposes.Work) => this.Work(),
             "events" when Signed(request, Purposes.Events) => this.Events(),
@@ -356,15 +362,26 @@ public sealed class FakePlatform : HttpMessageHandler
     private static HttpResponseMessage Json(object body) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
 
-    private HttpResponseMessage Beat()
+    private HttpResponseMessage Beat(byte[] body)
     {
         this.Beats++;
+        if (body.Length > 0)
+        {
+            using var beat = JsonDocument.Parse(body);
+            this.BeatBodies.Enqueue(beat.RootElement.Clone());
+        }
+
         return this.BeatRefusal?.Invoke() ?? new HttpResponseMessage(HttpStatusCode.NoContent);
     }
 
     private HttpResponseMessage Enrol(byte[] body)
     {
         this.Enrolments++;
+        using (var sent = JsonDocument.Parse(body))
+        {
+            this.EnrolmentBodies.Enqueue(sent.RootElement.Clone());
+        }
+
         if (this.EnrolRefusal is { } refusal)
         {
             return refusal();

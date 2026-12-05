@@ -8,7 +8,7 @@ public sealed class SystemdUnitTests
     [Test]
     public async Task TheUnitRunsTheSupervisorAsItsOwnUserWithItsKeyFromTheSealedCredential()
     {
-        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor");
+        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", "hardware");
 
         const string Expected =
             "[Unit]\n" +
@@ -18,7 +18,7 @@ public sealed class SystemdUnitTests
             "\n" +
             "[Service]\n" +
             "User=cogito-supervisor\n" +
-            "ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd\n" +
+            "ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd --key-protection hardware\n" +
             "LoadCredentialEncrypted=store-key:/etc/credstore.encrypted/cogito-supervisor-store-key\n" +
             "Restart=on-failure\n" +
             "RestartSec=10\n" +
@@ -38,13 +38,24 @@ public sealed class SystemdUnitTests
     [Test]
     public async Task ALocalUnitMayReachRootThroughTheLauncherAndKeepsTheRest()
     {
-        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor");
+        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", "hardware");
 
-        await Assert.That(unit).Contains("ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd\n");
+        await Assert.That(unit).Contains("ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd --key-protection hardware\n");
         await Assert.That(unit).DoesNotContain("NoNewPrivileges");
         await Assert.That(unit).DoesNotContain("ProtectSystem");
         await Assert.That(unit).Contains("RestartPreventExitStatus=2 3 4 5\nProtectHome=yes\nPrivateTmp=yes\nReadWritePaths=/var/lib/cogito/supervisor\n");
         await Assert.That(unit).Contains("User=cogito-supervisor\n");
+    }
+
+    // ADR-0039: the unit records how its key was sealed, for the supervisor to report.
+    [Test]
+    [Arguments("hardware")]
+    [Arguments("disk")]
+    public async Task TheUnitRecordsHowItsKeyWasSealed(string protection)
+    {
+        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", protection);
+
+        await Assert.That(unit).Contains($"ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd --key-protection {protection}\n");
     }
 
     [Test]
@@ -58,7 +69,7 @@ public sealed class SystemdUnitTests
     [Test]
     public async Task ANamedInstallationHasItsOwnUnitUserAndCredential()
     {
-        var unit = SystemdUnit.Render("edge-2", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/edge-2", "cogito-edge-2");
+        var unit = SystemdUnit.Render("edge-2", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/edge-2", "cogito-edge-2", "disk");
 
         await Assert.That(SystemdUnit.ServiceName("edge-2")).IsEqualTo("cogito-edge-2");
         await Assert.That(SystemdUnit.UnitPath("edge-2")).IsEqualTo("/etc/systemd/system/cogito-edge-2.service");
@@ -71,7 +82,7 @@ public sealed class SystemdUnitTests
     [Test]
     public async Task TheDataFolderIsReadBackFromTheUnit()
     {
-        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor");
+        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", "hardware");
 
         await Assert.That(SystemdUnit.DataDirectory(unit)).IsEqualTo("/var/lib/cogito/supervisor");
         await Assert.That(SystemdUnit.DataDirectory("[Service]\nUser=someone\n")).IsNull();

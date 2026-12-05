@@ -33,7 +33,7 @@ public sealed class LocalInstallTests : InstallerTestBase
         await Assert.That(this.Host.Lines).Contains($"chown root:root {Sudoers}.new");
 
         var unit = this.Host.Files[UnitPath];
-        await Assert.That(unit).Contains($"ExecStart=/opt/cogito/supervisor/cogito-supervisor --data {this.Data} --key-source systemd\n");
+        await Assert.That(unit).Contains($"ExecStart=/opt/cogito/supervisor/cogito-supervisor --data {this.Data} --key-source systemd --key-protection hardware\n");
         await Assert.That(unit).DoesNotContain("--provider");
         await Assert.That(unit).DoesNotContain("NoNewPrivileges");
         await Assert.That(unit).DoesNotContain("ProtectSystem");
@@ -55,7 +55,7 @@ public sealed class LocalInstallTests : InstallerTestBase
 
         await Assert.That(rule).IsLessThan(check);
         await Assert.That(check).IsLessThan(start);
-        await Assert.That(lines[check]).EndsWith("check --data " + this.Data + " --key-source systemd");
+        await Assert.That(lines[check]).EndsWith("check --data " + this.Data + " --key-source systemd --key-protection hardware");
     }
 
     // #7, R4: where bundles come from is the assignment's to say, so install takes no --releases.

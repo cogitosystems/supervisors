@@ -34,6 +34,18 @@ public sealed class WireCasingTests
     }
 
     [Test]
+    public async Task TheStoresProtectionIsSnakeCase()
+    {
+        var beat = new SignedBeat(DateTimeOffset.UnixEpoch, "signature", KeySource: "systemd", KeyProtection: "disk");
+        var enrolment = new EnrollRequest("token", "key", "local", KeySource: "systemd", KeyProtection: "disk");
+
+        await Assert.That(Names(JsonSerializer.Serialize(beat, ConnectionJsonContext.Default.SignedBeat)))
+            .IsEquivalentTo(["timestamp_utc", "signature", "key_source", "key_protection"]);
+        await Assert.That(Names(JsonSerializer.Serialize(enrolment, ConnectionJsonContext.Default.EnrollRequest)))
+            .IsEquivalentTo(["enrollment_token", "public_key", "provider", "key_source", "key_protection"]);
+    }
+
+    [Test]
     public async Task ThisMachineIsDescribed()
     {
         var host = HostReport.Current;

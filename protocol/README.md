@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.3
+# The supervisor protocol, version 1.4
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -13,7 +13,7 @@ served.
 
 | Page | What it covers |
 |---|---|
-| [enrolment-and-presence.md](enrolment-and-presence.md) | The connection key; `enroll`, `heartbeat`, `goodbye`; the host report; `machine_bound`; `build` |
+| [enrolment-and-presence.md](enrolment-and-presence.md) | The connection key; `enroll`, `heartbeat`, `goodbye`; the host report; `machine_bound`; `build`; `key_source`, `key_protection` |
 | [work.md](work.md) | The event stream (`ready`, `work`, `preflight`); `work`; `work/{harness}/report`; `work/{harness}/key` |
 | [catalogue-and-preflight.md](catalogue-and-preflight.md) | `catalogue`; `preflight` |
 | [store-key.md](store-key.md) | `storekey`: the store key the platform holds and releases at every start |
@@ -64,7 +64,11 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.3`.** Nothing in a request names a version. `1.3` added `urn:cogito2:supervisor:kind`
+- **This document is version `1.4`.** Nothing in a request names a version. `1.4` added the optional `key_source`
+  and `key_protection` to enrolment and the host report: the store key's source and what protects the store
+  ([enrolment-and-presence.md](enrolment-and-presence.md#the-stores-protection-key_source-and-key_protection),
+  [ADR-0038](../docs/architecture/0038-a-supervisor-reports-its-key-source-and-what-it-means.md)); a platform
+  that doesn't know them ignores them. `1.3` added `urn:cogito2:supervisor:kind`
   to a catalogue's `409` answers ([refusals.md](refusals.md)): a catalogue declaring an environment whose kind holds
   another `machine_bound` is logged and not sent again until it changes. The platform already sent it; an older
   supervisor reads it as any other `409`. `1.2` removed enrolment's optional

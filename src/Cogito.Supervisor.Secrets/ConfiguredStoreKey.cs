@@ -27,6 +27,9 @@ public sealed class ConfiguredStoreKey : IStoreKeySource
     public string Description => $"configuration (the value {StoreKeyOptions.StoreKeyKey})";
 
     /// <inheritdoc />
+    public string? Protection => KeyProtection.Configuration;
+
+    /// <inheritdoc />
     public byte[] Read(string dataDirectory)
     {
         if (string.IsNullOrWhiteSpace(this.value))

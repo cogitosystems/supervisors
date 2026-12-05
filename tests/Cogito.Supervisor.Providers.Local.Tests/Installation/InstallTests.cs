@@ -25,7 +25,8 @@ public sealed class InstallTests : InstallerTestBase
             "visudo --version",
             "id -u cogito-supervisor",
             "useradd --system --user-group --no-create-home --shell /usr/sbin/nologin cogito-supervisor",
-            $"systemd-creds encrypt --with-key=auto --name=store-key - {CredentialPath}",
+            "systemd-creds has-tpm2",
+            $"systemd-creds encrypt --with-key=host+tpm2 --name=store-key - {CredentialPath}",
             $"chown root:root {CredentialPath}",
             $"chmod 600 {CredentialPath}",
             $"chown root:root {Launcher}.new",
@@ -34,9 +35,8 @@ public sealed class InstallTests : InstallerTestBase
             $"chown -R cogito-supervisor: {this.Data}",
             $"chmod 700 {this.Data}",
             "systemctl daemon-reload",
-            $"systemd-run --quiet --pipe --wait --collect --uid=cogito-supervisor --gid=cogito-supervisor --property=LoadCredentialEncrypted=store-key:{CredentialPath} -- /opt/cogito/supervisor/cogito-supervisor check --data {this.Data} --key-source systemd",
+            $"systemd-run --quiet --pipe --wait --collect --uid=cogito-supervisor --gid=cogito-supervisor --property=LoadCredentialEncrypted=store-key:{CredentialPath} -- /opt/cogito/supervisor/cogito-supervisor check --data {this.Data} --key-source systemd --key-protection hardware",
             "systemctl enable --now cogito-supervisor",
-            "systemd-creds has-tpm2",
         ]));
     }
 
@@ -79,32 +79,56 @@ public sealed class InstallTests : InstallerTestBase
         await this.InstallAsync();
 
         await Assert.That(this.Host.Files[UnitPath])
-            .IsEqualTo(SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", this.Data, "cogito-supervisor"));
-        await Assert.That(this.Host.Files[UnitPath]).Contains($"ExecStart=/opt/cogito/supervisor/cogito-supervisor --data {this.Data} --key-source systemd\n");
+            .IsEqualTo(SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", this.Data, "cogito-supervisor", "hardware"));
+        await Assert.That(this.Host.Files[UnitPath]).Contains($"ExecStart=/opt/cogito/supervisor/cogito-supervisor --data {this.Data} --key-source systemd --key-protection hardware\n");
         await Assert.That(this.Host.Modes[UnitPath]).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
         await Assert.That(this.Host.Users).Contains("cogito-supervisor");
         await Assert.That(this.Host.Files.ContainsKey(CredentialPath)).IsTrue();
     }
 
+    // Scenario: A supervisor installed on a machine with a TPM reports hardware (feature 0024, ADR-0039)
     [Test]
-    public async Task WithATpmItSaysTheTpmWasUsed()
+    public async Task WithATpmItSealsWithTheTpmRecordsHardwareAndSaysTheTpmWasUsed()
     {
         await this.InstallAsync();
 
+        await Assert.That(this.Host.Lines).Contains($"systemd-creds encrypt --with-key=host+tpm2 --name=store-key - {CredentialPath}");
+        await Assert.That(this.Host.Files[UnitPath]).Contains("--key-source systemd --key-protection hardware\n");
+        await Assert.That(this.Host.Lines.Single(line => line.StartsWith("systemd-run ", StringComparison.Ordinal))).EndsWith("--key-source systemd --key-protection hardware");
         await Assert.That(this.Output.ToString()).Contains("Installed cogito-supervisor.service");
         await Assert.That(this.Output.ToString()).Contains("sealed with this machine's TPM");
     }
 
+    // Scenario: A supervisor installed on a machine without a TPM reports disk
     [Test]
-    public async Task WithoutATpmItSaysTheKeyIsSealedWithASecretOnTheSameDisk()
+    public async Task WithoutATpmItSealsWithTheHostSecretRecordsDiskAndSaysWhoeverHasTheDiskHasTheKey()
     {
         this.Host.HasTpm = false;
 
         var exitCode = await this.InstallAsync();
 
         await Assert.That(exitCode).IsEqualTo(0);
-        await Assert.That(this.Output.ToString()).Contains("sealed with a secret on the same disk");
+        await Assert.That(this.Host.Lines).Contains($"systemd-creds encrypt --with-key=host --name=store-key - {CredentialPath}");
+        await Assert.That(this.Host.Files[UnitPath]).Contains($"ExecStart=/opt/cogito/supervisor/cogito-supervisor --data {this.Data} --key-source systemd --key-protection disk\n");
+        await Assert.That(this.Host.Lines.Single(line => line.StartsWith("systemd-run ", StringComparison.Ordinal))).EndsWith("--key-source systemd --key-protection disk");
+        await Assert.That(this.Output.ToString()).Contains("sealed with a secret on the same disk, so whoever has the disk has the key");
         await Assert.That(this.Output.ToString()).DoesNotContain("sealed with this machine's TPM");
+    }
+
+    // Scenario: A TPM that is found but can't seal fails the install
+    [Test]
+    public async Task ATpmThatIsFoundButCannotSealFailsTheInstallAndWritesNoUnit()
+    {
+        this.Host.Failing = "systemd-creds encrypt --with-key=host+tpm2";
+
+        var exitCode = await this.InstallAsync();
+
+        await Assert.That(exitCode).IsEqualTo(1);
+        await Assert.That(this.Output.ToString()).Contains("systemd says this machine has a TPM, but it couldn't seal the store key with it");
+        await Assert.That(this.Output.ToString()).Contains("no unit was written");
+        await Assert.That(this.Host.Lines.Any(line => line.StartsWith("systemd-creds encrypt --with-key=host ", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(this.Host.Files.ContainsKey(UnitPath)).IsFalse();
+        await Assert.That(this.Host.Lines.Any(line => line.StartsWith("systemctl enable", StringComparison.Ordinal))).IsFalse();
     }
 
     [Test]
@@ -325,7 +349,7 @@ public sealed class InstallTests : InstallerTestBase
 
         await Assert.That(exitCode).IsEqualTo(0);
         await Assert.That(this.Host.Files["/etc/systemd/system/cogito-edge-2.service"])
-            .IsEqualTo(SystemdUnit.Render("edge-2", "/opt/cogito/supervisor/cogito-supervisor", edge, "cogito-edge-2"));
+            .IsEqualTo(SystemdUnit.Render("edge-2", "/opt/cogito/supervisor/cogito-supervisor", edge, "cogito-edge-2", "hardware"));
         await Assert.That(this.Host.Files.ContainsKey("/etc/credstore.encrypted/cogito-edge-2-store-key")).IsTrue();
         await Assert.That(this.Host.Users).Contains("cogito-edge-2");
         await Assert.That(this.Host.Lines).Contains("systemctl enable --now cogito-edge-2");

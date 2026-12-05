@@ -57,6 +57,15 @@ public sealed class ReleasedStoreKeyTests : IDisposable
         await Assert.That(source.Description).Contains("cogito2");
     }
 
+    // Feature 0024, ADR-0038: a key released at every start is protected by the platform
+    [Test]
+    public async Task ItIsProtectedByThePlatform()
+    {
+        using var source = this.Source(Key());
+
+        await Assert.That(((IStoreKeySource)source).Protection).IsEqualTo(KeyProtection.Platform);
+    }
+
     [Test]
     public async Task ItWarnsThatTheIdentityIsProtectedOnlyByFilePermissions()
     {

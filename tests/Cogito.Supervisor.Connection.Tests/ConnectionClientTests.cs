@@ -68,6 +68,34 @@ public sealed class ConnectionClientTests
         await Assert.That(body).DoesNotContain("holds_one_harness");
     }
 
+    // Feature 0024, ADR-0038: the store key's source and what protects the store go with enrolment, from the connector's host
+    [Test]
+    public async Task EnrollSendsTheKeySourceAndWhatProtectsTheStore()
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.NoContent);
+        var host = HostReport.Current with { KeySource = "systemd", KeyProtection = "disk" };
+        var client = ClientOver(handler, Connector.Supervisor with { Provider = "local", Host = host });
+
+        await client.EnrollAsync(NodeId, "the-token", "the-public-key", CancellationToken.None);
+
+        var body = handler.Requests.Single().Body;
+        await Assert.That(body).Contains("\"key_source\":\"systemd\"");
+        await Assert.That(body).Contains("\"key_protection\":\"disk\"");
+    }
+
+    [Test]
+    public async Task EnrollLeavesOutWhatItDoesNotKnow()
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.NoContent);
+        var client = ClientOver(handler, Connector.Supervisor with { Provider = "local", Host = HostReport.Current with { KeySource = "systemd" } });
+
+        await client.EnrollAsync(NodeId, "the-token", "the-public-key", CancellationToken.None);
+
+        var body = handler.Requests.Single().Body;
+        await Assert.That(body).Contains("\"key_source\":\"systemd\"");
+        await Assert.That(body).DoesNotContain("key_protection");
+    }
+
     [Test]
     public async Task AnEnrollmentAnsweredForbiddenIsDisabled()
     {

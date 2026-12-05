@@ -213,15 +213,17 @@ install. As root it:
 
 1. creates the system user `cogito-supervisor`;
 2. makes a store key, opens the store in the data folder with it and saves the connection there;
-3. seals the key with `systemd-creds` to `/etc/credstore.encrypted/cogito-supervisor-store-key`, with the machine's
-   TPM where there is one;
+3. asks `systemd-creds has-tpm2` whether systemd has a TPM, and seals the key with `systemd-creds` to
+   `/etc/credstore.encrypted/cogito-supervisor-store-key`: with `--with-key=host+tpm2` where it has, with
+   `--with-key=host` where it hasn't. A TPM systemd says it has and can't seal with fails the install, before any unit
+   is written;
 4. places the launcher `/usr/local/sbin/cogito-gateway-setup` (root's, `0755`) from `setup/`, **only when
    there is none**, since one there was placed by hand or by an installed version, which outranks the archive; and writes
    `/etc/sudoers.d/cogito-supervisor` (`0440`), checked with `visudo -cf` before it is moved into place, holding the one
    rule `cogito-supervisor ALL=(root) NOPASSWD: /usr/local/sbin/cogito-gateway-setup`: the supervisor's user may run
    that one root-owned program, which runs only root-owned versions staged from signed bundles, and nothing else;
 5. writes `/etc/systemd/system/cogito-supervisor.service`, which runs the supervisor as that user with
-   `--key-source systemd`, confined to its data folder, and not restarted on the exit codes that
+   `--key-source systemd --key-protection hardware` (or `disk`, [below](#machines-without-a-tpm)), confined to its data folder, and not restarted on the exit codes that
    need a person (`RestartPreventExitStatus=2 3 4 5`). It leaves out `NoNewPrivileges` and
    `ProtectSystem`, which would stop `sudo` and Setup
    (cogito2 ADR-0341); it keeps
@@ -234,6 +236,24 @@ install. As root it:
 8. enables and starts the service.
 
 It then says whether the TPM was used. The key is in no file, argument, unit or environment variable in plaintext.
+
+**How the key is protected.** `--key-protection` (the setting `KeyProtection`) records in the unit how the key was
+sealed: `hardware` with the TPM, `disk` without. The supervisor can't tell from the credential, so it reports what
+the unit says, with enrolment and its heartbeat, for its owner to see on the platform
+([ADR-0039](../../docs/architecture/0039-the-installer-records-how-it-sealed-the-store-key.md)); it is read only with
+`--key-source systemd`. Every other source says what protects it itself: `keyvault` a vault, `cogito2` the platform,
+`dpapi` the account, `configuration` the configuration
+([ADR-0038](../../docs/architecture/0038-a-supervisor-reports-its-key-source-and-what-it-means.md)). Any other value
+is a warning, not a stop. A unit installed before the switch reports `systemd` and no protection: reinstall it, or add
+the switch to its `ExecStart` by hand, as it was sealed (`systemctl edit --full cogito-supervisor`, then
+`systemctl restart cogito-supervisor`):
+
+```ini
+ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd --key-protection disk
+```
+
+An older install sealed with the TPM wherever systemd found one, so `systemd-creds has-tpm2` says which: `hardware`
+where it succeeds, `disk` where it fails.
 
 - **Your own store key.** `--store-key -` reads the key (the base64 of 32 bytes) from standard input, so that it is
   in no shell history and no process list: `… | sudo ./supervisor.sh install --data … --key … --store-key -`. It is
@@ -256,7 +276,9 @@ supervisor's sudoers rule goes too, and the launcher with it unless any gateway 
 #### Machines without a TPM
 
 Without a TPM (most Raspberry Pis, many virtual machines) `systemd-creds` seals the key with a secret kept on the
-same disk, and install says so. That stops a casual reader, not someone who has the disk. Such a machine is a
+same disk (`--with-key=host`), and install says so: whoever has the disk has the key. Its unit carries
+`--key-protection disk`, so its owner sees it on the platform too. That stops a casual reader, not someone who has the
+disk. Such a machine is a
 *weak host* (cogito2 ADR-0266); for those,
 Cogito² will hold the key and release it at each start (cogitosystems/cogito2#167).
 

@@ -143,21 +143,40 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
 
         // 3. The store key: the person's own, from standard input, or a new one.
         var key = options.StoreKeyFromStandardInput ? this.StoreKeyFromStandardInput() : StoreKeys.New();
+
+        // Whether systemd has a TPM to seal with, asked before sealing so that the seal, the unit and the closing message
+        // all say the same (ADR-0039).
+        var tpm = (await host.RunAsync("systemd-creds", ["has-tpm2"])).Succeeded;
+        var protection = tpm ? KeyProtection.Hardware : KeyProtection.Disk;
         try
         {
             // 4. The store, opened with that key, holds the connection (ADR-0217).
             SaveConnection(data, key, connection);
 
-            // 5. The key is sealed to this machine, with its TPM where there is one. It goes in on standard input.
+            // 5. The key is sealed to this machine: with its TPM and the host's secret where systemd has a TPM, with the
+            // host's secret alone where it hasn't. It goes in on standard input.
             if (!host.DirectoryExists(SystemdUnit.CredentialDirectory))
             {
                 host.CreateDirectory(SystemdUnit.CredentialDirectory, OwnerOnly);
             }
 
-            await this.Run(
-                "systemd-creds",
-                ["encrypt", "--with-key=auto", $"--name={SystemdCredentialStoreKey.CredentialName}", "-", credentialPath],
-                Convert.ToBase64String(key));
+            string[] encrypt = ["encrypt", tpm ? "--with-key=host+tpm2" : "--with-key=host", $"--name={SystemdCredentialStoreKey.CredentialName}", "-", credentialPath];
+            if (tpm)
+            {
+                // A TPM systemd says it has and can't seal with is broken: the install says so, rather than fall back to
+                // the disk unasked, and writes no unit.
+                var sealedWithTpm = await host.RunAsync("systemd-creds", encrypt, Convert.ToBase64String(key));
+                if (!sealedWithTpm.Succeeded)
+                {
+                    throw new InstallException(
+                        Failed,
+                        $"systemd says this machine has a TPM, but it couldn't seal the store key with it ('systemd-creds {string.Join(' ', encrypt)}' failed with exit code {sealedWithTpm.ExitCode}: {sealedWithTpm.Output}).{System.Environment.NewLine}Stopped there, and no unit was written. Fix or clear the TPM, then 'sudo ./supervisor.sh uninstall' (with the same --name), delete the data folder this install made, and install again.");
+                }
+            }
+            else
+            {
+                await this.Run("systemd-creds", encrypt, Convert.ToBase64String(key));
+            }
         }
         finally
         {
@@ -172,7 +191,7 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
         await this.SudoersRuleAsync(name);
 
         // 7. The unit, the folder given to the service's user, and the service started.
-        host.WriteFile(unitPath, SystemdUnit.Render(name, binary, data, service), UnitMode);
+        host.WriteFile(unitPath, SystemdUnit.Render(name, binary, data, service, protection), UnitMode);
         await this.Run("chown", ["-R", $"{service}:", data]);
         await this.Run("chmod", ["700", data]);
         await this.Run("systemctl", ["daemon-reload"]);
@@ -180,12 +199,11 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
         // 8. Its preflight (ADR-0332), run as the service runs, its own user with its sealed key, before the service
         // starts and takes the store's lock; what it finds is printed, and a failed check does not fail the install. Its
         // setup line says whether sudo runs the launcher.
-        await this.CheckAsync(binary, data, service, credentialPath);
+        await this.CheckAsync(binary, data, service, credentialPath, protection);
 
         await this.Run("systemctl", ["enable", "--now", service]);
 
-        // 9. What was done, and how strong the seal is.
-        var tpm = (await host.RunAsync("systemd-creds", ["has-tpm2"])).Succeeded;
+        // 9. What was done, and how strong the seal is, from the answer it was sealed by.
         output.WriteLine($"Installed {service}.service: supervisor {connection.NodeId}, connecting to {connection.PlatformBaseUrl}, as the user {service}, with its data in {data}.");
         output.WriteLine(tpm
             ? "Its store key is sealed with this machine's TPM."
@@ -349,7 +367,7 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
     /// Runs <c>check</c> against the installed binary and data as the service would run (its user, its credential), and
     /// prints what it said. Nothing it answers stops the install: the platform decides whether the supervisor is given work.
     /// </summary>
-    private async Task CheckAsync(string binary, string data, string service, string credentialPath)
+    private async Task CheckAsync(string binary, string data, string service, string credentialPath, string protection)
     {
         var check = await host.RunAsync(
             "systemd-run",
@@ -368,6 +386,8 @@ internal sealed class Installer(IHostCommands host, TextWriter output)
                 data,
                 "--key-source",
                 "systemd",
+                "--key-protection",
+                protection,
             ]);
 
         if (check.Output.Length > 0)

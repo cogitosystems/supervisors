@@ -16,6 +16,12 @@ public static class StoreKeyOptions
     /// <summary>The configuration value naming the Key Vault secret; <c>--key-source-uri</c> on the command line.</summary>
     public const string KeySourceUriKey = "KeySourceUri";
 
+    /// <summary>
+    /// The configuration value saying how the installer sealed the source <c>systemd</c>'s credential, <c>hardware</c> or
+    /// <c>disk</c>; <c>--key-protection</c> on the command line (ADR-0039). Read by that source alone.
+    /// </summary>
+    public const string KeyProtectionKey = "KeyProtection";
+
     /// <summary>The configuration value the source <c>configuration</c> reads.</summary>
     public const string StoreKeyKey = "StoreKey";
 
@@ -27,6 +33,7 @@ public static class StoreKeyOptions
     {
         ["--key-source"] = KeySourceKey,
         ["--key-source-uri"] = KeySourceUriKey,
+        ["--key-protection"] = KeyProtectionKey,
     };
 
     /// <summary>
@@ -74,16 +81,71 @@ public static class StoreKeyOptions
             throw new StoreKeyException($"'{named}' is not a key source. --key-source takes one of: {Names}.");
         }
 
+        var protection = Protection(configuration, source, logger);
         var resolved = extra(source) ?? source switch
         {
-            StoreKeySource.Systemd => new SystemdCredentialStoreKey(configuration[SystemdCredentialStoreKey.CredentialsDirectoryVariable]),
+            StoreKeySource.Systemd => new SystemdCredentialStoreKey(configuration[SystemdCredentialStoreKey.CredentialsDirectoryVariable], protection),
             StoreKeySource.Dpapi => Dpapi(isWindows),
             StoreKeySource.Configuration => Configured(configuration, environment, logger, retired),
             _ => throw new StoreKeyException($"The key source {Name(source)} is not built into this program."),
         };
 
-        logger.LogInformation("The secret store's key comes from the key source {KeySource}.", resolved.Description);
+        if (resolved.Protection is { } protectedBy)
+        {
+            logger.LogInformation(
+                "The secret store's key comes from the key source {KeySource}, protected by: {KeyProtection}.", resolved.Description, protectedBy);
+        }
+        else
+        {
+            logger.LogInformation("The secret store's key comes from the key source {KeySource}.", resolved.Description);
+        }
+
         return resolved;
+    }
+
+    /// <summary>
+    /// The source <paramref name="configuration"/> names, as the node reports it in <c>key_source</c> (ADR-0038): trimmed
+    /// and lower-case, as <c>--key-source</c> takes it; <see langword="null"/> when none is named or the one named is not
+    /// a source, which <see cref="Resolve(IConfiguration, IHostEnvironment, ILogger, Func{StoreKeySource, IStoreKeySource?})"/>
+    /// refuses.
+    /// </summary>
+    public static string? NameOf(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        return configuration[KeySourceKey]?.Trim() is { Length: > 0 } named && Parse(named) is { } source ? Name(source) : null;
+    }
+
+    /// <summary>
+    /// What <c>KeyProtection</c> says protects the source <c>systemd</c>'s key (ADR-0039): <c>hardware</c> or
+    /// <c>disk</c>. Anything else, or the setting with another source, is a warning and says nothing: it informs, and
+    /// never stops a start.
+    /// </summary>
+    private static string? Protection(IConfiguration configuration, StoreKeySource source, ILogger logger)
+    {
+        var given = configuration[KeyProtectionKey]?.Trim();
+        if (string.IsNullOrEmpty(given))
+        {
+            return null;
+        }
+
+        if (source != StoreKeySource.Systemd)
+        {
+            logger.LogWarning(
+                "--key-protection is read only with the key source systemd, and the key source is {KeySource}: it is ignored.",
+                Name(source));
+            return null;
+        }
+
+        var value = given.ToLowerInvariant();
+        if (value is KeyProtection.Hardware or KeyProtection.Disk)
+        {
+            return value;
+        }
+
+        logger.LogWarning(
+            "--key-protection '{KeyProtection}' is not hardware or disk: the key source systemd reports no protection.", given);
+        return null;
     }
 
     private static string Names => string.Join(", ", Enum.GetValues<StoreKeySource>().Select(Name));

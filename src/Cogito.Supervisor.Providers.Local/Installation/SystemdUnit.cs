@@ -38,9 +38,10 @@ internal static partial class SystemdUnit
     /// exit codes that say a person must act (2 no store key, 3 refused until allowed, 4 wrong kind, 5 refused for good),
     /// and confined to its data folder. A <c>local</c> supervisor reaches root through the launcher alone, so its unit
     /// leaves out <c>NoNewPrivileges</c>, which would stop <c>sudo</c>, and <c>ProtectSystem</c>, which would stop Setup
-    /// writing the system under it (ADR-0341).
+    /// writing the system under it (ADR-0341). It records how the key was sealed, <paramref name="protection"/>
+    /// (<c>hardware</c> or <c>disk</c>), for the supervisor to report (ADR-0039).
     /// </summary>
-    public static string Render(string name, string binaryPath, string dataDirectory, string user)
+    public static string Render(string name, string binaryPath, string dataDirectory, string user, string protection)
     {
         return $"""
             [Unit]
@@ -50,7 +51,7 @@ internal static partial class SystemdUnit
 
             [Service]
             User={user}
-            ExecStart={binaryPath} --data {dataDirectory} --key-source systemd
+            ExecStart={binaryPath} --data {dataDirectory} --key-source systemd --key-protection {protection}
             LoadCredentialEncrypted=store-key:{CredentialPath(name)}
             Restart=on-failure
             RestartSec=10

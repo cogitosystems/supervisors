@@ -19,4 +19,5 @@ The words specs, ADRs and code use. A design that needs a word missing here adds
 | **Connection key** | What a person copies from the web app to connect a supervisor: platform address, node id and enrolment token. |
 | **Store** | Where the supervisor keeps its identity key and saved connection (`Store`): an encrypted file, `secrets.dat` (`file`, the default), or a secret each in a Key Vault of its own (`keyvault`, ADR-0035), which needs no store key. |
 | **Store key / key source** | The key that opens the store, and where it comes from (`--key-source`). |
+| **Key protection** | What protects the store, as a supervisor reports it in `key_protection` (ADR-0038): `hardware` (sealed with the TPM), `vault`, `platform` (released by Cogito² at every start), `account` (DPAPI), `disk` (sealed with a secret on the same disk), `configuration`. Each key source says its own; `systemd` says what its unit's `--key-protection` says (ADR-0039). Reported, never relied on. |
 | **Protocol** | Everything between a supervisor and the platform: enrolment, heartbeat, the work stream, reports. |

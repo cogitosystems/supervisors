@@ -111,6 +111,47 @@ public sealed class SchemaTests
         }
     }
 
+    // Feature 0024, ADR-0038 (1.4): the store key's source and what protects the store, on enrolment and the host report
+    [Test]
+    public async Task TheStoresProtectionGoesWithEnrolmentAndTheHost()
+    {
+        var platform = new Capturing();
+        var host = HostReport.Current with { KeySource = "systemd", KeyProtection = "disk" };
+        var client = platform.Client(LocalRegistration.Instance.Connector with { Host = host });
+        using var identity = Identity();
+        var now = DateTimeOffset.UtcNow;
+
+        await client.EnrollAsync(NodeId, "the-token", identity.PublicKeySpki, CancellationToken.None);
+        await client.HeartbeatAsync(
+            NodeId,
+            new SignedBeat(now, identity.Sign(NodeId, now), host.Os, host.Architecture, host.Version, host.Build, host.KeySource, host.KeyProtection),
+            CancellationToken.None);
+
+        await Assert.That(Protocol.Errors("enroll-request", platform.Requests[0].Body)).IsEmpty();
+        await Assert.That(Protocol.Errors("signed-beat", platform.Requests[1].Body)).IsEmpty();
+        foreach (var request in platform.Requests)
+        {
+            using var body = JsonDocument.Parse(request.Body);
+            await Assert.That(body.RootElement.GetProperty("key_source").GetString()).IsEqualTo("systemd");
+            await Assert.That(body.RootElement.GetProperty("key_protection").GetString()).IsEqualTo("disk");
+        }
+    }
+
+    [Test]
+    [Arguments("enroll-request")]
+    [Arguments("signed-beat")]
+    public async Task AKeySourceIsASlugAndAProtectionAnyString(string name)
+    {
+        var sample = JsonNode.Parse(Protocol.Sample(name))!.AsObject();
+
+        // a protection a later minor version adds is not a schema violation: a reader treats it as absent
+        sample["key_protection"] = "enclave";
+        await Assert.That(Protocol.Errors(name, sample.ToJsonString())).IsEmpty();
+
+        sample["key_source"] = "Systemd";
+        await Assert.That(string.Join("\n", Protocol.Errors(name, sample.ToJsonString()))).Contains("key_source");
+    }
+
     [Test]
     public async Task TheStoreKeyRequestIsValid()
     {

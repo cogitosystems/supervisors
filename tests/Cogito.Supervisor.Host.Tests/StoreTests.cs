@@ -1,5 +1,9 @@
+using Cogito.Supervisor.Connection;
 using Cogito.Supervisor.Host.Tests.Fakes;
 using Cogito.Supervisor.Secrets;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting.Internal;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Cogito.Supervisor.Host.Tests;
 
@@ -69,6 +73,37 @@ public sealed class StoreTests : IDisposable
         await Assert.That(output).Contains("--store-uri is not a Key Vault's address");
     }
 
+    // Feature 0024, ADR-0038: a store that is a Key Vault has no key, so no source, and is protected by the vault; a
+    // store opened with a key reports the source it was named and what that source says
+    [Test]
+    public async Task AKeyVaultStoreReportsVaultAndNoSource()
+    {
+        var host = SupervisorProgram.Reported(Configuration(("Store", "keyvault")), null);
+
+        await Assert.That(host.KeySource).IsNull();
+        await Assert.That(host.KeyProtection).IsEqualTo(KeyProtection.Vault);
+        await Assert.That(host.Os).IsEqualTo(HostReport.Current.Os);
+    }
+
+    [Test]
+    [Arguments("systemd", "disk", "disk")]
+    [Arguments("systemd", null, null)]
+    [Arguments(" Configuration ", "hardware", "configuration")]
+    public async Task AStoreOpenedWithAKeyReportsItsSourceAndWhatItSays(string named, string? given, string? protection)
+    {
+        var configuration = Configuration(("KeySource", named), ("KeyProtection", given), ("CREDENTIALS_DIRECTORY", this.folder), ("StoreKey", "unread"));
+        var source = StoreKeyOptions.Resolve(
+            configuration,
+            new HostingEnvironment { EnvironmentName = "Production" },
+            NullLogger.Instance,
+            _ => null);
+
+        var host = SupervisorProgram.Reported(configuration, source);
+
+        await Assert.That(host.KeySource).IsEqualTo(named.Trim().ToLowerInvariant());
+        await Assert.That(host.KeyProtection).IsEqualTo(protection);
+    }
+
     public void Dispose()
     {
         try
@@ -80,6 +115,11 @@ public sealed class StoreTests : IDisposable
             // Best-effort temp cleanup.
         }
     }
+
+    private static IConfiguration Configuration(params (string Key, string? Value)[] values) =>
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(values.Select(value => new KeyValuePair<string, string?>(value.Key, value.Value)))
+            .Build();
 
     /// <summary>Runs the supervisor, or <c>check</c> when it is the first argument, as Production on this test's data folder.</summary>
     private (int ExitCode, string Output) Run(params string[] args)

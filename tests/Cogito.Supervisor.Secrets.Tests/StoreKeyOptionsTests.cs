@@ -92,6 +92,7 @@ public sealed class StoreKeyOptionsTests : DataFolderTest
         var source = this.Resolve(Configuration(("KeySource", "dpapi")), isWindows: true);
 
         await Assert.That(source.Description).StartsWith("dpapi");
+        await Assert.That(source.Protection).IsEqualTo(KeyProtection.Account);
     }
 
     [Test]
@@ -154,6 +155,92 @@ public sealed class StoreKeyOptionsTests : DataFolderTest
         await Assert.That(lines.Count).IsEqualTo(1);
         await Assert.That(lines[0].Message).Contains("configuration");
         await Assert.That(lines[0].Message).DoesNotContain(text);
+    }
+
+    // Feature 0024, ADR-0038: each source says what protects the store; systemd says what its unit says (ADR-0039).
+    [Test]
+    [Arguments("hardware", "hardware")]
+    [Arguments("disk", "disk")]
+    [Arguments(" Disk ", "disk")]
+    [Arguments(null, null)]
+    public async Task SystemdIsProtectedByWhatKeyProtectionSays(string? given, string? protection)
+    {
+        var source = this.Resolve(Configuration(("KeySource", "systemd"), ("CREDENTIALS_DIRECTORY", this.Folder), ("KeyProtection", given)));
+
+        await Assert.That(source.Protection).IsEqualTo(protection);
+        await Assert.That(this.logger.Warnings).IsEmpty();
+    }
+
+    // Scenario: A protection systemd doesn't know is a warning, not a stop
+    [Test]
+    public async Task AProtectionSystemdDoesNotKnowIsAWarningAndReportsNothing()
+    {
+        var source = this.Resolve(Configuration(("KeySource", "systemd"), ("CREDENTIALS_DIRECTORY", this.Folder), ("KeyProtection", "tpm")));
+
+        await Assert.That(source.Protection).IsNull();
+        await Assert.That(this.logger.Warnings.Single()).Contains("'tpm' is not hardware or disk");
+    }
+
+    // Scenario: A protection given with another source is ignored
+    [Test]
+    public async Task AProtectionGivenWithAnotherSourceIsAWarningAndTheSourceSaysItsOwn()
+    {
+        var source = this.Resolve(
+            Configuration(("KeySource", "configuration"), ("StoreKey", Convert.ToBase64String(Key(0x67))), ("KeyProtection", "hardware")),
+            environment: "Development");
+
+        await Assert.That(source.Protection).IsEqualTo(KeyProtection.Configuration);
+        await Assert.That(this.logger.Warnings.Single()).Contains("--key-protection is read only with the key source systemd");
+    }
+
+    [Test]
+    public async Task ASourceThatDoesNotSayIsProtectedByNothingKnown()
+    {
+        var source = this.Resolve(Configuration(("KeySource", "keyvault")), extra: _ => new FixedStoreKey(Key(0x68)));
+
+        await Assert.That(source.Protection).IsNull();
+    }
+
+    [Test]
+    public async Task TheStartsLogLineNamesTheProtectionWhereThereIsOne()
+    {
+        this.Resolve(Configuration(("KeySource", "systemd"), ("CREDENTIALS_DIRECTORY", this.Folder), ("KeyProtection", "disk")));
+
+        var line = this.logger.Entries.Single(entry => entry.Level == LogLevel.Information).Message;
+        await Assert.That(line).IsEqualTo($"The secret store's key comes from the key source systemd (the credential 'store-key' in {this.Folder}), protected by: disk.");
+    }
+
+    [Test]
+    [Arguments("systemd", "systemd")]
+    [Arguments(" KeyVault ", "keyvault")]
+    [Arguments("Cogito2", "cogito2")]
+    [Arguments("tpm", null)]
+    [Arguments("", null)]
+    [Arguments(null, null)]
+    public async Task TheSourceIsNamedTrimmedAndLowerCaseOnceItIsOne(string? named, string? name)
+    {
+        await Assert.That(StoreKeyOptions.NameOf(Configuration(("KeySource", named)))).IsEqualTo(name);
+    }
+
+    [Test]
+    public async Task KeyProtectionIsMappedFromItsSwitch()
+    {
+        await Assert.That(StoreKeyOptions.SwitchMappings["--key-protection"]).IsEqualTo("KeyProtection");
+    }
+
+    [Test]
+    [Arguments("hardware", true)]
+    [Arguments("vault", true)]
+    [Arguments("platform", true)]
+    [Arguments("account", true)]
+    [Arguments("disk", true)]
+    [Arguments("configuration", true)]
+    [Arguments("Disk", false)]
+    [Arguments("tpm", false)]
+    [Arguments(null, false)]
+    public async Task SixProtectionsAreKnown(string? value, bool known)
+    {
+        await Assert.That(KeyProtection.IsKnown(value)).IsEqualTo(known);
     }
 
     private IStoreKeySource Resolve(
