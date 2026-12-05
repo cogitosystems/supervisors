@@ -41,6 +41,7 @@ every live assignment of this supervisor.
 | `runtime` | The runtime the harness runs. |
 | `bundles` | The version's bundles, one per runtime identifier: `rid`, `address` to download it from, and its `sha256` (lower-case hexadecimal). `null` when no version is targeted. |
 | `environment`, `size` | The keys, of the supervisor's catalogue, of the environment and size the harness is placed on. |
+| `custody` | Who holds the harness's store key: `cogito2`, the platform, or `supervisor`, the supervisor's vault (below). Absent: `cogito2`. Since `1.7`. |
 
 Since `1.6` the answer also holds `machines`: the supervisor's live machine work, a machine's `configure`, `update` or
 `reboot`, carried out beside the assignments under the same rules ([machines.md](machines.md#machine-work)). A platform
@@ -58,6 +59,14 @@ action reads the machine's `status` first and decides every step from it, so tha
 - `update`: move the installed gateway to the version, then start or stop it as `target.run` says.
 - `restart`, `stop`, `start`: as named, on the harness the machine holds.
 - `remove`: uninstall, keeping the data when `keep_data`, or purge.
+
+Since `1.7` ([ADR-0047](../docs/architecture/0047-a-supervisor-held-key-is-made-before-provisioning-and-read-by-the-vms-own-identity.md)), `custody` says who holds the harness's store key, fixed at its creation (cogito2
+ADR-0543). With `cogito2`, or none, the platform holds it and Setup chooses the source, as before. With `supervisor`, a
+supervisor that reports `holds_keys` ([enrolment-and-presence.md](enrolment-and-presence.md#holding-harnesses-keys-holds_keys))
+makes the key before provisioning (32 random bytes, base64, kept if it is there already, never sent anywhere), gives the
+harness's machine an identity that reads it alone, and names it to every `install` (`--key-source …
+--key-source-uri …`, [launcher.md](launcher.md)); a `remove` deletes it. A supervisor that doesn't hold keys, given
+`supervisor`, or one given a `custody` it doesn't know, fails the work, saying why, and does nothing.
 
 Any answer but `200` (or a body that doesn't parse) means the platform wouldn't say: read again at the next event.
 

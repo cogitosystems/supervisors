@@ -94,7 +94,14 @@ internal static class Assignments
     public static string Address(string version, string rid) => $"https://releases.example/echo/{version}/echo-{version}-{rid}.tar.gz";
 
     public static WorkAssignment Of(
-        string action, string? version = "1.2.0", string run = "running", bool keepData = true, string? environment = "westeurope", string? size = "small", string? harness = null) =>
+        string action,
+        string? version = "1.2.0",
+        string run = "running",
+        bool keepData = true,
+        string? environment = "westeurope",
+        string? size = "small",
+        string? harness = null,
+        string? custody = null) =>
         new(
             harness ?? Harness,
             1,
@@ -106,5 +113,6 @@ internal static class Assignments
             "echo",
             version is null ? null : [new WorkBundle("linux-x64", Address(version, "linux-x64"), Sha256(version, "linux-x64")), new WorkBundle("linux-arm64", Address(version, "linux-arm64"), Sha256(version, "linux-arm64"))],
             environment,
-            size);
+            size,
+            custody);
 }

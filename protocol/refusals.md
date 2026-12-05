@@ -34,7 +34,7 @@ A refused supervisor does one of two things, as it is started (`--on-refusal`, c
 
 | `type` | Why | Exit |
 |---|---|---|
-| `urn:cogito2:supervisor:kind` | Its environment is of another kind; or the same kind reported with another `machine_bound` (ADR-0012). | `4` |
+| `urn:cogito2:supervisor:kind` | Its environment is of another kind; or the same kind reported with another `machine_bound` (ADR-0012), or, since `1.7`, another `holds_keys` (ADR-0047). | `4` |
 | `urn:cogito2:supervisor:machine-taken` | Its environment is machine-bound, and another supervisor runs its machine. | `4` |
 
 Each carries `kind`, the environment's kind. Both are also answers of a [catalogue](catalogue-and-preflight.md):

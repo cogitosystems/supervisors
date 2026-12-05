@@ -18,6 +18,9 @@ public sealed class EnrolmentTests : EndToEndTest
         await Assert.That(enrolment.GetProperty("provider").GetString()).IsEqualTo("echo-test");
         await Assert.That(enrolment.GetProperty("machine_bound").GetBoolean()).IsFalse();
         await Assert.That(enrolment.TryGetProperty("holds_one_harness", out _)).IsFalse();
+
+        // a kind that holds no keys doesn't say so (protocol 1.7, ADR-0047)
+        await Assert.That(enrolment.TryGetProperty("holds_keys", out _)).IsFalse();
         await Assert.That(enrolment.GetProperty("public_key").GetString()).IsEqualTo(this.Platform.Supervisor.Enrolled);
 
         // the build digest of the executable it runs as, at enrolment and in the beat carrying its host (ADR-0018); every

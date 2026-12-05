@@ -26,7 +26,8 @@ public sealed partial class ConnectionClient
     private readonly Connector connector;
 
     /// <summary>The program this client connects for, and the host it reports.</summary>
-    internal Connector Connector => this.connector;
+    /// <summary>How this program connects: its routes, its identity key's name, and what its kind reports.</summary>
+    public Connector Connector => this.connector;
 
     public ConnectionClient(HttpClient http, Connector connector)
     {
@@ -54,7 +55,7 @@ public sealed partial class ConnectionClient
     {
         var host = this.connector.Host;
         var request = this.connector.Provider is { } provider
-            ? new EnrollRequest(token, publicKeySpki, provider, this.connector.MachineBound, host.Build, host.KeySource, host.KeyProtection)
+            ? new EnrollRequest(token, publicKeySpki, provider, this.connector.MachineBound, host.Build, host.KeySource, host.KeyProtection, this.connector.HoldsKeys ? true : null)
             : new EnrollRequest(token, publicKeySpki);
         using var response = await this.http.PostAsJsonAsync(
             $"{this.segment}/{nodeId}/enroll", request, ConnectionJsonContext.Default.EnrollRequest, cancellationToken);

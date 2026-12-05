@@ -9,6 +9,9 @@ public sealed class AzureRegistrationTests
     {
         ["Azure:Subscription"] = "00000000-0000-0000-0000-000000000001",
         ["Azure:ResourceGroup"] = "harnesses",
+        ["Store"] = "keyvault",
+        ["StoreUri"] = "https://cogito-vault.vault.azure.net/",
+        ["StoreName"] = "eu-1",
         ["Catalogue:Environments:0:Key"] = "westeurope",
         ["Catalogue:Environments:0:Sizes:0:Key"] = "small",
         ["Catalogue:Environments:0:Sizes:0:Type"] = "Standard_B2s",
@@ -23,6 +26,28 @@ public sealed class AzureRegistrationTests
         await Assert.That(AzureRegistration.Instance.Kind).IsEqualTo("azure");
         await Assert.That(AzureRegistration.Instance.MachineBound).IsFalse();
         await Assert.That(AzureRegistration.Instance.Connector.Provider).IsEqualTo("azure");
+    }
+
+    // Scenario: An azure supervisor reports that it holds keys
+    [Test]
+    public async Task ItHoldsKeys()
+    {
+        await Assert.That(AzureRegistration.Instance.HoldsKeys).IsTrue();
+        await Assert.That(AzureRegistration.Instance.Connector.HoldsKeys).IsTrue();
+    }
+
+    // Scenario: An azure supervisor with a file store doesn't start
+    [Test]
+    [Arguments(null)]
+    [Arguments("file")]
+    public async Task AStoreThatIsNotAVaultIsRefused(string? store)
+    {
+        var settings = new Dictionary<string, string?>(Valid) { ["Store"] = store };
+
+        var refused = Assert.Throws<ProviderOptionsException>(() => AzureRegistration.Instance.Validate(Configuration(settings)));
+
+        await Assert.That(refused.Message).Contains("keeps its store and its harnesses' keys in a Key Vault");
+        await Assert.That(refused.Message).Contains("Store=keyvault");
     }
 
     [Test]

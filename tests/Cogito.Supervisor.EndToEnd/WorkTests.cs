@@ -22,6 +22,33 @@ public sealed class WorkTests : EndToEndTest
         await Assert.That(this.RuntimeOf(harness)).IsNotNull();
     }
 
+    // Scenario: A supervisor that holds no keys refuses supervisor custody (feature 0031 R2)
+    [Test]
+    public async Task SupervisorCustodyIsRefusedByAKindThatHoldsNoKeys()
+    {
+        this.Platform.Release(EchoBundle.Version, await EchoBundle.PathAsync(), EchoBundle.Sha256);
+        this.Start();
+
+        var harness = this.Platform.NewHarness();
+        var ended = await this.EndedAsync(this.Platform.Assign(harness, "deploy", EchoBundle.Version, custody: "supervisor"));
+
+        await Assert.That(ended.GetProperty("outcome").GetString()).IsEqualTo("failed");
+        await Assert.That(ended.GetProperty("message").GetString()).Contains("holds no keys");
+        await Assert.That(this.SupervisorSent("work/key")).IsEmpty();
+        await Assert.That(this.GatewaySent(harness, "enroll")).IsEmpty();
+    }
+
+    // Scenario: No custody is Cogito²'s; and cogito2 named is the same
+    [Test]
+    public async Task Cogito2CustodyDeploysAsBefore()
+    {
+        this.Platform.Release(EchoBundle.Version, await EchoBundle.PathAsync(), EchoBundle.Sha256);
+        this.Start();
+
+        var harness = this.Platform.NewHarness();
+        await this.DoneAsync(this.Platform.Assign(harness, "deploy", EchoBundle.Version, custody: "cogito2"), "started");
+    }
+
     [Test]
     public async Task ItFollowsThePlan()
     {

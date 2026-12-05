@@ -6,43 +6,46 @@ using global::Azure.Security.KeyVault.Secrets;
 namespace Cogito.Supervisor.Secrets.Azure;
 
 /// <summary>
-/// The store <c>keyvault</c> (ADR-0035): each entry is a secret of the supervisor's own vault, under the entry's own
-/// name, read through the workload identity. Every enabled secret is read once, when it opens, and held in memory as the
-/// file store holds its entries; <see cref="Set"/> writes through, a new version of the secret, and <see cref="Remove"/>
+/// The store <c>keyvault</c> (ADR-0035, ADR-0046): each entry is the secret <c>&lt;StoreName&gt;-&lt;entry&gt;</c> of a
+/// vault an organization's supervisors share, read through the workload identity. Every enabled secret beginning with
+/// the supervisor's name is read once, when it opens, and held in memory under its entry's name as the file store holds
+/// its entries; no other is read (another supervisor's, a harness's key); <see cref="Set"/> writes through, a new version of the secret, and <see cref="Remove"/>
 /// deletes it. No store key: the vault encrypts at rest, and the identity's role guards it.
 /// </summary>
 public sealed class KeyVaultSecretsStore : ISecretsStore
 {
     private readonly Uri vault;
+    private readonly string prefix;
     private readonly SecretClient client;
     private readonly Dictionary<string, string> secrets = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
 
-    /// <summary>Opens the store in <paramref name="vault"/>, reading every enabled secret of it as <paramref name="credential"/>.</summary>
+    /// <summary>Opens the store <paramref name="store"/>, reading each enabled secret of it as <paramref name="credential"/>.</summary>
     /// <exception cref="StoreKeyException">The vault cannot be listed or read as the identity; the message names it.</exception>
-    public KeyVaultSecretsStore(Uri vault, TokenCredential credential)
-        : this(vault, address => new SecretClient(address, credential ?? throw new ArgumentNullException(nameof(credential))))
+    public KeyVaultSecretsStore(VaultStore store, TokenCredential credential)
+        : this(store, address => new SecretClient(address, credential ?? throw new ArgumentNullException(nameof(credential))))
     {
     }
 
-    internal KeyVaultSecretsStore(Uri vault, Func<Uri, SecretClient> client)
+    internal KeyVaultSecretsStore(VaultStore store, Func<Uri, SecretClient> client)
     {
-        ArgumentNullException.ThrowIfNull(vault);
+        ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(client);
 
-        this.vault = vault;
-        this.client = client(vault);
+        this.vault = store.Vault;
+        this.prefix = store.Prefix;
+        this.client = client(store.Vault);
 
         try
         {
             foreach (var properties in this.client.GetPropertiesOfSecrets(CancellationToken.None))
             {
-                if (properties.Enabled != true)
+                if (properties.Enabled != true || !properties.Name.StartsWith(this.prefix, StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                this.secrets[properties.Name] = this.client.GetSecret(properties.Name, version: null, CancellationToken.None).Value.Value;
+                this.secrets[properties.Name[this.prefix.Length..]] = this.client.GetSecret(properties.Name, version: null, CancellationToken.None).Value.Value;
             }
         }
         catch (Exception ex) when (IsUnavailable(ex))
@@ -64,22 +67,22 @@ public sealed class KeyVaultSecretsStore : ISecretsStore
     }
 
     /// <summary>
-    /// Opens the store in <paramref name="vault"/> (<c>--store-uri</c>) as the workload identity: a managed identity in
-    /// Azure, the developer's Azure CLI sign-in locally. Nothing interactive.
+    /// Opens the store <paramref name="store"/> (<c>--store-uri</c>, <c>--store-name</c>) as the workload identity: a
+    /// managed identity in Azure, the developer's Azure CLI sign-in locally. Nothing interactive.
     /// </summary>
     /// <exception cref="StoreKeyException">The vault cannot be listed or read as the identity; the message names it.</exception>
-    public static KeyVaultSecretsStore Open(Uri vault) =>
+    public static KeyVaultSecretsStore Open(VaultStore store) =>
         Open(
-            vault,
+            store,
             new DefaultAzureCredential(new DefaultAzureCredentialOptions
             {
                 ExcludeInteractiveBrowserCredential = true,
                 ExcludeVisualStudioCredential = true,
             }));
 
-    /// <summary>Opens the store in <paramref name="vault"/>, reading every enabled secret of it as <paramref name="credential"/>.</summary>
+    /// <summary>Opens the store <paramref name="store"/>, reading each enabled secret of it as <paramref name="credential"/>.</summary>
     /// <exception cref="StoreKeyException">The vault cannot be listed or read as the identity; the message names it.</exception>
-    public static KeyVaultSecretsStore Open(Uri vault, TokenCredential credential) => new(vault, credential);
+    public static KeyVaultSecretsStore Open(VaultStore store, TokenCredential credential) => new(store, credential);
 
     /// <inheritdoc />
     public string? Get(string name)
@@ -103,7 +106,7 @@ public sealed class KeyVaultSecretsStore : ISecretsStore
         {
             try
             {
-                this.client.SetSecret(name, value, CancellationToken.None);
+                this.client.SetSecret(this.prefix + name, value, CancellationToken.None);
             }
             catch (Exception ex) when (IsUnavailable(ex))
             {
@@ -130,7 +133,7 @@ public sealed class KeyVaultSecretsStore : ISecretsStore
             try
             {
                 // the deletion is started and not waited for: the secret is gone from reads at once
-                this.client.StartDeleteSecret(name, CancellationToken.None);
+                this.client.StartDeleteSecret(this.prefix + name, CancellationToken.None);
             }
             catch (RequestFailedException ex) when (ex.Status == 404)
             {

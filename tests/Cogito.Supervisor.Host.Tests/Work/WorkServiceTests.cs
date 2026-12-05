@@ -26,8 +26,7 @@ public sealed class WorkServiceTests : IAsyncDisposable
 
     public WorkServiceTests()
     {
-        var signing = new SignedRequestHandler(() => this.identity, () => NodeId, TimeProvider.System) { InnerHandler = this.platform };
-        this.client = new ConnectionClient(new HttpClient(signing) { BaseAddress = new Uri("http://platform.test/") }, Connector.Supervisor);
+        this.client = this.ClientAs(Connector.Supervisor);
     }
 
     public async ValueTask DisposeAsync()
@@ -57,6 +56,57 @@ public sealed class WorkServiceTests : IAsyncDisposable
         await Assert.That(end.GetProperty("phase").GetString()).IsEqualTo(WorkPhases.Started);
         await Assert.That(end.GetProperty("reference").GetString()).IsEqualTo("process:42");
         await Assert.That(end.GetProperty("epoch").GetInt32()).IsEqualTo(1);
+    }
+
+    // Feature 0031 R2: a supervisor that holds no keys can't hold a harness's, and fails it before its provider sees it
+    [Test]
+    public async Task SupervisorCustodyIsRefusedBeforeActingByASupervisorThatHoldsNoKeys()
+    {
+        var provider = new RecordingProvider();
+        await this.StartAsync(provider);
+
+        var harness = Guid.NewGuid().ToString("N");
+        this.platform.Assign(new FakeAssignment(harness, 1, WorkAssignment.Deploy, Custody: WorkAssignment.SupervisorCustody));
+
+        var end = await this.EndOfAsync(harness);
+        await Assert.That(provider.Actions).IsEmpty();
+        await Assert.That(end.GetProperty("outcome").GetString()).IsEqualTo("failed");
+        await Assert.That(end.GetProperty("message").GetString()).IsEqualTo($"This supervisor's provider, {provider.Kind}, holds no keys: it can't hold harness {harness}'s.");
+    }
+
+    [Test]
+    public async Task SupervisorCustodyIsCarriedOutByASupervisorThatHoldsKeys()
+    {
+        var provider = new RecordingProvider();
+        await this.StartAsync(provider, client: this.ClientAs(Connector.Supervisor with { Provider = "azure", HoldsKeys = true }));
+
+        var harness = Guid.NewGuid().ToString("N");
+        this.platform.Assign(new FakeAssignment(harness, 1, WorkAssignment.Deploy, Custody: WorkAssignment.SupervisorCustody));
+
+        var end = await this.EndOfAsync(harness);
+        await Assert.That(provider.Actions).IsEquivalentTo([(WorkAssignment.Deploy, harness)]);
+        await Assert.That(end.GetProperty("outcome").GetString()).IsEqualTo("done");
+    }
+
+    // Scenario: An unknown custody is refused; cogito2 named is as none
+    [Test]
+    [Arguments("owner", false)]
+    [Arguments("cogito2", true)]
+    public async Task ACustodyItDoesNotKnowIsRefusedAndCogito2IsAsNone(string custody, bool carriedOut)
+    {
+        var provider = new RecordingProvider();
+        await this.StartAsync(provider, client: this.ClientAs(Connector.Supervisor with { Provider = "azure", HoldsKeys = true }));
+
+        var harness = Guid.NewGuid().ToString("N");
+        this.platform.Assign(new FakeAssignment(harness, 1, WorkAssignment.Deploy, Custody: custody));
+
+        var end = await this.EndOfAsync(harness);
+        await Assert.That(provider.Actions.Count).IsEqualTo(carriedOut ? 1 : 0);
+        await Assert.That(end.GetProperty("outcome").GetString()).IsEqualTo(carriedOut ? "done" : "failed");
+        if (!carriedOut)
+        {
+            await Assert.That(end.GetProperty("message").GetString()).IsEqualTo($"This supervisor does not know the custody '{custody}'.");
+        }
     }
 
     [Test]
@@ -412,22 +462,29 @@ public sealed class WorkServiceTests : IAsyncDisposable
         return reads;
     }
 
+    private ConnectionClient ClientAs(Connector connector)
+    {
+        var signing = new SignedRequestHandler(() => this.identity, () => NodeId, TimeProvider.System) { InnerHandler = this.platform };
+        return new ConnectionClient(new HttpClient(signing) { BaseAddress = new Uri("http://platform.test/") }, connector);
+    }
+
     private sealed class Reads
     {
         public List<(Machine Machine, int Reported)> Machines { get; } = [];
     }
 
-    private async Task StartAsync(IHarnessProvider provider, PreflightSignal? signal = null, MachineReadSignal? machines = null)
+    private async Task StartAsync(IHarnessProvider provider, PreflightSignal? signal = null, MachineReadSignal? machines = null, ConnectionClient? client = null)
     {
-        await this.ServeAsync(provider, signal, machines: machines);
+        await this.ServeAsync(provider, signal, machines: machines, client: client);
         await WaitUntilAsync(() => this.platform.StreamsOpened > 0);
     }
 
     /// <summary>Starts the service without waiting for its stream, which a refused supervisor never opens.</summary>
-    private async Task ServeAsync(IHarnessProvider provider, PreflightSignal? signal = null, IRefusalState? refusals = null, MachineReadSignal? machines = null)
+    private async Task ServeAsync(
+        IHarnessProvider provider, PreflightSignal? signal = null, IRefusalState? refusals = null, MachineReadSignal? machines = null, ConnectionClient? client = null)
     {
         this.service = new WorkService(
-            this.client,
+            client ?? this.client,
             provider,
             Microsoft.Extensions.Options.Options.Create(new ConnectionOptions { NodeId = NodeId, PlatformBaseUrl = "http://platform.test/" }),
             TimeProvider.System,

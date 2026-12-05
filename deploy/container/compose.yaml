@@ -19,9 +19,15 @@ services:
       - initial-key.env
     # The variant's own settings, as its README names them, go here in the environment. The store's key is released by
     # the platform at each start (KeySource=cogito2, the image's); a variant may name another source, as keyvault.
+    # azure keeps its store, and its harnesses' keys, in a vault its organization's supervisors share, and starts with no
+    # other store (ADR-0046): Store=keyvault, StoreUri and StoreName, with no KeySource.
     # environment:
     #   KeySource: keyvault
     #   KeySourceUri: https://<vault>.vault.azure.net/secrets/<secret>
+    #   # azure:
+    #   Store: keyvault
+    #   StoreUri: https://<vault>.vault.azure.net/
+    #   StoreName: <a name of its own in that vault>
     volumes:
       # its secret store and identity: lose it and the supervisor must be given a new key; its log is the container's
       # (docker compose logs), unless Log=file writes it here

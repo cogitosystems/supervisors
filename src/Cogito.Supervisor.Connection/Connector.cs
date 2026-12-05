@@ -24,6 +24,12 @@ public sealed record Connector(string Routes, string IdentityKeyName)
     public bool MachineBound { get; init; }
 
     /// <summary>
+    /// Whether the provider holds its harnesses' store keys when their owners choose, reported with
+    /// <see cref="Provider"/> as <c>holds_keys</c> when true (feature 0031, protocol <c>1.7</c>).
+    /// </summary>
+    public bool HoldsKeys { get; init; }
+
+    /// <summary>
     /// The host it reports with enrolment and the heartbeat: by default <see cref="HostReport.Current"/>, which a host
     /// gives the store key's source and what protects the store once its store is settled (ADR-0038).
     /// </summary>

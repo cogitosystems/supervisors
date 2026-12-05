@@ -5,7 +5,11 @@ using Azure;
 using Azure.Core;
 using Azure.Identity;
 using Azure.ResourceManager;
+using System.Net.Http.Headers;
+using System.Text.Json;
 using Azure.ResourceManager.Authorization;
+using Azure.ResourceManager.Authorization.Models;
+using Azure.ResourceManager.Models;
 using Azure.ResourceManager.Compute;
 using Azure.ResourceManager.Compute.Models;
 using Azure.ResourceManager.Network;
@@ -45,7 +49,12 @@ internal sealed class ArmAzureCloud : IAzureCloud
 
     public const string ImageSkuArm64 = "server-arm64";
 
+    // Key Vault Secrets User, a built-in role: what a harness's VM is granted on its key (ADR-0047).
+    public const string SecretsUser = "4633458b-17de-408a-b874-0445c86b69e6";
+
     private static readonly string[] ManagementScope = ["https://management.azure.com/.default"];
+
+    private static readonly HttpClient Management = new() { BaseAddress = new Uri("https://management.azure.com/") };
 
     private readonly TokenCredential credential;
     private readonly ArmClient arm;
@@ -236,6 +245,9 @@ internal sealed class ArmAzureCloud : IAzureCloud
                     },
                 },
                 UserData = Convert.ToBase64String(Encoding.UTF8.GetBytes(request.UserData)),
+
+                // feature 0031 R7: an identity of its own, which reads a harness's key once granted it
+                Identity = new ManagedServiceIdentity(ManagedServiceIdentityType.SystemAssigned),
             };
             data.Tags[AzureProvider.HarnessTag] = request.Harness;
             data.Tags[AzureProvider.EnvironmentTag] = request.Region;
@@ -368,6 +380,152 @@ internal sealed class ArmAzureCloud : IAzureCloud
             ];
         });
 
+    // R5: Reader on the vault lets the identity find it by name; a vault in another subscription isn't found.
+    public Task<string?> FindVaultAsync(string name, CancellationToken ct) =>
+        AskAsync($"find the vault {name}", async () =>
+        {
+            await foreach (var resource in this.Subscription.GetGenericResourcesAsync(
+                filter: $"resourceType eq 'Microsoft.KeyVault/vaults' and name eq '{name.Replace("'", "''", StringComparison.Ordinal)}'", cancellationToken: ct))
+            {
+                return resource.Id.ToString();
+            }
+
+            return (string?)null;
+        });
+
+    // R7: a VM made before it had one is given a system-assigned identity, keeping any user-assigned ones.
+    public Task<Guid> EnsureIdentityAsync(string name, CancellationToken ct) =>
+        AskAsync($"give {name} an identity", async () =>
+        {
+            var vm = await this.VmAsync(name, ct);
+            if (vm.Data.Identity is { PrincipalId: { } principal } identity && identity.ManagedServiceIdentityType.ToString().Contains("SystemAssigned", StringComparison.Ordinal))
+            {
+                return principal;
+            }
+
+            var type = vm.Data.Identity?.UserAssignedIdentities.Count > 0 ? ManagedServiceIdentityType.SystemAssignedUserAssigned : ManagedServiceIdentityType.SystemAssigned;
+            var patched = await vm.UpdateAsync(WaitUntil.Completed, new VirtualMachinePatch { Identity = new ManagedServiceIdentity(type) }, ct);
+            this.logger.LogInformation("Gave {Vm} a system-assigned identity.", name);
+            return patched.Value.Data.Identity?.PrincipalId ?? throw new WorkFailedException($"Azure gave {name} an identity, and said nothing of its principal.");
+        });
+
+    // R8: the grant, named by its scope, principal and role, so making it again is Azure's 409, which is the grant there.
+    public Task GrantSecretAsync(string vault, string secret, Guid principal, CancellationToken ct) =>
+        AskAsync($"grant {principal} {secret}", async () =>
+        {
+            var scope = SecretScope(vault, secret);
+            var assignments = this.arm.GetRoleAssignments(scope);
+            var role = new ResourceIdentifier($"/subscriptions/{scope.SubscriptionId}/providers/Microsoft.Authorization/roleDefinitions/{SecretsUser}");
+            try
+            {
+                await assignments.CreateOrUpdateAsync(
+                    WaitUntil.Completed,
+                    AssignmentName(scope, principal).ToString(),
+                    new RoleAssignmentCreateOrUpdateContent(role, principal) { PrincipalType = RoleManagementPrincipalType.ServicePrincipal },
+                    ct);
+            }
+            catch (RequestFailedException exception) when (exception.Status == 409 && exception.ErrorCode == "RoleAssignmentExists")
+            {
+                // granted already
+            }
+
+            foreach (var other in await this.SecretsUsersAsync(scope, ct))
+            {
+                if (other.Data.PrincipalId != principal)
+                {
+                    await other.DeleteAsync(WaitUntil.Completed, cancellationToken: ct);
+                    this.logger.LogInformation("Took {Secret} from {Principal}, which isn't its harness's VM's identity.", secret, other.Data.PrincipalId);
+                }
+            }
+
+            return 0;
+        });
+
+    // R10: every grant on the secret; a scope Azure doesn't know (no secret) holds none.
+    public Task RevokeSecretAsync(string vault, string secret, CancellationToken ct) =>
+        AskAsync($"take {secret} from its grants", async () =>
+        {
+            var scope = SecretScope(vault, secret);
+            try
+            {
+                foreach (var grant in await this.SecretsUsersAsync(scope, ct))
+                {
+                    await grant.DeleteAsync(WaitUntil.Completed, cancellationToken: ct);
+                    this.logger.LogInformation("Took {Secret} from {Principal}.", secret, grant.Data.PrincipalId);
+                }
+            }
+            catch (RequestFailedException exception) when (exception.Status == 404)
+            {
+                // nothing to take
+            }
+
+            return 0;
+        });
+
+    // R11: the identity's permissions on the vault (Microsoft.Authorization/permissions at its scope), each action and data
+    // action allowed by a permission's patterns and not excluded by its Not patterns.
+    public Task<IReadOnlyList<string>> MissingVaultPermissionsAsync(string vault, IReadOnlyList<string> actions, IReadOnlyList<string> dataActions, CancellationToken ct) =>
+        AskAsync($"read the identity's permissions on {vault}", async () =>
+        {
+            var token = await this.credential.GetTokenAsync(new TokenRequestContext(ManagementScope), ct);
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{vault.TrimStart('/')}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+            using var response = await Management.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new RequestFailedException((int)response.StatusCode, $"Azure answered {(int)response.StatusCode} reading the permissions on {vault}.");
+            }
+
+            using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            var permissions = document.RootElement.GetProperty("value").EnumerateArray()
+                .Select(permission => (
+                    Actions: Strings(permission, "actions"),
+                    NotActions: Strings(permission, "notActions"),
+                    DataActions: Strings(permission, "dataActions"),
+                    NotDataActions: Strings(permission, "notDataActions")))
+                .ToList();
+
+            return (IReadOnlyList<string>)[
+                .. actions.Where(action => !permissions.Any(permission =>
+                    permission.Actions.Any(allowed => Matches(allowed, action)) && !permission.NotActions.Any(denied => Matches(denied, action)))),
+                .. dataActions.Where(action => !permissions.Any(permission =>
+                    permission.DataActions.Any(allowed => Matches(allowed, action)) && !permission.NotDataActions.Any(denied => Matches(denied, action)))),
+            ];
+
+            static IReadOnlyList<string> Strings(JsonElement permission, string name) =>
+                permission.TryGetProperty(name, out var values) && values.ValueKind == JsonValueKind.Array
+                    ? [.. values.EnumerateArray().Select(value => value.GetString() ?? string.Empty)]
+                    : [];
+        });
+
+    // A grant's name: a GUID made from its scope (case ignored, as Azure ignores it), principal and role, the same each time.
+    public static Guid AssignmentName(ResourceIdentifier scope, Guid principal)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{scope.ToString().ToLowerInvariant()}|{principal:D}|{SecretsUser}"));
+        hash[6] = (byte)((hash[6] & 0x0F) | 0x50);
+        hash[8] = (byte)((hash[8] & 0x3F) | 0x80);
+        return new Guid(hash.AsSpan(0, 16), bigEndian: true);
+    }
+
+    // A vault's secret as a scope: <vault's resource id>/secrets/<secret>.
+    public static ResourceIdentifier SecretScope(string vault, string secret) => new($"{vault.TrimEnd('/')}/secrets/{secret}");
+
+    // The grants of Key Vault Secrets User at the scope itself, not inherited from above it.
+    private async Task<List<RoleAssignmentResource>> SecretsUsersAsync(ResourceIdentifier scope, CancellationToken ct)
+    {
+        var found = new List<RoleAssignmentResource>();
+        await foreach (var assignment in this.arm.GetRoleAssignments(scope).GetAllAsync(filter: "atScope()", cancellationToken: ct))
+        {
+            if (string.Equals(assignment.Data.Scope, scope.ToString(), StringComparison.OrdinalIgnoreCase)
+                && assignment.Data.RoleDefinitionId?.ToString().EndsWith(SecretsUser, StringComparison.OrdinalIgnoreCase) == true)
+            {
+                found.Add(assignment);
+            }
+        }
+
+        return found;
+    }
+
     // An action pattern as Azure RBAC reads it: case-insensitive, '*' any run of characters.
     public static bool Matches(string pattern, string action)
     {
@@ -420,7 +578,8 @@ internal sealed class ArmAzureCloud : IAzureCloud
             data.Location.Name,
             data.HardwareProfile?.VmSize?.ToString() ?? string.Empty,
             sku.Contains("arm64", StringComparison.OrdinalIgnoreCase) ? "arm64" : "x64",
-            power);
+            power,
+            data.Identity?.PrincipalId);
     }
 
     // What Azure refused, as the action's failure: its code and message.

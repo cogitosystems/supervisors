@@ -396,8 +396,24 @@ public sealed class WorkService(
         };
     }
 
-    private Task ActAsync(IWorkReporter work, CancellationToken cancellationToken) =>
-        work.Assignment.Action switch
+    private Task ActAsync(IWorkReporter work, CancellationToken cancellationToken)
+    {
+        // who holds the harness's store key (feature 0031 R2, ADR-0047): a supervisor that holds no keys can't hold its,
+        // and a custody it doesn't know is a protocol it is behind; either fails before the provider sees it
+        switch (work.Assignment.Custody)
+        {
+            case null or WorkAssignment.Cogito2Custody:
+                break;
+            case WorkAssignment.SupervisorCustody when client.Connector.HoldsKeys:
+                break;
+            case WorkAssignment.SupervisorCustody:
+                return Task.FromException(new WorkFailedException(
+                    $"This supervisor's provider, {provider.Kind}, holds no keys: it can't hold harness {work.Assignment.Harness}'s."));
+            default:
+                return Task.FromException(new WorkFailedException($"This supervisor does not know the custody '{work.Assignment.Custody}'."));
+        }
+
+        return work.Assignment.Action switch
         {
             WorkAssignment.Deploy => provider.DeployAsync(work, cancellationToken),
             WorkAssignment.Update => provider.UpdateAsync(work, cancellationToken),
@@ -409,4 +425,5 @@ public sealed class WorkService(
             // an action this supervisor does not know is a protocol it is behind (ADR-0304, #175)
             _ => throw new WorkFailedException($"This supervisor does not know the action '{work.Assignment.Action}'."),
         };
+    }
 }

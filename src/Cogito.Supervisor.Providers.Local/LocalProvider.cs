@@ -58,7 +58,7 @@ public sealed class LocalProvider(
         Task.FromResult<IReadOnlyList<ProviderType>>(
             [new ProviderType(CatalogueOptions.DefaultKey, (machine ?? (() => HostSpecification.Read(AppContext.BaseDirectory)))(), "Default")]);
 
-    public Task DeployAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, this.actions.DeployAsync, cancellationToken);
+    public Task DeployAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, (w, status, ct) => this.actions.DeployAsync(w, status, ct), cancellationToken);
 
     public Task UpdateAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, this.actions.UpdateAsync, cancellationToken);
 

@@ -55,6 +55,24 @@ internal sealed class FakeAzureCloud : IAzureCloud
     // A call that never answers, by name, to test a check's limit.
     public string? Hang { get; set; }
 
+    // The vault's resource id, as FindVaultAsync finds it by FakeHarnessKeys's name; null: not found (feature 0031).
+    public string? VaultId { get; set; } = FakeHarnessKeys.VaultId;
+
+    // The vault names FindVaultAsync was asked for.
+    public List<string> VaultsFound { get; } = [];
+
+    // Who holds Key Vault Secrets User on each of the vault's secrets, by the secret's name.
+    public ConcurrentDictionary<string, HashSet<Guid>> Grants { get; } = new();
+
+    // The principals whose grants another's took away.
+    public List<Guid> Taken { get; } = [];
+
+    // The VMs given an identity they didn't have.
+    public List<string> IdentitiesGiven { get; } = [];
+
+    // Of the vault's actions and data actions, those the identity lacks.
+    public List<string> VaultMissing { get; } = [];
+
     public Task AuthenticateAsync(CancellationToken ct) => this.Call(nameof(this.AuthenticateAsync), ct, () => this.AuthenticationFailure is { } failure ? throw failure : 0);
 
     public Task<IReadOnlyList<ProviderType>> SizesAsync(string region, CancellationToken ct) =>
@@ -92,7 +110,7 @@ internal sealed class FakeAzureCloud : IAzureCloud
             }
 
             this.Created.Add(request);
-            var vm = new HarnessVm(request.Name, request.Harness, request.Region, request.Size, request.Architecture, VmPower.Running);
+            var vm = new HarnessVm(request.Name, request.Harness, request.Region, request.Size, request.Architecture, VmPower.Running, PrincipalOf(request.Name));
             this.Vms[request.Name] = vm;
             return vm;
         });
@@ -136,10 +154,52 @@ internal sealed class FakeAzureCloud : IAzureCloud
         this.Call(nameof(this.MissingPermissionsAsync), ct, () =>
             this.GroupFailure is { } failure ? throw failure : (IReadOnlyList<string>)[.. actions.Where(this.Missing.Contains)]);
 
-    // A VM of a harness, tagged as its own unless told otherwise.
-    public HarnessVm Add(string harness, VmPower power = VmPower.Running, string? tag = "", string region = "westeurope", string size = "Standard_B2s", string architecture = "x64")
+    public Task<string?> FindVaultAsync(string name, CancellationToken ct) =>
+        this.Call(nameof(this.FindVaultAsync), ct, () =>
+        {
+            this.VaultsFound.Add(name);
+            return name == FakeHarnessKeys.VaultName ? this.VaultId : null;
+        });
+
+    // A VM made before it had one is given one; the principal is the VM's own, the same each time.
+    public Task<Guid> EnsureIdentityAsync(string name, CancellationToken ct) =>
+        this.Call(nameof(this.EnsureIdentityAsync), ct, () =>
+        {
+            var vm = this.Vms[name];
+            if (vm.PrincipalId is { } principal)
+            {
+                return principal;
+            }
+
+            this.IdentitiesGiven.Add(name);
+            this.Vms[name] = vm with { PrincipalId = PrincipalOf(name) };
+            return PrincipalOf(name);
+        });
+
+    public Task GrantSecretAsync(string vault, string secret, Guid principal, CancellationToken ct) =>
+        this.Call(nameof(this.GrantSecretAsync), ct, () =>
+        {
+            var grants = this.Grants.GetOrAdd(secret, _ => []);
+            this.Taken.AddRange(grants.Where(other => other != principal));
+            grants.Clear();
+            grants.Add(principal);
+            return 0;
+        });
+
+    public Task RevokeSecretAsync(string vault, string secret, CancellationToken ct) =>
+        this.Call(nameof(this.RevokeSecretAsync), ct, () => this.Grants.TryRemove(secret, out _));
+
+    public Task<IReadOnlyList<string>> MissingVaultPermissionsAsync(string vault, IReadOnlyList<string> actions, IReadOnlyList<string> dataActions, CancellationToken ct) =>
+        this.Call(nameof(this.MissingVaultPermissionsAsync), ct, () => (IReadOnlyList<string>)[.. actions.Concat(dataActions).Where(this.VaultMissing.Contains)]);
+
+    // A VM's system-assigned identity's principal: made from its name, so the same each time.
+    public static Guid PrincipalOf(string vm) => new(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(vm)));
+
+    // A VM of a harness, tagged as its own unless told otherwise; with no identity unless given one's principal.
+    public HarnessVm Add(
+        string harness, VmPower power = VmPower.Running, string? tag = "", string region = "westeurope", string size = "Standard_B2s", string architecture = "x64", Guid? principal = null)
     {
-        var vm = new HarnessVm($"harness-{harness}", tag == string.Empty ? harness : tag, region, size, architecture, power);
+        var vm = new HarnessVm($"harness-{harness}", tag == string.Empty ? harness : tag, region, size, architecture, power, principal);
         this.Vms[vm.Name] = vm;
         return vm;
     }

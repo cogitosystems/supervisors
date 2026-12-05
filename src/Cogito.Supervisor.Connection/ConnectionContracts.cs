@@ -5,8 +5,9 @@ namespace Cogito.Supervisor.Connection;
 /// <summary>
 /// Enrollment payload: the single-use token, this node's public key (base64 SPKI) and, from a node that reports one,
 /// the provider it runs harnesses on and what its kind means: whether it is bound to its machine (ADR-0012), with its
-/// build digest (ADR-0018), its store key's source and what protects its store (ADR-0038). Each is left out when it is
-/// null.
+/// build digest (ADR-0018), its store key's source and what protects its store (ADR-0038), and whether it holds its
+/// harnesses' store keys (<c>holds_keys</c>, protocol <c>1.7</c>, ADR-0047), sent only when it does. Each is left out
+/// when it is null.
 /// </summary>
 public sealed record EnrollRequest(
     string EnrollmentToken,
@@ -15,7 +16,8 @@ public sealed record EnrollRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? MachineBound = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Build = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KeySource = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KeyProtection = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KeyProtection = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HoldsKeys = null);
 
 /// <summary>
 /// A signed heartbeat (also used for goodbye): a UTC timestamp and a base64 ECDSA signature, and on a heartbeat the
@@ -68,7 +70,9 @@ public sealed record WorkBundle(string Rid, string Address, string Sha256);
 /// One of a supervisor's live assignments (ADR-0300, ADR-0304): the harness, the epoch every report carries, when it
 /// expires unless a report renews it, the one action to take, whether a removal keeps the data, the version to run
 /// (none: the supervisor's own build), and the target it reaches; then the runtime the harness runs and its release's
-/// bundles (ADR-0454), which a platform before feature 0184 sends neither of.
+/// bundles (ADR-0454), which a platform before feature 0184 sends neither of; and who holds the harness's store key,
+/// <c>cogito2</c> or <c>supervisor</c> (<see cref="Custody"/>, protocol <c>1.7</c>, ADR-0047), absent read as
+/// <c>cogito2</c>.
 /// </summary>
 public sealed record WorkAssignment(
     string Harness,
@@ -81,8 +85,15 @@ public sealed record WorkAssignment(
     string? Runtime = null,
     IReadOnlyList<WorkBundle>? Bundles = null,
     string? Environment = null,
-    string? Size = null)
+    string? Size = null,
+    string? Custody = null)
 {
+    /// <summary>The platform holds the harness's store key (cogito2 ADR-0543): the default, and what an absent custody is.</summary>
+    public const string Cogito2Custody = "cogito2";
+
+    /// <summary>The harness's supervisor holds its store key in its vault (cogito2 ADR-0543, ADR-0047).</summary>
+    public const string SupervisorCustody = "supervisor";
+
     public const string Deploy = "deploy";
 
     public const string Update = "update";

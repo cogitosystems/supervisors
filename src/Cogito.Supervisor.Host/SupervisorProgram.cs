@@ -194,9 +194,10 @@ public static class SupervisorProgram
             Func<ISecretsStore> open;
             if (StoreOptions.Resolve(builder.Configuration) is { } vault)
             {
-                // R14, ADR-0035: with Store=keyvault the store is the supervisor's own vault, read whole when it opens;
-                // there is no store key, so KeySource and KeySourceUri are not read.
-                logger.LogInformation("The secret store is the Key Vault {Vault}.", vault);
+                // R14, ADR-0035, ADR-0046: with Store=keyvault the store is the supervisor's entries in a vault its
+                // organization's supervisors share, read when it opens; there is no store key, so KeySource and
+                // KeySourceUri are not read.
+                logger.LogInformation("The secret store is {Name} in the Key Vault {Vault}.", vault.Name, vault.Vault);
                 open = () => KeyVaultSecretsStore.Open(vault);
                 connector = connector with { Host = Reported(builder.Configuration, null) };
             }
