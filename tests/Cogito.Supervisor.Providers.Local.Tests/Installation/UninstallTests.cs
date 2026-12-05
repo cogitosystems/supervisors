@@ -19,6 +19,26 @@ public sealed class UninstallTests : InstallerTestBase
         await Assert.That(this.Output.ToString()).Contains($"Its data folder, {this.Data}, is kept");
     }
 
+    // Feature 0025, Scenario: Uninstalling a weak host and keeping its data
+    [Test]
+    public async Task AWeakHostLosesItsUnitRuleAndLauncherAndKeepsADataFolderOnlyAConnectionKeyOpens()
+    {
+        this.Host.HasTpm = false;
+        await this.InstallAsync(key: ConnectionKey(Guid.NewGuid().ToString("N")));
+        this.Host.Commands.Clear();
+
+        var exitCode = await this.UninstallAsync();
+
+        await Assert.That(exitCode).IsEqualTo(0);
+        await Assert.That(string.Join('\n', this.Host.Lines)).IsEqualTo("systemctl disable --now cogito-supervisor\nsystemctl daemon-reload");
+        await Assert.That(this.Written).IsEmpty();
+        await Assert.That(File.Exists(Path.Combine(this.Data, "identity.json"))).IsTrue();
+        await Assert.That(this.Output.ToString()).Contains("Removed cogito-supervisor.service.");
+        await Assert.That(this.Output.ToString()).DoesNotContain("sealed store key");
+        await Assert.That(this.Output.ToString()).Contains($"Its data folder, {this.Data}, is kept. It opens again only with a connection key for the same supervisor");
+        await Assert.That(this.Output.ToString()).DoesNotContain("--store-key -");
+    }
+
     [Test]
     public async Task WithDeleteDataTheDataFolderReadFromTheUnitGoesToo()
     {

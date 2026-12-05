@@ -1,4 +1,5 @@
 using Cogito.Supervisor.Providers.Local.Installation;
+using Cogito.Supervisor.Secrets;
 
 namespace Cogito.Supervisor.Providers.Local.Tests.Installation;
 
@@ -8,7 +9,7 @@ public sealed class SystemdUnitTests
     [Test]
     public async Task TheUnitRunsTheSupervisorAsItsOwnUserWithItsKeyFromTheSealedCredential()
     {
-        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", "hardware");
+        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", StoreKeySource.Systemd, "hardware");
 
         const string Expected =
             "[Unit]\n" +
@@ -38,7 +39,7 @@ public sealed class SystemdUnitTests
     [Test]
     public async Task ALocalUnitMayReachRootThroughTheLauncherAndKeepsTheRest()
     {
-        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", "hardware");
+        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", StoreKeySource.Systemd, "hardware");
 
         await Assert.That(unit).Contains("ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd --key-protection hardware\n");
         await Assert.That(unit).DoesNotContain("NoNewPrivileges");
@@ -53,9 +54,39 @@ public sealed class SystemdUnitTests
     [Arguments("disk")]
     public async Task TheUnitRecordsHowItsKeyWasSealed(string protection)
     {
-        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", protection);
+        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", StoreKeySource.Systemd, protection);
 
         await Assert.That(unit).Contains($"ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd --key-protection {protection}\n");
+    }
+
+    // Feature 0025, ADR-0040: a weak host loads no credential, records no protection, and is started again after a start
+    // that couldn't reach the platform (2); a refusal (3, 4, 5) still keeps it down.
+    [Test]
+    public async Task AWeakHostsUnitNamesCogito2LoadsNoCredentialAndIsRestartedOnTwo()
+    {
+        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", StoreKeySource.Cogito2, null);
+
+        const string Expected =
+            "[Unit]\n" +
+            "Description=Cogito² supervisor (supervisor)\n" +
+            "After=network-online.target\n" +
+            "Wants=network-online.target\n" +
+            "\n" +
+            "[Service]\n" +
+            "User=cogito-supervisor\n" +
+            "ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source cogito2\n" +
+            "Restart=on-failure\n" +
+            "RestartSec=10\n" +
+            "RestartPreventExitStatus=3 4 5\n" +
+            "ProtectHome=yes\n" +
+            "PrivateTmp=yes\n" +
+            "ReadWritePaths=/var/lib/cogito/supervisor\n" +
+            "\n" +
+            "[Install]\n" +
+            "WantedBy=multi-user.target\n";
+
+        await Assert.That(unit).IsEqualTo(Expected);
+        await Assert.That(SystemdUnit.DataDirectory(unit)).IsEqualTo("/var/lib/cogito/supervisor");
     }
 
     [Test]
@@ -69,7 +100,7 @@ public sealed class SystemdUnitTests
     [Test]
     public async Task ANamedInstallationHasItsOwnUnitUserAndCredential()
     {
-        var unit = SystemdUnit.Render("edge-2", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/edge-2", "cogito-edge-2", "disk");
+        var unit = SystemdUnit.Render("edge-2", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/edge-2", "cogito-edge-2", StoreKeySource.Systemd, "disk");
 
         await Assert.That(SystemdUnit.ServiceName("edge-2")).IsEqualTo("cogito-edge-2");
         await Assert.That(SystemdUnit.UnitPath("edge-2")).IsEqualTo("/etc/systemd/system/cogito-edge-2.service");
@@ -82,7 +113,7 @@ public sealed class SystemdUnitTests
     [Test]
     public async Task TheDataFolderIsReadBackFromTheUnit()
     {
-        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", "hardware");
+        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", StoreKeySource.Systemd, "hardware");
 
         await Assert.That(SystemdUnit.DataDirectory(unit)).IsEqualTo("/var/lib/cogito/supervisor");
         await Assert.That(SystemdUnit.DataDirectory("[Service]\nUser=someone\n")).IsNull();

@@ -25,7 +25,8 @@ A `403` with any other `type`, or none, is read as `disabled`.
 A refused supervisor does one of two things, as it is started (`--on-refusal`, cogito2 ADR-0333):
 
 - **`exit`** (the default): it stops with the exit code above, so that whoever runs it decides whether to start it again.
-  `local`'s systemd unit doesn't restart it on `2` to `5`.
+  `local`'s systemd unit doesn't restart it on `2` to `5`, except a weak host's (key source `cogito2`), which restarts
+  on `2`, a platform it couldn't reach at its start (ADR-0040).
 - **`wait`**: it stays up, holds no event stream, takes no work, and asks again (beats) every hour; refused for good, it
   doesn't ask again and says so in its log once a day. The next accepted beat lets it carry on.
 
@@ -73,7 +74,7 @@ What a supervisor process ends with, so that a service manager, or a person, kno
 |---|---|---|
 | `0` | Stopped when asked. | |
 | `1` | An argument, or a provider's option, isn't one it takes. | No: fix the command line. |
-| `2` | It can't open its store: no key from its key source, or a key that doesn't open the store; or its `Catalogue` configuration isn't one it can declare. | No: fix its configuration or key source. |
+| `2` | It can't open its store: no key from its key source, or a key that doesn't open the store; or its `Catalogue` configuration isn't one it can declare. | No: fix its configuration or key source; but yes for a weak host whose platform couldn't be reached. |
 | `3` | Refused until allowed: disabled, tenant not enabled, account removed or suspended. | Once it's let back in. |
 | `4` | It can't join its environment: another kind, another `machine_bound` for its kind, another supervisor's machine. | No: move it to another environment, or change what's there. |
 | `5` | Refused for good: deleted. | Never. |

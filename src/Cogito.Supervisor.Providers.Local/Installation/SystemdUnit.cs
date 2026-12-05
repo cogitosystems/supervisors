@@ -1,10 +1,12 @@
 using System.Text.RegularExpressions;
+using Cogito.Supervisor.Secrets;
 
 namespace Cogito.Supervisor.Providers.Local.Installation;
 
 /// <summary>
 /// The names and the unit of an installed supervisor (ADR-0264): the service <c>cogito-&lt;name&gt;</c>, its user of the
-/// same name, and its store key sealed as a systemd credential. The key is in none of them.
+/// same name, and its store key sealed as a systemd credential, or released by Cogito² at every start (ADR-0040). The key
+/// is in none of them.
 /// </summary>
 internal static partial class SystemdUnit
 {
@@ -34,15 +36,31 @@ internal static partial class SystemdUnit
     public static string SudoersRule(string name, string launcher) => $"{ServiceName(name)} ALL=(root) NOPASSWD: {launcher}\n";
 
     /// <summary>
-    /// The unit: the supervisor as its own user, its store key loaded from the sealed credential, never restarted on the
-    /// exit codes that say a person must act (2 no store key, 3 refused until allowed, 4 wrong kind, 5 refused for good),
-    /// and confined to its data folder. A <c>local</c> supervisor reaches root through the launcher alone, so its unit
-    /// leaves out <c>NoNewPrivileges</c>, which would stop <c>sudo</c>, and <c>ProtectSystem</c>, which would stop Setup
-    /// writing the system under it (ADR-0341). It records how the key was sealed, <paramref name="protection"/>
-    /// (<c>hardware</c> or <c>disk</c>), for the supervisor to report (ADR-0039).
+    /// The unit: the supervisor as its own user, never restarted on the exit codes that say a person must act, and
+    /// confined to its data folder. A <c>local</c> supervisor reaches root through the launcher alone, so its unit leaves
+    /// out <c>NoNewPrivileges</c>, which would stop <c>sudo</c>, and <c>ProtectSystem</c>, which would stop Setup writing
+    /// the system under it (ADR-0341).
+    /// <para>
+    /// With <see cref="StoreKeySource.Systemd"/> its store key is loaded from the sealed credential, it records how the key
+    /// was sealed, <paramref name="protection"/> (<c>hardware</c> or <c>disk</c>), for the supervisor to report
+    /// (ADR-0039), and it is not restarted on 2 (no store key), 3 (refused until allowed), 4 (wrong kind) or 5 (refused
+    /// for good). With <see cref="StoreKeySource.Cogito2"/>, a weak host (ADR-0040), there is no credential and no
+    /// protection to record (the source reports <c>platform</c> itself), and 2, a platform it couldn't reach, is
+    /// restarted, so that a weak host started while the network is down connects once it is back.
+    /// </para>
     /// </summary>
-    public static string Render(string name, string binaryPath, string dataDirectory, string user, string protection)
+    public static string Render(string name, string binaryPath, string dataDirectory, string user, StoreKeySource source, string? protection)
     {
+        var (start, credential, prevented) = source switch
+        {
+            StoreKeySource.Systemd => (
+                $"--key-source systemd --key-protection {protection}",
+                $"LoadCredentialEncrypted=store-key:{CredentialPath(name)}\n",
+                "2 3 4 5"),
+            StoreKeySource.Cogito2 => ("--key-source cogito2", string.Empty, "3 4 5"),
+            _ => throw new ArgumentOutOfRangeException(nameof(source), source, "A unit is installed with the key source systemd or cogito2."),
+        };
+
         return $"""
             [Unit]
             Description=Cogito² supervisor ({name})
@@ -51,11 +69,10 @@ internal static partial class SystemdUnit
 
             [Service]
             User={user}
-            ExecStart={binaryPath} --data {dataDirectory} --key-source systemd --key-protection {protection}
-            LoadCredentialEncrypted=store-key:{CredentialPath(name)}
-            Restart=on-failure
+            ExecStart={binaryPath} --data {dataDirectory} {start}
+            {credential}Restart=on-failure
             RestartSec=10
-            RestartPreventExitStatus=2 3 4 5
+            RestartPreventExitStatus={prevented}
             ProtectHome=yes
             PrivateTmp=yes
             {DataLine}{dataDirectory}

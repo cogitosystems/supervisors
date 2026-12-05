@@ -151,8 +151,9 @@ cogito-supervisor --data <folder> --key-source cogito2                          
 - It cannot start while the platform is unreachable: it tries for a minute, then stops with exit code 2, and its
   service manager starts it again. A refusal stops it with the heartbeat's exit codes: 3 refused until allowed, 4 another
   kind, 5 refused for good (see [Kind, and being refused](#kind-and-being-refused)).
-- On a host that can seal, nothing changes: `supervisor.sh install` seals a key the supervisor makes, and the key the
-  platform holds for it goes unused.
+- `supervisor.sh install` installs a weak host on a machine where systemd has no TPM, connecting it as it installs
+  ([Machines without a TPM](#machines-without-a-tpm)). On a machine with one it seals a key the supervisor makes, and
+  the key the platform holds for it goes unused.
 
 ### Development
 
@@ -205,37 +206,53 @@ first.
 Without `--key` it asks for the connection key. It first refuses (exit 2, nothing written) a machine without `sudo`,
 `visudo` or `/etc/sudoers.d`, and a folder without `setup/Cogito2.Gateway.Setup` on a machine with no launcher.
 
+**The key source is the machine's to choose**
+([ADR-0040](../../docs/architecture/0040-a-supervisor-without-a-tpm-installs-as-a-weak-host.md)). Install asks
+`systemd-creds has-tpm2` whether systemd has a TPM. Where it has, the store key is sealed to the machine with it
+(`systemd`). Where it hasn't, the supervisor is installed as a [weak host](#machines-without-a-tpm) (`cogito2`), whose
+key Cogito² releases at every start, so that disabling it in the web app stops it, and it says so. `--key-source
+systemd` or `--key-source cogito2` chooses either way; any other value is refused (exit 2) before anything is made.
+
 **Setup.** The official archive carries Setup in `setup/`, added by the releases repository
 ([ADR-0020](../../docs/architecture/0020-the-official-local-archive-carries-setup.md)). An archive built here, or by a
 fork, carries none: install from an official archive from `downloads.cogito2.ai`, or place Setup (from `setup/` in any
 bundle of the harness you will deploy) at `/usr/local/sbin/cogito-gateway-setup` yourself, root's and `0755`, then
 install. As root it:
 
-1. creates the system user `cogito-supervisor`;
-2. makes a store key, opens the store in the data folder with it and saves the connection there;
-3. asks `systemd-creds has-tpm2` whether systemd has a TPM, and seals the key with `systemd-creds` to
-   `/etc/credstore.encrypted/cogito-supervisor-store-key`: with `--with-key=host+tpm2` where it has, with
-   `--with-key=host` where it hasn't. A TPM systemd says it has and can't seal with fails the install, before any unit
-   is written;
-4. places the launcher `/usr/local/sbin/cogito-gateway-setup` (root's, `0755`) from `setup/`, **only when
+1. with `systemd`, makes a store key, opens the store in the data folder with it and saves the connection there, and
+   seals the key with `systemd-creds` to `/etc/credstore.encrypted/cogito-supervisor-store-key`: with
+   `--with-key=host+tpm2` where systemd has a TPM, with `--with-key=host` where it hasn't (named with
+   `--key-source systemd`). A TPM systemd says it has and can't seal with fails the install, before any unit is
+   written;
+   with `cogito2`, connects the supervisor instead, and seals nothing ([Machines without a TPM](#machines-without-a-tpm));
+2. creates the system user `cogito-supervisor`;
+3. places the launcher `/usr/local/sbin/cogito-gateway-setup` (root's, `0755`) from `setup/`, **only when
    there is none**, since one there was placed by hand or by an installed version, which outranks the archive; and writes
    `/etc/sudoers.d/cogito-supervisor` (`0440`), checked with `visudo -cf` before it is moved into place, holding the one
    rule `cogito-supervisor ALL=(root) NOPASSWD: /usr/local/sbin/cogito-gateway-setup`: the supervisor's user may run
    that one root-owned program, which runs only root-owned versions staged from signed bundles, and nothing else;
-5. writes `/etc/systemd/system/cogito-supervisor.service`, which runs the supervisor as that user with
-   `--key-source systemd --key-protection hardware` (or `disk`, [below](#machines-without-a-tpm)), confined to its data folder, and not restarted on the exit codes that
-   need a person (`RestartPreventExitStatus=2 3 4 5`). It leaves out `NoNewPrivileges` and
+4. writes `/etc/systemd/system/cogito-supervisor.service`, which runs the supervisor as that user with
+   `--key-source systemd --key-protection hardware` (or `disk`, [below](#machines-without-a-tpm)), or with
+   `--key-source cogito2` and no credential, confined to its data folder, and not restarted on the exit codes that
+   need a person (`RestartPreventExitStatus=2 3 4 5`; a weak host's `3 4 5`, so that one that couldn't reach the
+   platform is started again). It leaves out `NoNewPrivileges` and
    `ProtectSystem`, which would stop `sudo` and Setup
    (cogito2 ADR-0341); it keeps
    its own user, `ProtectHome`, `PrivateTmp` and `ReadWritePaths`. `systemd-analyze security` scores it lower than
    a unit with them, deliberately;
-6. gives the data folder to that user alone;
-7. runs its [preflight](#its-preflight) as the service would (`systemd-run` as that user, with the sealed key) and
+5. gives the data folder to that user alone;
+6. runs its [preflight](#its-preflight) as the service would (`systemd-run` as that user, with the sealed key, or a
+   weak host's `--key-source cogito2` and no credential) and
    prints it, before the service starts and takes the store's lock (cogitosystems/cogito2#169): a failed check is printed and
    does not fail the install. Its `setup` line says whether sudo runs the launcher;
-8. enables and starts the service.
+7. enables and starts the service.
 
-It then says whether the TPM was used. The key is in no file, argument, unit or environment variable in plaintext.
+It then says whether the TPM was used, or that it is a weak host. The key is in no file, argument, unit or environment
+variable in plaintext.
+
+It exits **0** once the service is started, **2** when it refused before making anything (or a weak host's platform
+couldn't be reached), **1** when a step failed part-way, and, for a weak host only, **3**, **4** or **5** when the
+platform refused it ([Kind, and being refused](#kind-and-being-refused)).
 
 **How the key is protected.** `--key-protection` (the setting `KeyProtection`) records in the unit how the key was
 sealed: `hardware` with the TPM, `disk` without. The supervisor can't tell from the credential, so it reports what
@@ -258,7 +275,8 @@ where it succeeds, `disk` where it fails.
 - **Your own store key.** `--store-key -` reads the key (the base64 of 32 bytes) from standard input, so that it is
   in no shell history and no process list: `… | sudo ./supervisor.sh install --data … --key … --store-key -`. It is
   how you install over a data folder you kept: an existing `secrets.dat` is opened only by the key it was made
-  with, and install refuses any other.
+  with, and install refuses any other. With `cogito2`, chosen or named, it is refused (exit 2): the platform's key is
+  the store's; pass `--key-source systemd` to give your own.
 - **Several on one machine.** Give each a `--name` (lower-case letters, digits and hyphens) and a folder of its own:
   `--name edge-2` makes `cogito-edge-2.service`, the user `cogito-edge-2` and its own credential.
 - **Already installed.** Install refuses a name that has a unit or credential; uninstall it first.
@@ -267,20 +285,54 @@ where it succeeds, `disk` where it fails.
 sudo ./supervisor.sh uninstall [--name <name>] [--delete-data]
 ```
 
-stops and disables the service and deletes its unit and its sealed key. The data folder is kept unless
-`--delete-data` is given; without the key it opens nothing, so keep it only if you hold the key yourself. A `local`
+stops and disables the service and deletes its unit and its sealed key (a weak host has none). The data folder is
+kept unless `--delete-data` is given; without the key it opens nothing, so keep it only if you hold the key yourself.
+A weak host's folder opens again only with a connection key for the same supervisor, whose key the platform holds. A `local`
 supervisor's sudoers rule goes too, and the launcher with it unless any gateway is installed
 (`/etc/cogito/gateway/<harness>/setup.json`), whose own Setup owns the launcher from then on. No gateway is touched:
 `sudo cogito-gateway-setup uninstall --harness <id>` or `purge --harness <id>` removes one.
 
 #### Machines without a TPM
 
-Without a TPM (most Raspberry Pis, many virtual machines) `systemd-creds` seals the key with a secret kept on the
-same disk (`--with-key=host`), and install says so: whoever has the disk has the key. Its unit carries
-`--key-protection disk`, so its owner sees it on the platform too. That stops a casual reader, not someone who has the
-disk. Such a machine is a
-*weak host* (cogito2 ADR-0266); for those,
-Cogito² will hold the key and release it at each start (cogitosystems/cogito2#167).
+Without a TPM (most Raspberry Pis, many virtual machines) the supervisor is installed as a **weak host**
+([ADR-0040](../../docs/architecture/0040-a-supervisor-without-a-tpm-installs-as-a-weak-host.md); cogito2 ADR-0266):
+the platform holds its store key and releases it at every start ([A weak host](#a-weak-host)), so disabling or
+deleting the supervisor in the web app stops it. The one-line installer does this unasked:
+
+```bash
+curl -fsSL https://downloads.cogito2.ai/supervisor/install.sh | sudo sh -s -- --key <connection key>
+```
+
+Install connects it there and then, as a gateway's `connect` does (cogito2 ADR-0271), before it makes the user, the
+rule or the unit: a new identity is enrolled with the connection key, the platform releases the store key to it once,
+`<data>/identity.json` (`0600`) is written, and the store is opened or made with the key, which is then zeroed.
+Nothing is sealed and nothing is written to `/etc/credstore.encrypted`. A refusal ends the install with the platform's
+words and its exit code (3, 4 or 5); a platform it can't reach is tried for a minute, then the install exits 2; either
+way, nothing but the data folder is made, and installing again into the same folder works. A `secrets.dat` in the
+folder that the platform's key doesn't open, made by an install that sealed its own, is refused (exit 2): uninstall
+with `--delete-data`, or install into an empty folder.
+
+The trade-off, which install states as it ends: its identity key is in `<data>/identity.json`, protected only by the
+file's permissions, so whoever takes the disk can still ask for the key until the supervisor is disabled; and it
+can't start while the platform is unreachable. Its unit restarts it every 10 seconds until it can, and not after a
+refusal.
+
+A machine that must start offline seals its key with the secret on its disk instead, `--key-source systemd`
+(`--with-key=host`), and install says so: whoever has the disk has the key, for good. Its unit carries
+`--key-protection disk`, so its owner sees it on the platform too.
+
+**Moving an installed supervisor across.** A supervisor installed with `systemd` on a machine without a TPM, before
+this, keeps its sealed key: its `secrets.dat` was made under a key of its own, which the platform's doesn't open, and
+a key source can't change in place. Reinstall it:
+
+```bash
+sudo ./supervisor.sh uninstall --delete-data
+# reissue its connection key in the web app, then
+sudo ./supervisor.sh install --data /var/lib/cogito/supervisor --key <new connection key>
+```
+
+Its data folder holds only its identity, its saved connection, logs and a bundle cache, so nothing is lost: it is the
+same supervisor on the platform, with a new identity, and the harnesses' gateways on the machine are untouched.
 
 ### Azure
 
@@ -394,7 +446,9 @@ Restart=on-failure
 RestartPreventExitStatus=2 3 4 5
 ```
 
-A unit installed before cogito2 feature 0170 holds `2 3 4`: install it again, or add `5`.
+A weak host's unit holds `3 4 5`: its `2` is a platform it couldn't reach, and it is started again until it can
+([Machines without a TPM](#machines-without-a-tpm)). A unit installed before cogito2 feature 0170 holds `2 3 4`:
+install it again, or add `5`.
 
 **Run unattended**, under a runtime that starts it again whatever its exit code (a container under `always` or
 `unless-stopped`), give it `--on-refusal wait` (or the configuration value `OnRefusal=wait`). It then stays up when it

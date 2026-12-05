@@ -1,10 +1,16 @@
 using System.Buffers.Text;
 using System.Text;
+using Cogito.Supervisor.Connection.Tests;
 using Cogito.Supervisor.Providers.Local.Installation;
+using Cogito.Supervisor.Secrets;
 
 namespace Cogito.Supervisor.Providers.Local.Tests.Installation;
 
-/// <summary>An installer over a <see cref="FakeHost"/> and a real, temporary data folder.</summary>
+/// <summary>
+/// An installer over a <see cref="FakeHost"/> and a real, temporary data folder, and, for a weak host, a fake platform
+/// that enrols the connection key and releases the store key (ADR-0040). A platform that can't be reached is given up
+/// on at once.
+/// </summary>
 public abstract class InstallerTestBase : IDisposable
 {
     private protected const string UnitPath = "/etc/systemd/system/cogito-supervisor.service";
@@ -32,6 +38,9 @@ public abstract class InstallerTestBase : IDisposable
     private protected FakeHost Host { get; } = new();
 
     private protected StringWriter Output { get; } = new();
+
+    /// <summary>The platform a weak host is connected to at install: it takes the token every <see cref="ConnectionKey"/> carries.</summary>
+    private protected FakePlatform Platform { get; } = new("supervisors") { Token = "enrol-once" };
 
     /// <summary>The data folder the tests install into. It does not exist until something makes it.</summary>
     protected string Data => Path.Combine(this.folder, "data");
@@ -81,10 +90,13 @@ public abstract class InstallerTestBase : IDisposable
         string? key = null,
         string name = "supervisor",
         bool storeKeyFromStandardInput = false,
-        bool noKey = false) =>
-        new Installer(this.Host, this.Output).InstallAsync(
-            new InstallOptions(data ?? this.Data, noKey ? null : key ?? ConnectionKey(), name, storeKeyFromStandardInput));
+        bool noKey = false,
+        StoreKeySource? keySource = null) =>
+        this.Installer().InstallAsync(
+            new InstallOptions(data ?? this.Data, noKey ? null : key ?? ConnectionKey(), name, storeKeyFromStandardInput, keySource));
 
     private protected Task<int> UninstallAsync(string name = "supervisor", bool deleteData = false) =>
-        new Installer(this.Host, this.Output).UninstallAsync(new UninstallOptions(name, deleteData));
+        this.Installer().UninstallAsync(new UninstallOptions(name, deleteData));
+
+    private protected Installer Installer() => new(this.Host, this.Output, () => this.Platform, TimeSpan.Zero);
 }
