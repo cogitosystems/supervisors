@@ -5,7 +5,7 @@ gateway itself: it runs **Setup**, the program released with every harness versi
 (cogito2 ADR-0277), through the one path a sudoers rule lets it run as root (cogito2 ADR-0278). This page is what a
 supervisor expects of Setup. It is owned here, on the same terms as the platform protocol
 ([ADR-0010](../docs/architecture/0010-the-protocol-is-written-down-here.md)): Setup, which is cogito2's, checks itself
-against a copy. It is version `2.1`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
+against a copy. It is version `2.2`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
 and no target or option is removed or changes meaning within a major version. Its version, and the supervisor
 protocol's, are also in [`versions.json`](versions.json)
 ([ADR-0042](../docs/architecture/0042-the-contracts-versions-are-in-protocol-versions-json.md)).
@@ -19,6 +19,11 @@ set up by a `1.0` Setup is reinstalled. A supervisor of this version needs a Set
 `runtime` and `sandbox` to `status`: what the agent runtime and the sandbox a harness version may carry beside its
 gateway are. It is additive: a `2.0` Setup writes neither, which a supervisor reads as `null`, and a `2.0` supervisor
 ignores them.
+
+`2.2` ([ADR-0043](../docs/architecture/0043-a-provider-that-has-machines-reports-them-daily.md)) adds the target
+`machine-status`, which takes no `--harness` and says what the machine is, for the supervisor to report
+([machines.md](machines.md)). It is additive: a Setup before `2.2` refuses it as an unknown target (exit `2`), and a
+supervisor then skips the read, saying Setup is too old to report the machine.
 
 ## The launcher
 
@@ -57,8 +62,9 @@ such file exists.
 
 ## Targets
 
-The targets a supervisor runs. Every one but `status` changes the machine, and converges it to the end state, so each is
-safe to repeat. Each acts on the gateway of the harness `--harness` names, and on nothing of another harness's.
+The targets a supervisor runs. Every one but `status` and `machine-status` changes the machine, and converges it to the
+end state, so each is safe to repeat. Each but `machine-status` acts on the gateway of the harness `--harness` names, and
+on nothing of another harness's; `machine-status` reads the machine, and names no harness.
 
 | Target | Options | What it does | Time allowed |
 |---|---|---|---|
@@ -68,6 +74,7 @@ safe to repeat. Each acts on the gateway of the harness `--harness` names, and o
 | `start`, `stop`, `restart` | `--harness <id>` | The harness's gateway's service. | 1 minute |
 | `uninstall` | `--harness <id>` | Removes the harness's gateway, keeping its data folder and connection. | 15 minutes |
 | `purge` | `--harness <id>` | Removes the harness's gateway, its data folder and its connection. | 15 minutes |
+| `machine-status` | | Prints what the machine is (below). Changes nothing. Since `2.2`. | 1 minute |
 
 Setup has other targets (`check`, which reads the machine and takes no `--harness`; `reconnect`; `windows-dev`) and
 options (`--key-source`, `--folder`) that a supervisor doesn't use; the key source is Setup's default.
@@ -78,7 +85,7 @@ waits for it to end before the next.
 ### Options
 
 - **`--harness <id>`**: the harness whose gateway the target acts on, 32 hexadecimal digits. Every target but `check`
-  takes it. Setup refuses (`2`) a target without it, or with any other form, before changing anything; and an install
+  and `machine-status` takes it. Setup refuses (`2`) a target without it, or with any other form, before changing anything; and an install
   whose key on standard input names another harness.
 - **`--bundle <path>`**: a harness bundle (`.tar.gz`) on the machine, downloaded by the supervisor and checked against
   the assignment's `sha256` ([work.md](work.md)). Setup verifies the bundle's signature, stages it, and runs that
@@ -117,6 +124,33 @@ waiting for its configuration.`).
 
 A supervisor reads the **last line of the output that starts with `{`**, and ignores a field it doesn't know. Output
 with no such line, or one that isn't JSON, is a failure of the action.
+
+## `machine-status`
+
+`machine-status` takes no `--harness`. It prints log lines, then one line that is a JSON object
+([`machine-status`](schemas/machine-status.schema.json)) describing the machine, compact, every field written, nulls too:
+
+```json
+{"os":"ubuntu 24.04","updates_pending":12,"security_updates_pending":3,"reboot_required":false,"last_updated_at":"2026-12-01T03:12:00Z","booted_at":"2026-11-30T08:00:00Z","maintenance":"security"}
+```
+
+| Field | |
+|---|---|
+| `os` | The operating system: `/etc/os-release`'s `ID` and `VERSION_ID`, `ubuntu 24.04`; `null` when it can't be read. |
+| `updates_pending` | How many packages have an update the package manager would install (`apt list --upgradable`, `dnf check-update`). |
+| `security_updates_pending` | How many of them are security updates, or `null` where the package manager can't say. |
+| `reboot_required` | Whether the machine needs a reboot to finish an update (`/var/run/reboot-required`, `needs-restarting -r`). |
+| `last_updated_at` | When packages were last upgraded, or `null`. |
+| `booted_at` | When the machine last booted. |
+| `maintenance` | The level Setup last configured the machine's updates to, `off`, `security` or `managed`, or `null` when it has configured none. |
+
+It refuses (`2`) a machine with neither `apt` nor `dnf`, before reading anything. It changes nothing, and so may be run
+at any time but beside another target: a supervisor runs it only once any target on the machine has ended, whichever
+harness that named.
+
+A supervisor reads it as it reads `status`: the **last line of the output that starts with `{`**, ignoring a field it
+doesn't know; output with no such line, or one that isn't JSON, is a failed read. Exit `2` is a Setup before `2.2`, which
+doesn't know the target, or a machine with neither `apt` nor `dnf`: the line says which, and the read is skipped.
 
 ## Exit codes
 

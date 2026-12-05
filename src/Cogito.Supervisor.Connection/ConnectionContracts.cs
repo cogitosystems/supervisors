@@ -141,6 +141,22 @@ public sealed record CatalogueSizeBody(
 
 public sealed record CatalogueGpuBody(int Count, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Model);
 
+/// <summary>
+/// A supervisor's report of one of its machines (feature 0029, ADR-0043): exactly one of <see cref="Environment"/>, the
+/// catalogue key of a machine-bound environment, or <see cref="Harness"/>, 32 hexadecimal digits, the other left out; then
+/// the machine as Setup's <c>machine-status</c> says it is, every field written, nulls too.
+/// </summary>
+public sealed record MachineReport(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Environment,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Harness,
+    string? Os,
+    int UpdatesPending,
+    int? SecurityUpdatesPending,
+    bool RebootRequired,
+    DateTimeOffset? LastUpdatedAt,
+    DateTimeOffset? BootedAt,
+    string? Maintenance);
+
 /// <summary>Asking for an assigned harness's connection key (ADR-0298): the epoch, and a P-256 point made for this request alone, base64url.</summary>
 public sealed record ConnectionKeyRequest(int Epoch, string EphemeralKey);
 
@@ -174,6 +190,7 @@ public sealed record ConfigurationReport(
 [JsonSerializable(typeof(ConnectionKeyRequest))]
 [JsonSerializable(typeof(PreflightReport))]
 [JsonSerializable(typeof(CatalogueBody))]
+[JsonSerializable(typeof(MachineReport))]
 [JsonSerializable(typeof(ConfigurationResponse))]
 [JsonSerializable(typeof(ConfigurationReport))]
 public sealed partial class ConnectionJsonContext : JsonSerializerContext

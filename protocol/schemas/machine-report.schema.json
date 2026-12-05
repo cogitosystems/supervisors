@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/machine-report.schema.json",
+  "title": "Machine report",
+  "description": "POST /supervisors/{id}/machines/report, signed for cogito2-machine-report: one of the supervisor's machines, named by exactly one of environment and harness, as Setup's machine-status says it is (machine-status.schema.json, whose fields these are). Protocol 1.5.",
+  "type": "object",
+  "required": ["os", "updates_pending", "security_updates_pending", "reboot_required", "last_updated_at", "booted_at", "maintenance"],
+  "oneOf": [
+    {
+      "required": ["environment"],
+      "properties": { "environment": { "type": "string" }, "harness": { "type": "null" } }
+    },
+    {
+      "required": ["harness"],
+      "properties": { "harness": { "type": "string" }, "environment": { "type": "null" } }
+    }
+  ],
+  "properties": {
+    "environment": {
+      "description": "The machine of a machine-bound environment: the environment's key in the supervisor's catalogue.",
+      "type": ["string", "null"],
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "maxLength": 63
+    },
+    "harness": {
+      "description": "The machine of a harness, where the supervisor's kind makes a machine per harness: the harness, 32 hexadecimal digits.",
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "os": {
+      "description": "The operating system, /etc/os-release's ID and VERSION_ID: ubuntu 24.04, fedora 41. Null when it can't be read.",
+      "type": ["string", "null"],
+      "maxLength": 64
+    },
+    "updates_pending": {
+      "description": "How many packages have an update the package manager would install.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "security_updates_pending": {
+      "description": "How many of them are security updates; null where the package manager can't say.",
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "reboot_required": {
+      "description": "Whether the machine says it needs a reboot to finish an update.",
+      "type": "boolean"
+    },
+    "last_updated_at": {
+      "description": "When packages were last upgraded on the machine; null when it has no record of it.",
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "booted_at": {
+      "description": "When the machine last booted.",
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "maintenance": {
+      "description": "The level Setup last configured the machine's updates to: off, security or managed; null when it has configured none.",
+      "enum": ["off", "security", "managed", null]
+    }
+  }
+}

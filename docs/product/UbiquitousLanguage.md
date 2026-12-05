@@ -15,6 +15,7 @@ The words specs, ADRs and code use. A design that needs a word missing here adds
 | **Environment** | Where harnesses run, of one provider kind; served by one or more supervisors. |
 | **Catalogue** | What an environment offers: its environments and sizes, reported by the supervisor. |
 | **Assignment** | A unit of work the platform gives a supervisor (deploy, update, restart, stop, start, remove), with an epoch. |
+| **Machine** | What a provider keeps up to date beneath its harnesses (feature 0029, ADR-0043): the environment's, where its kind is machine-bound (`local`), or each harness's, where its kind makes a machine per harness (`azure`'s VMs). Read with Setup's `machine-status` and reported to the platform at start, daily and after work on it. |
 | **Preflight** | The supervisor's own check of what it is short of, reported to the platform. |
 | **Connection key** | What a person copies from the web app to connect a supervisor: platform address, node id and enrolment token. |
 | **Store** | Where the supervisor keeps its identity key and saved connection (`Store`): an encrypted file, `secrets.dat` (`file`, the default), or a secret each in a Key Vault of its own (`keyvault`, ADR-0035), which needs no store key. |

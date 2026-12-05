@@ -62,6 +62,10 @@ internal sealed class FakeAzureCloud : IAzureCloud
 
     public Task<HarnessVm?> FindAsync(string name, CancellationToken ct) => this.Call(nameof(this.FindAsync), ct, () => this.Vms.GetValueOrDefault(name));
 
+    // The group's VMs that carry a harness tag (feature 0029).
+    public Task<IReadOnlyList<HarnessVm>> ListAsync(CancellationToken ct) =>
+        this.Call(nameof(this.ListAsync), ct, () => (IReadOnlyList<HarnessVm>)[.. this.Vms.Values.Where(vm => vm.HarnessTag is not null).OrderBy(vm => vm.Name, StringComparer.Ordinal)]);
+
     public Task EnsureNetworkAsync(string region, CancellationToken ct) =>
         this.Call(nameof(this.EnsureNetworkAsync), ct, () =>
         {

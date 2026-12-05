@@ -18,6 +18,9 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
     // The option every target but check names its harness with.
     public const string HarnessOption = "--harness";
 
+    // The launcher contract that added the machine targets, which name no harness (feature 0029).
+    public const string MachineContract = "2.2";
+
     // How long a read of the machine may take.
     public static readonly TimeSpan ReadTimeout = TimeSpan.FromMinutes(1);
 
@@ -145,6 +148,43 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
                 ? "The gateway is removed; its data is kept on this machine until the harness is deployed here again, or removed without keeping its data."
                 : "The gateway and its data are removed.",
             cancellationToken: cancellationToken);
+    }
+
+    // What Setup's machine-status says the machine is (feature 0029, launcher contract 2.2): it takes no --harness, and
+    // changes nothing. A Setup that refuses it (exit 2) is one before 2.2, which doesn't know the target, or one on a
+    // machine with neither apt nor dnf; either way the machine isn't read, saying so.
+    public async Task<MachineStatus> MachineStatusAsync(CancellationToken cancellationToken)
+    {
+        var result = await this.RunMachineAsync("machine-status", [], ReadTimeout, "report the machine", cancellationToken);
+        return MachineStatus.Parse(result.Lines)
+            ?? throw new WorkFailedException($"Setup's machine-status said nothing this supervisor can read: {result.Lines.LastOrDefault() ?? "no output"}");
+    }
+
+    // Runs one of Setup's machine targets, which act on the machine and name no harness (launcher contract 2.2); a refusal
+    // by sudo or a target that fails throws, saying why. A refusal by Setup (exit 2) is said as a Setup too old to <doing>,
+    // since a Setup before the contract that added the target refuses it as unknown, or one that knows it refusing the
+    // machine (neither apt nor dnf, say), as its last line tells.
+    // doing: What the target was run to do, as "a Setup too old to …" ends: "report the machine".
+    public async Task<LauncherResult> RunMachineAsync(
+        string target, IReadOnlyList<string> options, TimeSpan timeout, string doing, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var result = await launcher.RunAsync([target, .. options], null, timeout, cancellationToken);
+        if (result.Succeeded)
+        {
+            return result;
+        }
+
+        if (result.RefusedBySudo)
+        {
+            throw new WorkFailedException(sudoRefused);
+        }
+
+        var said = result.Lines.LastOrDefault() ?? "it said nothing";
+        throw new WorkFailedException(
+            result.ExitCode == 2
+                ? $"Setup refused {target} ({said}): a Setup before launcher contract {MachineContract} is too old to {doing}, and one that isn't refuses a machine with neither apt nor dnf."
+                : $"Setup's {target} exited with code {result.ExitCode}: {said} ({Meaning(result.ExitCode)})");
     }
 
     // Runs a target for the harness's gateway, naming it (--harness), every target but check acting on one harness's; a

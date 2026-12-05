@@ -7,9 +7,16 @@ namespace Cogito.Supervisor.Providers.Local;
 /// under systemd by Setup from signed bundles, reached as root only through the launcher (<see cref="ILauncher"/>,
 /// ADR-0278, ADR-0340). Each action first asks Setup what it holds of the assignment's harness (<c>status --harness</c>,
 /// ADR-0343) and the decisions Setup-driven providers share (<see cref="SetupActions"/>, ADR-0471) decide every step
-/// from that. One action runs at a time, whichever harness it is for, since the machine is one.
+/// from that. One action runs at a time, whichever harness it is for, since the machine is one. The machine is also its
+/// one machine to report (feature 0029, ADR-0043): the environment its catalogue declares, read with Setup's
+/// <c>machine-status</c> under the same one-at-a-time, so that a read never runs beside an action.
 /// </summary>
-public sealed class LocalProvider(ILauncher launcher, AssignmentBundles bundles, ILogger<LocalProvider> logger, Func<SizeSpecification>? machine = null) : IHarnessProvider
+public sealed class LocalProvider(
+    ILauncher launcher,
+    AssignmentBundles bundles,
+    ILogger<LocalProvider> logger,
+    Func<SizeSpecification>? machine = null,
+    string environment = CatalogueOptions.DefaultKey) : IHarnessProvider, IMachineProvider
 {
     public const string Name = "local";
 
@@ -50,6 +57,33 @@ public sealed class LocalProvider(ILauncher launcher, AssignmentBundles bundles,
     /// </summary>
     public async Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) =>
         [await this.SetupCheckAsync(cancellationToken)];
+
+    /// <summary>Its one machine (R4): the environment its catalogue declares, which is this machine.</summary>
+    public Task<IReadOnlyList<Machine>> MachinesAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<Machine>>([Machine.OfEnvironment(environment)]);
+
+    /// <summary>
+    /// What Setup's <c>machine-status</c> says this machine is (R4), read under the semaphore every action holds, so that it
+    /// waits for an action under way and none starts until it ends. A machine not its own is none of its to read.
+    /// </summary>
+    public async Task<MachineStatus?> StatusAsync(Machine machine, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        if (machine.Harness is not null || machine.Environment != environment)
+        {
+            return null;
+        }
+
+        await this.acting.WaitAsync(cancellationToken);
+        try
+        {
+            return await this.actions.MachineStatusAsync(cancellationToken);
+        }
+        finally
+        {
+            this.acting.Release();
+        }
+    }
 
     private async Task ActAsync(IWorkReporter work, Func<IWorkReporter, GatewayStatus, CancellationToken, Task> action, CancellationToken cancellationToken)
     {

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Cogito.Supervisor.Host.Catalogue;
+using Cogito.Supervisor.Host.Machines;
 using Cogito.Supervisor.Host.Preflight;
 using Cogito.Supervisor.Host.Work;
 using Cogito.Supervisor.Connection;
@@ -308,9 +309,14 @@ public static class SupervisorProgram
                 sp.GetRequiredService<CatalogueSignal>());
         });
 
+        // Its machines (feature 0029, ADR-0043), where its provider has any: each read and reported at start, daily, and
+        // after any harness action on it, which the work loop asks for.
+        builder.Services.AddSingleton<MachineReadSignal>();
+
         builder.Services.AddHostedService<WorkService>();
         builder.Services.AddHostedService<PreflightService>();
         builder.Services.AddHostedService<CatalogueService>();
+        builder.Services.AddHostedService<MachineReportService>();
 
         // The connection is settled once the store is open, below, and before anything reads the options.
         ConnectionKey? connection = null;

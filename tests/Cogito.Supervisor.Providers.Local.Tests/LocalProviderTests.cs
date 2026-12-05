@@ -15,7 +15,9 @@ namespace Cogito.Supervisor.Providers.Local.Tests;
 /// table, that the connection key is fetched only for a gateway that is not connected and goes to the launcher's standard
 /// input alone, its preflight; that it deploys the assignment's bundle, deleted once used (#7, R1 to R3); and that it acts
 /// on the assignment's harness's gateway alone, one action at a time (#20, R3 to R6); and that an action leaving a
-/// harness started reads its status again and reports its runtime and sandbox, which fail nothing (#27, ADR-0041).
+/// harness started reads its status again and reports its runtime and sandbox, which fail nothing (#27, ADR-0041); and
+/// that its one machine is its catalogue's environment, read with <c>machine-status</c> and no harness, never beside an
+/// action (#29, R4, ADR-0043).
 /// </summary>
 public sealed partial class LocalProviderTests : IDisposable
 {
@@ -633,6 +635,95 @@ public sealed partial class LocalProviderTests : IDisposable
         await Assert.That(GatewayStatus.Parse(["nothing to read"])).IsNull();
     }
 
+    // #29, R4: its one machine is the environment its catalogue declares.
+    [Test]
+    [Arguments(null, "default")]
+    [Arguments("lab", "lab")]
+    public async Task ItsOneMachineIsItsCataloguesEnvironment(string? configured, string environment)
+    {
+        var provider = configured is null ? this.Provider() : this.Provider(environment: configured);
+
+        var machines = await provider.MachinesAsync(CancellationToken.None);
+
+        await Assert.That(machines).IsEquivalentTo([new Machine(environment, null)]);
+        await Assert.That(machines.Single().Key).IsEqualTo($"environment:{environment}");
+    }
+
+    // Scenario: A local supervisor reports its machine at start (the provider's half)
+    [Test]
+    public async Task ItsMachineIsReadWithMachineStatusNamingNoHarness()
+    {
+        var status = await this.Provider().StatusAsync(Machine.OfEnvironment("default"), CancellationToken.None);
+
+        await Assert.That(status).IsEqualTo(FakeLauncher.Ubuntu);
+        await Assert.That(status!.Summary).IsEqualTo("ubuntu 24.04, 12 pending (3 security), no reboot needed");
+        await Assert.That(this.launcher.Runs.Single().Arguments).IsEquivalentTo(["machine-status"]);
+    }
+
+    [Test]
+    public async Task AMachineNotItsOwnIsNotRead()
+    {
+        var provider = this.Provider();
+
+        await Assert.That(await provider.StatusAsync(Machine.OfEnvironment("elsewhere"), CancellationToken.None)).IsNull();
+        await Assert.That(await provider.StatusAsync(Machine.OfHarness(Harness), CancellationToken.None)).IsNull();
+        await Assert.That(this.launcher.Runs).IsEmpty();
+    }
+
+    // Scenario: An older Setup
+    [Test]
+    public async Task ASetupThatRefusesMachineStatusIsTooOldToReportTheMachine()
+    {
+        this.launcher.Failing["machine-status"] = new LauncherResult(2, "error: unknown target 'machine-status'.");
+
+        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().StatusAsync(Machine.OfEnvironment("default"), CancellationToken.None));
+
+        await Assert.That(failure!.Message).IsEqualTo(
+            "Setup refused machine-status (error: unknown target 'machine-status'.): a Setup before launcher contract 2.2 is too old to report the machine, and one that isn't refuses a machine with neither apt nor dnf.");
+    }
+
+    [Test]
+    public async Task ARefusalBySudoSaysToReinstall()
+    {
+        this.launcher.Failing["machine-status"] = new LauncherResult(1, "sudo: a password is required");
+
+        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().StatusAsync(Machine.OfEnvironment("default"), CancellationToken.None));
+
+        await Assert.That(failure!.Message).IsEqualTo(LocalProvider.SudoRefused);
+    }
+
+    [Test]
+    [Arguments("Reading the machine.")]
+    [Arguments("{not json")]
+    public async Task OutputWithNoStatusLineFailsTheRead(string output)
+    {
+        this.launcher.Failing["machine-status"] = new LauncherResult(0, output);
+
+        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().StatusAsync(Machine.OfEnvironment("default"), CancellationToken.None));
+
+        await Assert.That(failure!.Message).StartsWith("Setup's machine-status said nothing this supervisor can read");
+    }
+
+    // Scenario: A read never overlaps a harness action on the same machine
+    [Test]
+    public async Task AReadWaitsForTheActionUnderWay()
+    {
+        var provider = this.Provider();
+        this.launcher.Holding = new TaskCompletionSource();
+
+        var deploy = provider.DeployAsync(new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0")), CancellationToken.None);
+        await this.launcher.Entered.Task;
+        var read = provider.StatusAsync(Machine.OfEnvironment("default"), CancellationToken.None);
+
+        // a negative with no later signal (ADR-0380): a read held back leaves nothing to observe until the install lets go
+        await Task.Delay(100);
+        await Assert.That(this.launcher.Targets).DoesNotContain("machine-status");
+
+        this.launcher.Holding.SetResult();
+        await Task.WhenAll(deploy, read);
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install", "status", "machine-status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
     private static WorkAssignment Assignment(string action, string? version = "1.2.0", string run = "running", bool keepData = true, string? harness = null) =>
         new(
             harness ?? Harness,
@@ -653,8 +744,8 @@ public sealed partial class LocalProviderTests : IDisposable
     private IEnumerable<string> BundlesLeft =>
         Directory.Exists(Path.Combine(this.data, "bundles")) ? Directory.EnumerateFileSystemEntries(Path.Combine(this.data, "bundles")) : [];
 
-    private LocalProvider Provider(string? rid = Rid) =>
-        new(this.launcher, new AssignmentBundles(this.data, new HttpClient(this.downloads), NullLogger<AssignmentBundles>.Instance, rid), this.logger);
+    private LocalProvider Provider(string? rid = Rid, string environment = CatalogueOptions.DefaultKey) =>
+        new(this.launcher, new AssignmentBundles(this.data, new HttpClient(this.downloads), NullLogger<AssignmentBundles>.Instance, rid), this.logger, environment: environment);
 
     private Task ActAsync(FakeReporter work)
     {
@@ -677,6 +768,8 @@ public sealed partial class LocalProviderTests : IDisposable
     /// </summary>
     private sealed partial class FakeLauncher : ILauncher
     {
+        private static readonly JsonSerializerOptions Snake = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+
         public FakeLauncher(string path)
         {
             this.Path = path;
@@ -684,6 +777,16 @@ public sealed partial class LocalProviderTests : IDisposable
         }
 
         public string Path { get; }
+
+        /// <summary>What <c>machine-status</c> says of the machine (launcher contract <c>2.2</c>).</summary>
+        public static MachineStatus Ubuntu { get; } = new(
+            "ubuntu 24.04",
+            12,
+            3,
+            false,
+            DateTimeOffset.Parse("2026-12-01T03:12:00Z", System.Globalization.CultureInfo.InvariantCulture),
+            DateTimeOffset.Parse("2026-11-30T08:00:00Z", System.Globalization.CultureInfo.InvariantCulture),
+            "security");
 
         /// <summary>The gateways Setup holds, by harness; a harness not here has nothing.</summary>
         public Dictionary<string, GatewayStatus> Gateways { get; } = new(StringComparer.Ordinal);
@@ -748,6 +851,12 @@ public sealed partial class LocalProviderTests : IDisposable
             if (target == "check")
             {
                 return new LauncherResult(0, "ok: Linux\nok: running as root");
+            }
+
+            // the machine's targets take no --harness
+            if (target == "machine-status")
+            {
+                return new LauncherResult(0, $"Reading the machine.\n{JsonSerializer.Serialize(Ubuntu, Snake)}");
             }
 
             // Setup refuses every other target without --harness and 32 hexadecimal digits

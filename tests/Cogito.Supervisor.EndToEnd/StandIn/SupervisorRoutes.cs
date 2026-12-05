@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Cogito.Supervisor.EndToEnd.StandIn;
 
-/// <summary>The supervisor's routes beyond enrolment and presence: its work (work.md), its catalogue and its preflight.</summary>
+/// <summary>The supervisor's routes beyond enrolment and presence: its work (work.md), its catalogue, its preflight and its machines (machines.md).</summary>
 public sealed partial class StandInPlatform
 {
     /// <summary>The environment and size every assignment is placed on: the variant's one environment, and its one size.</summary>
@@ -64,6 +64,9 @@ public sealed partial class StandInPlatform
                 ?? new Answer(HttpStatusCode.NoContent),
             "preflight" => this.Verified(node, route, Purposes.Preflight, request, body)
                 ?? this.Checked(node, route, "preflight-report", body)
+                ?? new Answer(HttpStatusCode.NoContent),
+            "machines/report" => this.Verified(node, route, Purposes.MachineReport, request, body)
+                ?? this.Checked(node, route, "machine-report", body)
                 ?? new Answer(HttpStatusCode.NoContent),
             _ => new Answer(HttpStatusCode.NotFound),
         };

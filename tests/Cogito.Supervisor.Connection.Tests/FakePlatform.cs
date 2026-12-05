@@ -121,6 +121,12 @@ public sealed class FakePlatform : HttpMessageHandler
     // what a catalogue is answered with instead of 204, while it answers one
     public Func<HttpResponseMessage?>? CatalogueRefusal { get; set; }
 
+    /// <summary>The machine reports the node sent, in order: each report's body (feature 0029).</summary>
+    public ConcurrentQueue<JsonElement> MachineReports { get; } = new();
+
+    /// <summary>What a machine report is answered with instead of <c>204</c>, while it answers one.</summary>
+    public Func<HttpResponseMessage?>? MachineReportRefusal { get; set; }
+
     /// <summary>Asks the node to check itself, as an owner's <em>Check now</em> does: every open stream says <c>preflight</c>.</summary>
     public void AskForPreflight()
     {
@@ -195,6 +201,12 @@ public sealed class FakePlatform : HttpMessageHandler
             if (parts[2] == "secrets" && parts[3] == "report" && Signed(request, Purposes.SecretsReport))
             {
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+
+            // a supervisor reports one of its machines (feature 0029)
+            if (parts[2] == "machines" && parts[3] == "report" && Signed(request, Purposes.MachineReport))
+            {
+                return this.ReportMachine(body);
             }
 
             return parts[2] == "configuration" && parts[3] == "report" && Signed(request, Purposes.ConfigurationReport)
@@ -274,6 +286,13 @@ public sealed class FakePlatform : HttpMessageHandler
         using var report = JsonDocument.Parse(body);
         this.Catalogues.Enqueue(report.RootElement.Clone());
         return new HttpResponseMessage(HttpStatusCode.NoContent);
+    }
+
+    private HttpResponseMessage ReportMachine(byte[] body)
+    {
+        using var report = JsonDocument.Parse(body);
+        this.MachineReports.Enqueue(report.RootElement.Clone());
+        return this.MachineReportRefusal?.Invoke() ?? new HttpResponseMessage(HttpStatusCode.NoContent);
     }
 
     private HttpResponseMessage FetchConfiguration()

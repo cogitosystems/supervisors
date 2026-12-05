@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Cogito.Supervisor.Host.Machines;
 using Cogito.Supervisor.Host.Preflight;
 using Cogito.Supervisor.Connection;
 using Microsoft.Extensions.Hosting;
@@ -15,7 +16,8 @@ namespace Cogito.Supervisor.Host.Work;
 /// A stream that ends is opened again at once, and one that fails after a backoff. Its <c>preflight</c>, and an action
 /// reported failed, ask <see cref="PreflightSignal"/> for a preflight (ADR-0329). While the platform refuses the supervisor
 /// and it waits (<see cref="IRefusalState"/>, ADR-0333) it holds no stream and takes no work, and carries on once it is
-/// accepted again.
+/// accepted again. An action that ends, done or failed, asks <see cref="MachineReadSignal"/> to read its machine again
+/// (feature 0029, ADR-0043).
 /// </summary>
 public sealed class WorkService(
     ConnectionClient client,
@@ -24,7 +26,8 @@ public sealed class WorkService(
     TimeProvider clock,
     ILogger<WorkService> logger,
     PreflightSignal? preflight = null,
-    IRefusalState? refusals = null) : BackgroundService
+    IRefusalState? refusals = null,
+    MachineReadSignal? machines = null) : BackgroundService
 {
     private static readonly TimeSpan InitialBackoff = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
@@ -221,6 +224,9 @@ public sealed class WorkService(
         }
 
         var ended = await reporter.EndAsync(outcome, message, cancellationToken);
+
+        // the action changed its machine, or tried to: it is read and reported again (R6, ADR-0043)
+        machines?.Request(assignment.Harness, assignment.Environment);
 
         // a failed action may be the supervisor's own want, which its next preflight says (ADR-0329)
         if (outcome == "failed")

@@ -134,6 +134,22 @@ internal sealed class ArmAzureCloud : IAzureCloud
             return found.HasValue && found.Value is { } vm ? Describe(vm.Data) : null;
         });
 
+    // Feature 0029: the group's VMs with their instance views, in one listing, those with a harness tag.
+    public Task<IReadOnlyList<HarnessVm>> ListAsync(CancellationToken ct) =>
+        AskAsync($"list the VMs of {this.options.ResourceGroup}", async () =>
+        {
+            var vms = new List<HarnessVm>();
+            await foreach (var vm in this.Group.GetVirtualMachines().GetAllAsync(filter: null, expand: GetVirtualMachineExpandType.InstanceView, cancellationToken: ct))
+            {
+                if (vm.Data.Tags.ContainsKey(AzureProvider.HarnessTag))
+                {
+                    vms.Add(Describe(vm.Data));
+                }
+            }
+
+            return (IReadOnlyList<HarnessVm>)vms;
+        });
+
     // ADR-0032: cogito-<region>, made on the first deploy there and never deleted by the supervisor.
     public Task EnsureNetworkAsync(string region, CancellationToken ct) =>
         AskAsync($"make the network of {region}", async () =>

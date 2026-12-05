@@ -29,6 +29,15 @@ internal sealed class FakeVms
 
     public string? Sandbox { get; set; }
 
+    // What machine-status says of every VM (launcher contract 2.2); null: Setup refuses it as an unknown target, as one
+    // before 2.2 does.
+    public MachineStatus? Machine { get; set; } = new("ubuntu 24.04", 12, 3, false, DateTimeOffset.Parse("2026-12-01T03:12:00Z", System.Globalization.CultureInfo.InvariantCulture), DateTimeOffset.Parse("2026-11-30T08:00:00Z", System.Globalization.CultureInfo.InvariantCulture), "security");
+
+    // When set, a run of Setup on a VM waits for it, having said so on Entered.
+    public TaskCompletionSource? Holding { get; set; }
+
+    public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     // When set, status answers this on a VM from its second run there on.
     public RunResult? StatusAgain { get; set; }
 
@@ -61,6 +70,19 @@ internal sealed class FakeVms
         }
 
         var arguments = run.Parameters[RunCommandLauncher.ArgumentsParameter].Split(' ');
+        if (this.Holding is { } holding)
+        {
+            this.Entered.TrySetResult();
+            holding.Task.Wait(TimeSpan.FromMinutes(1));
+        }
+
+        if (arguments[0] == "machine-status")
+        {
+            return this.Machine is { } machine
+                ? new RunResult(0, $"Reading the machine.\n{JsonSerializer.Serialize(machine, Snake)}", false)
+                : new RunResult(2, "error: unknown target 'machine-status'.", false);
+        }
+
         var gateway = this.Gateway(run.Name);
         switch (arguments[0])
         {

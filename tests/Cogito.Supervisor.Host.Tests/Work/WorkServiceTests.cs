@@ -1,4 +1,5 @@
 using System.Net;
+using Cogito.Supervisor.Host.Machines;
 using Cogito.Supervisor.Host.Preflight;
 using Cogito.Supervisor.Host.Work;
 using Cogito.Supervisor.Connection;
@@ -141,6 +142,39 @@ public sealed class WorkServiceTests : IAsyncDisposable
         await Assert.That(await signal.WaitAsync(Deadline, TimeProvider.System, CancellationToken.None)).IsTrue();
     }
 
+    // Feature 0029, R6: an action that ends, done or failed, asks for its harness's machine to be read again.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AnActionThatEndsAsksForItsMachineToBeRead(bool fails)
+    {
+        var machines = new MachineReadSignal();
+        await this.StartAsync(fails ? new FailingProvider() : new RecordingProvider(), machines: machines);
+        var harness = Guid.NewGuid().ToString("N");
+
+        this.platform.Assign(new FakeAssignment(harness, 1, WorkAssignment.Deploy));
+
+        var asked = await machines.WaitAsync(Deadline, TimeProvider.System, CancellationToken.None);
+        await Assert.That(asked).IsEquivalentTo([new MachineRead(harness, null)]);
+        await Assert.That(this.platform.Reports.Any(report => report.Harness == harness && report.Report.TryGetProperty("outcome", out _))).IsTrue();
+    }
+
+    [Test]
+    public async Task ALostAssignmentAsksForNoRead()
+    {
+        var harness = Guid.NewGuid().ToString("N");
+        this.platform.WorkRefusal = refused => refused == harness ? FakePlatform.Problem(HttpStatusCode.Conflict, ConnectionClient.AssignmentLostProblemType) : null;
+        var machines = new MachineReadSignal();
+        var provider = new RecordingProvider();
+        await this.StartAsync(provider, machines: machines);
+
+        this.platform.Assign(new FakeAssignment(harness, 1, WorkAssignment.Deploy));
+        await WaitUntilAsync(() => provider.Lost == 1);
+        await this.StopAsync();
+
+        await Assert.That(await machines.WaitAsync(TimeSpan.Zero, TimeProvider.System, CancellationToken.None)).IsNull();
+    }
+
     // A supervisor that waits on a refusal (ADR-0333) holds no stream and takes no work, and carries on once it is accepted.
     [Test]
     public async Task ASupervisorWaitingOnARefusalTakesNoWorkUntilItIsAccepted()
@@ -164,14 +198,14 @@ public sealed class WorkServiceTests : IAsyncDisposable
         await Assert.That(provider.Actions).IsEquivalentTo([(WorkAssignment.Deploy, harness)]);
     }
 
-    private async Task StartAsync(IHarnessProvider provider, PreflightSignal? signal = null)
+    private async Task StartAsync(IHarnessProvider provider, PreflightSignal? signal = null, MachineReadSignal? machines = null)
     {
-        await this.ServeAsync(provider, signal);
+        await this.ServeAsync(provider, signal, machines: machines);
         await WaitUntilAsync(() => this.platform.StreamsOpened > 0);
     }
 
     /// <summary>Starts the service without waiting for its stream, which a refused supervisor never opens.</summary>
-    private async Task ServeAsync(IHarnessProvider provider, PreflightSignal? signal = null, IRefusalState? refusals = null)
+    private async Task ServeAsync(IHarnessProvider provider, PreflightSignal? signal = null, IRefusalState? refusals = null, MachineReadSignal? machines = null)
     {
         this.service = new WorkService(
             this.client,
@@ -180,7 +214,8 @@ public sealed class WorkServiceTests : IAsyncDisposable
             TimeProvider.System,
             NullLogger<WorkService>.Instance,
             signal,
-            refusals: refusals);
+            refusals: refusals,
+            machines: machines);
 
         await this.service.StartAsync(CancellationToken.None);
     }

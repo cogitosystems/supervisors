@@ -16,6 +16,9 @@ internal interface IAzureCloud
     // The VM of that name in the group, with its tag and power; null: none.
     Task<HarnessVm?> FindAsync(string name, CancellationToken ct);
 
+    // Every VM in the group that carries a harness tag, with its power (feature 0029, ADR-0043): the provider's machines.
+    Task<IReadOnlyList<HarnessVm>> ListAsync(CancellationToken ct);
+
     // The region's network, cogito-<region>, made when there is none (ADR-0032).
     Task EnsureNetworkAsync(string region, CancellationToken ct);
 

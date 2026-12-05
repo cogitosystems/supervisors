@@ -20,8 +20,9 @@ public sealed class SchemaTests
     /// <summary>The bodies a supervisor sends and reads, one schema each (R2).</summary>
     private static readonly string[] Bodies =
     [
-        "catalogue", "connection-key-request", "enroll-request", "gateway-status", "preflight-report", "problem",
-        "release-request", "release-response", "signed-beat", "work-assignments", "work-report",
+        "catalogue", "connection-key-request", "enroll-request", "gateway-status", "machine-report", "machine-status",
+        "preflight-report", "problem", "release-request", "release-response", "signed-beat", "work-assignments",
+        "work-report",
     ];
 
     public static IEnumerable<string> SchemaNames() => Protocol.SchemaNames();

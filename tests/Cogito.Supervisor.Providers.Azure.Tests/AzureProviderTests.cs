@@ -8,7 +8,9 @@ namespace Cogito.Supervisor.Providers.Azure.Tests;
 /// The azure provider's actions (R4 to R7, R10 to R12) against a fake Azure whose VMs run a fake Setup: a VM per harness,
 /// found by name and acted on only when tagged as the harness's, made with its network, started before Setup runs and
 /// deallocated when its harness is left stopped, and deleted to remove it; and, as on local, a harness left started has its
-/// status read again through Run Command and its runtime and sandbox reported (#27, ADR-0041).
+/// status read again through Run Command and its runtime and sandbox reported (#27, ADR-0041); and its machines are its
+/// harnesses' VMs, each read with Setup's machine-status when it runs, under the lock its harness's actions take (#29,
+/// ADR-0043).
 /// </summary>
 public sealed class AzureProviderTests
 {
@@ -531,6 +533,114 @@ public sealed class AzureProviderTests
         var types = await this.Provider().TypesAsync("westeurope", CancellationToken.None);
 
         await Assert.That(types.Select(type => type.Type)).IsEquivalentTo(["Standard_B2s", "Standard_D4s_v5", "Standard_D2ps_v5"]);
+    }
+
+    // Feature 0029, R5: a machine per VM in the group tagged as a harness's and named as its VM, whatever its power.
+    [Test]
+    public async Task ItsMachinesAreTheVmsTaggedAsHarnesses()
+    {
+        var stopped = Guid.NewGuid().ToString("N");
+        this.cloud.Add(Assignments.Harness);
+        this.cloud.Add(stopped, VmPower.Deallocated);
+        this.cloud.Vms["build-agent"] = new HarnessVm("build-agent", null, "westeurope", "Standard_B2s", "x64", VmPower.Running);
+        this.cloud.Add(Guid.NewGuid().ToString("N"), tag: "someone-elses");
+
+        var machines = await this.Provider().MachinesAsync(CancellationToken.None);
+
+        await Assert.That(machines).IsEquivalentTo([Machine.OfHarness(Assignments.Harness), Machine.OfHarness(stopped)]);
+    }
+
+    // Scenario: An azure supervisor reports each running VM and skips a deallocated one
+    [Test]
+    public async Task ARunningVmIsReadWithMachineStatusThroughRunCommand()
+    {
+        this.cloud.Add(Assignments.Harness);
+
+        var status = await this.Provider().StatusAsync(Machine.OfHarness(Assignments.Harness), CancellationToken.None);
+
+        await Assert.That(status).IsEqualTo(this.vms.Machine);
+        var read = this.cloud.Runs.Single();
+        await Assert.That(read.Name).IsEqualTo(Vm);
+        await Assert.That(read.Parameters[RunCommandLauncher.ArgumentsParameter]).IsEqualTo("machine-status");
+        await Assert.That(read.Timeout).IsEqualTo(SetupActions.ReadTimeout);
+    }
+
+    [Test]
+    [Arguments(nameof(VmPower.Deallocated))]
+    [Arguments(nameof(VmPower.Stopped))]
+    [Arguments(nameof(VmPower.Starting))]
+    public async Task AVmThatIsNotRunningIsNotRead(string power)
+    {
+        this.cloud.Add(Assignments.Harness, Enum.Parse<VmPower>(power));
+
+        var status = await this.Provider().StatusAsync(Machine.OfHarness(Assignments.Harness), CancellationToken.None);
+
+        await Assert.That(status).IsNull();
+        await Assert.That(this.cloud.Runs).IsEmpty();
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAzureCloud.StartAsync));
+    }
+
+    [Test]
+    public async Task AVmGoneOrWhoseAgentIsNotReadyIsNotRead()
+    {
+        await Assert.That(await this.Provider().StatusAsync(Machine.OfHarness(Assignments.Harness), CancellationToken.None)).IsNull();
+
+        this.cloud.Add(Assignments.Harness);
+        this.cloud.AgentReady = false;
+        await Assert.That(await this.Provider().StatusAsync(Machine.OfHarness(Assignments.Harness), CancellationToken.None)).IsNull();
+        await Assert.That(this.cloud.Runs).IsEmpty();
+    }
+
+    // Scenario: An older Setup
+    [Test]
+    public async Task ASetupTooOldToKnowMachineStatusIsSaidSo()
+    {
+        this.cloud.Add(Assignments.Harness);
+        this.vms.Machine = null;
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().StatusAsync(Machine.OfHarness(Assignments.Harness), CancellationToken.None));
+
+        await Assert.That(failed!.Message).Contains("too old to report the machine");
+        await Assert.That(failed.Message).Contains("unknown target 'machine-status'");
+    }
+
+    // R5: a read of a VM waits for its harness's action under way, and one of another VM doesn't.
+    [Test]
+    public async Task AReadWaitsForTheActionOnItsVmAlone()
+    {
+        var other = Guid.NewGuid().ToString("N");
+        this.cloud.Add(Assignments.Harness);
+        this.cloud.Add(other);
+        this.vms.Gateways[Vm] = new GatewayStatus("1.2.0", "cogito2", true, true);
+        var provider = this.Provider();
+        this.vms.Holding = new TaskCompletionSource();
+
+        var restart = Task.Run(() => provider.RestartAsync(new FakeWork(Assignments.Of(WorkAssignment.Restart)), CancellationToken.None));
+        await this.vms.Entered.Task;
+        var read = Task.Run(() => provider.StatusAsync(Machine.OfHarness(Assignments.Harness), CancellationToken.None));
+
+        // a negative with no later signal (ADR-0380): a read held back leaves nothing to observe until the action lets go
+        await Task.Delay(100);
+        await Assert.That(this.MachineReads(Vm)).IsEqualTo(0);
+
+        this.vms.Holding.SetResult();
+        await restart;
+        await Assert.That(await read).IsNotNull();
+        await Assert.That(this.MachineReads(Vm)).IsEqualTo(1);
+        var scripts = this.Scripts().ToList();
+        await Assert.That(scripts.IndexOf("machine-status")).IsGreaterThan(scripts.LastIndexOf("restart"));
+
+        // with nothing holding it, another VM's machine is read at once
+        this.vms.Holding = null;
+        await Assert.That(await provider.StatusAsync(Machine.OfHarness(other), CancellationToken.None)).IsNotNull();
+    }
+
+    private int MachineReads(string vm)
+    {
+        lock (this.cloud.Runs)
+        {
+            return this.cloud.Runs.Count(run => run.Name == vm && run.Script == RunCommandLauncher.Script && run.Parameters[RunCommandLauncher.ArgumentsParameter] == "machine-status");
+        }
     }
 
     private IEnumerable<string> Scripts() =>

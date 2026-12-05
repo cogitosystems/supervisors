@@ -416,6 +416,28 @@ cogito-supervisor check --data <folder> --key-source <source>
 It prints every check and exits **0** when none failed, **6** when one did, or **2** when the store does not open. It
 neither enrols nor reports. A running supervisor holds its store, so stop it first, or press *Check now* in the web app.
 
+## Its machines
+
+A provider that has machines keeps the platform told what each is, so that its owner sees whether it is up to date
+(feature 0029, [ADR-0043](../../docs/architecture/0043-a-provider-that-has-machines-reports-them-daily.md)): `local`'s
+one machine is the environment its catalogue declares (`Catalogue:Environment`), and `azure`'s are its harnesses' VMs.
+The supervisor reads each with Setup's `machine-status` ([launcher contract `2.2`](../../protocol/launcher.md#machine-status)),
+which changes nothing, and reports it, `POST /supervisors/{id}/machines/report` (signed for `cogito2-machine-report`,
+[machines.md](../../protocol/machines.md)): its operating system, the updates pending and how many are security updates,
+whether a reboot is required, when it was last updated and booted, and the maintenance level Setup last configured. It
+reads them **at every start**, once it has enrolled, **once a day** after that, and **after any harness action** on the
+machine ends. Each read is logged:
+
+```text
+Machine environment default: ubuntu 24.04, 12 pending (3 security), no reboot needed.
+```
+
+A read never runs beside an action on the same machine: on `local` it waits for the action under way, and none starts
+until it ends. A machine that can't be read now (a stopped harness's deallocated VM), or whose Setup refuses
+`machine-status` (one older than launcher contract `2.2`, which is too old to report the machine, or a machine with
+neither `apt` nor `dnf`), is logged and not reported, and is read again at its next read. A platform that doesn't know
+the route answers `404`, which is logged as a warning; the machine is reported again at its next read.
+
 ## Its catalogue: the environments and sizes it deploys into
 
 A supervisor is added to its account alone, and **its configuration declares the environments it deploys into**

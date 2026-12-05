@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Providers.Azure;
@@ -6,14 +7,16 @@ namespace Cogito.Supervisor.Providers.Azure;
 // driven by Setup through managed Run Command (ADR-0030), deallocated whenever its harness is left stopped (ADR-0036).
 // Every action finds the harness's VM by name and acts on it only when it is tagged as the harness's; then reads its
 // power, and Setup's status decides the rest (SetupActions, unchanged), so each is safe to repeat, by this supervisor or
-// another of the environment. Actions for different harnesses run at once.
+// another of the environment. Actions for different harnesses run at once; on one harness's VM, one action or read at a
+// time. Each VM is a machine to report (feature 0029, ADR-0043): read with Setup's machine-status through Run Command when
+// it runs, under the same lock its harness's actions take, and not read when it doesn't (a stopped harness's).
 internal sealed class AzureProvider(
     IAzureCloud cloud,
     ProviderContext context,
     AzureOptions options,
     AzureSizes sizes,
     ILogger<AzureProvider> logger,
-    TimeProvider? time = null) : IHarnessProvider
+    TimeProvider? time = null) : IHarnessProvider, IMachineProvider
 {
     public const string HarnessTag = "cogito-harness";
 
@@ -33,6 +36,10 @@ internal sealed class AzureProvider(
 
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
+    // R5: a lock per VM, by its harness, taken by the harness's actions and its machine's reads alike, so that Setup runs
+    // one target at a time on it (launcher contract 2.2).
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> locks = new(StringComparer.Ordinal);
+
     public string Kind => AzureRegistration.Name;
 
     public static string NameOf(string harness) => $"harness-{harness}";
@@ -42,9 +49,59 @@ internal sealed class AzureProvider(
     public Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) =>
         new AzurePreflight(cloud, options, context.Catalogue, sizes, this.time).RunAsync(cancellationToken);
 
+    // Each action holds its harness's VM's lock (R5): an id Setup couldn't name fails before anything waits.
+    public Task DeployAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, this.DeployOnVmAsync, cancellationToken);
+
+    public Task UpdateAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, this.UpdateOnVmAsync, cancellationToken);
+
+    public Task RestartAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, this.RestartOnVmAsync, cancellationToken);
+
+    public Task StartAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, this.StartOnVmAsync, cancellationToken);
+
+    public Task StopAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, this.StopOnVmAsync, cancellationToken);
+
+    public Task RemoveAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, this.RemoveOnVmAsync, cancellationToken);
+
+    // R5: a machine per VM in the group tagged as a harness's and named as its VM is, as FindAsync acts on no other.
+    public async Task<IReadOnlyList<Machine>> MachinesAsync(CancellationToken cancellationToken) =>
+        [
+            .. (await cloud.ListAsync(cancellationToken))
+                .Where(vm => vm.HarnessTag is { } tag && Guid.TryParseExact(tag, "N", out _) && vm.Name == NameOf(tag))
+                .Select(vm => Machine.OfHarness(vm.HarnessTag!)),
+        ];
+
+    // R5: what Setup's machine-status says the harness's VM is, through Run Command, under the VM's lock; none for a VM
+    // that isn't running (deallocated with its stopped harness, ADR-0036), or whose agent isn't ready, which can't run one.
+    public async Task<MachineStatus?> StatusAsync(Machine machine, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        if (machine.Harness is not { } harness)
+        {
+            return null;
+        }
+
+        return await this.HoldingAsync(harness, async () =>
+        {
+            var vm = await this.FindAsync(harness, cancellationToken);
+            if (vm is not { Power: VmPower.Running })
+            {
+                logger.LogDebug("Harness {Harness}'s VM is {Power}: its machine is not read.", harness, vm?.Power.ToString().ToLowerInvariant() ?? "not there");
+                return null;
+            }
+
+            if (!await cloud.AgentReadyAsync(vm.Name, cancellationToken))
+            {
+                logger.LogDebug("{Vm}'s VM agent is not ready: its machine is not read.", vm.Name);
+                return null;
+            }
+
+            return await this.Actions(vm).MachineStatusAsync(cancellationToken);
+        }, cancellationToken);
+    }
+
     // R4, R5, R10, R11: a VM made when there is none, else found and started; then Setup's deploy; then deallocated when
     // the target is stopped.
-    public async Task DeployAsync(IWorkReporter work, CancellationToken cancellationToken)
+    private async Task DeployOnVmAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var harness = SetupActions.HarnessOf(work);
         var version = SetupActions.RequireVersion(work);
@@ -64,20 +121,20 @@ internal sealed class AzureProvider(
         await this.LeaveAsync(work, vm, cancellationToken);
     }
 
-    public async Task UpdateAsync(IWorkReporter work, CancellationToken cancellationToken)
+    private async Task UpdateOnVmAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var (vm, actions, status) = await this.ReachAsync(work, cancellationToken);
         await actions.UpdateAsync(work, status, cancellationToken);
         await this.LeaveAsync(work, vm, cancellationToken);
     }
 
-    public async Task RestartAsync(IWorkReporter work, CancellationToken cancellationToken)
+    private async Task RestartOnVmAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var (_, actions, status) = await this.ReachAsync(work, cancellationToken);
         await actions.ServiceAsync(work, status, "restart", cancellationToken);
     }
 
-    public async Task StartAsync(IWorkReporter work, CancellationToken cancellationToken)
+    private async Task StartOnVmAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var (_, actions, status) = await this.ReachAsync(work, cancellationToken);
         await actions.ServiceAsync(work, status, "start", cancellationToken);
@@ -85,7 +142,7 @@ internal sealed class AzureProvider(
 
     // R11: a VM deallocated is stopped already; one powered off but allocated is deallocated; otherwise Setup stops the
     // gateway, then the VM is deallocated.
-    public async Task StopAsync(IWorkReporter work, CancellationToken cancellationToken)
+    private async Task StopOnVmAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var harness = SetupActions.HarnessOf(work);
         var vm = await this.FindAsync(harness, cancellationToken) ?? throw None(harness);
@@ -107,7 +164,7 @@ internal sealed class AzureProvider(
     }
 
     // R12: the VM deleted, its disk, NIC and address with it, whatever KeepData says; the region's network stays.
-    public async Task RemoveAsync(IWorkReporter work, CancellationToken cancellationToken)
+    private async Task RemoveOnVmAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var harness = SetupActions.HarnessOf(work);
         if (await this.FindAsync(harness, cancellationToken) is not { } vm)
@@ -119,6 +176,32 @@ internal sealed class AzureProvider(
         await work.ReportAsync(WorkPhases.Removing, $"Deleting {vm.Name}, with its disk, network interface and address.", Reference(vm), cancellationToken);
         await this.DeleteAsync(vm, cancellationToken);
         await work.ReportAsync(WorkPhases.Gone, $"{vm.Name} is deleted, with its disk, network interface and address.", cancellationToken: cancellationToken);
+    }
+
+    // An action, under its harness's VM's lock.
+    private async Task ActAsync(IWorkReporter work, Func<IWorkReporter, CancellationToken, Task> action, CancellationToken cancellationToken)
+    {
+        var harness = SetupActions.HarnessOf(work);
+        await this.HoldingAsync(harness, async () =>
+        {
+            await action(work, cancellationToken);
+            return 0;
+        }, cancellationToken);
+    }
+
+    // Holds the lock of the harness's VM (32 hexadecimal digits) while it runs.
+    private async Task<T> HoldingAsync<T>(string harness, Func<Task<T>> run, CancellationToken cancellationToken)
+    {
+        var held = this.locks.GetOrAdd(harness, _ => new SemaphoreSlim(1, 1));
+        await held.WaitAsync(cancellationToken);
+        try
+        {
+            return await run();
+        }
+        finally
+        {
+            held.Release();
+        }
     }
 
     private static WorkFailedException None(string harness) =>

@@ -329,7 +329,7 @@ Feature: A supervisor carries out machine work (phase 2)
 
 ## Implementation Plan
 
-### Phase 1: the supervisor reports its machines (one session, after Features 0027 and 0024)
+### Phase 1: the supervisor reports its machines (one session, after Features 0027 and 0024) — implemented
 
 1. **Contracts** — `protocol/machines.md` (new), `schemas/machine-report`, `schemas/machine-status`, their samples,
    `signing.md`, `launcher.md` (`machine-status`), `README.md`, `versions.json` (`1.5`, `2.2`).
