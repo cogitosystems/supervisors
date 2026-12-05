@@ -6,7 +6,7 @@
 | Date          | 2026-12-05 |
 | Issue         | #25        |
 | Supersedes    | —          |
-| Superseded by | —          |
+| Superseded by | ADR-0045, in part: the choice of key source by the machine |
 
 ## Context
 

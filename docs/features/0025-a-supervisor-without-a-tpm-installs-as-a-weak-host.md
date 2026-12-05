@@ -6,6 +6,10 @@
 | Issue  | #25   |
 | ADRs   | ADR-0040 |
 
+> **Superseded in part by Feature 0030 (ADR-0045), implemented after this one:** once a weak host's identity is
+> sealed, `install` chooses `cogito2` on every machine. This spec is built as written first, so that no machine with a
+> TPM is installed with a plaintext identity in between.
+
 ## Narrative
 
 > As someone installing a supervisor on a machine without a TPM
