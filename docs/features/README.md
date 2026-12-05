@@ -29,4 +29,5 @@ order they're refined in.
 | [0027](0027-setups-status-reports-the-harnesss-runtime-and-sandbox.md) | Setup's status reports the harness's runtime and sandbox (launcher contract 2.1, `versions.json`) | Complete | [#27](https://github.com/cogitosystems/supervisors/issues/27) |
 | [0029](0029-a-supervisor-reports-its-machines-and-carries-out-machine-work.md) | A supervisor reports its machines and carries out machine work (two phases) | Complete | [#29](https://github.com/cogitosystems/supervisors/issues/29) |
 | [0030](0030-a-weak-hosts-identity-is-sealed-where-it-can-be.md) | A weak host's identity is sealed where it can be | Complete | [#30](https://github.com/cogitosystems/supervisors/issues/30) |
+| [0031](0031-a-supervisor-with-a-vault-holds-a-harnesss-store-key.md) | A supervisor with a vault holds a harness's store key when its owner chooses (protocol 1.7, launcher contract 2.4) | Ready | [#31](https://github.com/cogitosystems/supervisors/issues/31) |
 | 0013 | The supervisors repository is made public | Provisional | [#13](https://github.com/cogitosystems/supervisors/issues/13) |
