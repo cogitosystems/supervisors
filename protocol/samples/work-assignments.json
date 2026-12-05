@@ -17,7 +17,8 @@
         }
       ],
       "environment": "default",
-      "size": "default"
+      "size": "default",
+      "custody": "supervisor"
     }
   ],
   "machines": [

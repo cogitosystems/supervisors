@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/enroll-request.schema.json",
   "title": "Enrolment request",
-  "description": "POST /supervisors/{id}/enroll. Not signed: the single-use token is the proof. Protocol 1.1: `build` added. Protocol 1.4: `key_source` and `key_protection` added.",
+  "description": "POST /supervisors/{id}/enroll. Not signed: the single-use token is the proof. Protocol 1.1: `build` added. Protocol 1.4: `key_source` and `key_protection` added. Protocol 1.7: `holds_keys` added.",
   "type": "object",
   "required": ["enrollment_token", "public_key"],
   "properties": {
@@ -40,6 +40,10 @@
     "key_protection": {
       "description": "What protects the store: hardware, vault, platform, account, disk or configuration (ADR-0038). A reader treats a value it doesn't know as absent, so it is not an enum: a later minor version may add one. Shown, never relied on. Added in 1.4; absent when the supervisor doesn't know it.",
       "type": ["string", "null"]
+    },
+    "holds_keys": {
+      "description": "Whether the supervisor holds its harnesses' store keys when their owners choose (ADR-0047): sent true by one that does, absent otherwise. Added in 1.7.",
+      "type": "boolean"
     }
   }
 }

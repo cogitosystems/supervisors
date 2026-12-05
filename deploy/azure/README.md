@@ -2,14 +2,15 @@
 
 A worked example of standing up one supervisor of the `azure` variant (feature 0009, ADR-0033): one
 `az deployment group create`. It runs `ghcr.io/cogitosystems/supervisor-azure:<version>` in Azure Container Apps, as a
-managed identity that may act in one resource group (ADR-0031), with its store in a Key Vault of its own (ADR-0035)
-and its log on the app's console (ADR-0037). The template is an example, not the only way: the image runs anywhere a
+managed identity that may act in one resource group (ADR-0031), with its store and its harnesses' keys in a Key Vault
+its organization's supervisors share (ADR-0035, ADR-0046, ADR-0047) and its log on the app's console (ADR-0037). The template is an example, not the only way: the image runs anywhere a
 managed identity reaches Azure ([the container README](../container/README.md)).
 
 | File | What |
 |---|---|
-| [`main.bicep`](main.bicep) | The identity, its role on the harnesses' group, the vault, the Container Apps environment and the app. |
+| [`main.bicep`](main.bicep) | The identity, its role on the harnesses' group, the vault (unless one is given), the Container Apps environment and the app. |
 | [`harness-group.bicep`](harness-group.bicep) | *Contributor* for the identity on the harnesses' group alone, a module scoped there. |
+| [`vault.bicep`](vault.bicep) | The identity's roles on the vault, a module scoped to the vault's group. |
 | [`appsettings.json`](appsettings.json) | The supervisor's settings, mounted at `/settings/appsettings.json`. An example: edit it. |
 
 ## What it makes
@@ -17,16 +18,22 @@ managed identity reaches Azure ([the container README](../container/README.md)).
 In the resource group you deploy it to:
 
 - a user-assigned **managed identity**, which the supervisor reads Azure as (`AZURE_CLIENT_ID`);
-- a **Key Vault** (`sv-<hash>`, Azure RBAC, soft delete), on which the identity is *Key Vault Secrets Officer*: the
-  supervisor's identity key and connection are its secrets `supervisor-private-key`, `supervisor-platform-url`,
-  `supervisor-node-id` and `supervisor-enrollment-token`;
-- a **Container Apps environment** (Consumption) and an **app** of exactly one replica, with no ingress, `Store=keyvault`
-  and `StoreUri` the vault, and two secrets: `settings` (mounted at `/settings`) and `initial-key`
+- a **Key Vault** (`sv-<hash>`, Azure RBAC, soft delete), unless `vault` names one an earlier supervisor of the
+  organization made: one vault holds every supervisor's store and every harness's key (ADR-0046). The supervisor's
+  identity key and connection are its secrets `<name>-supervisor-private-key`, `<name>-supervisor-platform-url`,
+  `<name>-supervisor-node-id` and `<name>-supervisor-enrollment-token`; a harness whose owner chose *Its supervisor's
+  vault* has its store key in `harness-<id>`, which its VM's identity alone may read;
+- on the vault, for the identity: *Key Vault Secrets Officer*; *Reader*, so it finds the vault by its name; and *Role
+  Based Access Control Administrator*, conditioned so that it may add and remove *Key Vault Secrets User* alone, which it
+  grants each such harness's VM on that harness's key (ADR-0047);
+- a **Container Apps environment** (Consumption) and an **app** of exactly one replica, with no ingress, `Store=keyvault`,
+  `StoreUri` the vault and `StoreName` its name, and two secrets: `settings` (mounted at `/settings`) and `initial-key`
   (`Connection__InitialKey`).
 
 In the harnesses' group: *Contributor* for the identity. The supervisor makes everything else there itself, as it
 deploys harnesses: a virtual network per region (`cogito-<region>`, kept), and per harness a VM `harness-<id>` with its
-disk, network interface and public address, deleted with it.
+disk, network interface, public address and system-assigned identity, deleted with it, with its key in the vault if it
+has one.
 
 What it costs, roughly: an idle one-replica app (mostly inside Container Apps' monthly free grant) and a vault (cents
 a month). Each harness is its VM, a 64 GiB Standard SSD and a Standard public IPv4; deallocated while it is disabled,
@@ -42,7 +49,8 @@ only the disk and the address.
    az group create -n supervisor -l westeurope
    ```
 
-   You need to be able to assign roles on both (*Owner*, or *User Access Administrator* beside *Contributor*).
+   You need to be able to assign roles on both, and on the vault if you give one (*Owner*, or *User Access
+   Administrator* beside *Contributor*).
 
 2. **A supervisor in the web app**, added to a new environment of kind `azure`. Copy the connection key it shows.
 
@@ -58,8 +66,24 @@ only the disk and the address.
 
 ```bash
 az deployment group create -g supervisor -f deploy/azure/main.bicep \
-  -p harnessGroup=harnesses version=<version> connectionKey=<connection key>
+  -p name=eu-1 harnessGroup=harnesses version=<version> connectionKey=<connection key>
 ```
+
+`name` is the supervisor's: its resources', and what its secrets in the vault begin with. The deployment's outputs are
+the vault's address (`vault`) and resource id (`vaultId`).
+
+**Another supervisor of the organization** (of this environment, or another) shares the vault: deploy it with its own
+name and the first's `vaultId`, to a group of its own:
+
+```bash
+az group create -n supervisor-2 -l westeurope
+az deployment group create -g supervisor-2 -f deploy/azure/main.bicep \
+  -p name=eu-2 vault=<vaultId> harnessGroup=harnesses version=<version> connectionKey=<its connection key>
+```
+
+Every supervisor on the vault can read every secret in it: they are one organization's, each already able to run
+commands on every harness's VM in the group it acts in. An organization that wants them apart gives each its own vault,
+but then a supervisor can't reach a key another made for a harness of their environment.
 
 Within a few minutes the web app shows the supervisor present, and its catalogue the regions and sizes the settings
 list. The identity's roles can take a minute or two to reach Azure: until they do, the supervisor can't open its vault,
@@ -92,11 +116,11 @@ connection, delete and purge its four secrets, then deploy again with the new ke
 
 ```bash
 for secret in supervisor-private-key supervisor-platform-url supervisor-node-id supervisor-enrollment-token; do
-  az keyvault secret delete --vault-name <vault> -n $secret
-  az keyvault secret purge --vault-name <vault> -n $secret
+  az keyvault secret delete --vault-name <vault> -n <name>-$secret
+  az keyvault secret purge --vault-name <vault> -n <name>-$secret
 done
 az deployment group create -g supervisor -f deploy/azure/main.bicep \
-  -p harnessGroup=harnesses version=<version> connectionKey=<new connection key>
+  -p name=<name> harnessGroup=harnesses version=<version> connectionKey=<new connection key>
 ```
 
 Deleting and purging needs a role on the vault's secrets yourself (*Key Vault Secrets Officer*): the vault uses Azure
@@ -118,5 +142,7 @@ asks again every hour, and its log says why.
    az group delete -n supervisor
    ```
 
-   The vault is kept, soft-deleted, for 90 days: `az keyvault purge -n <vault>` removes it now. The region's network in
+   Delete its four secrets (`<name>-…`) from the vault, and its roles on it. The vault itself, once no supervisor uses
+   it, is kept soft-deleted for 90 days when deleted: `az keyvault purge -n <vault>` removes it now. Don't delete it while
+   a harness's key is in it: that harness couldn't open its store again. The region's network in
    the harnesses' group stays, for the environment's other supervisors; delete it once none is left.

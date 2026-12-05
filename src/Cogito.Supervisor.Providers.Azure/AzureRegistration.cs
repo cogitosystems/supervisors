@@ -1,3 +1,5 @@
+using Azure.Identity;
+using Cogito.Supervisor.Secrets;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
@@ -21,15 +23,25 @@ public sealed class AzureRegistration : ProviderRegistration
 
     public override bool MachineBound => false;
 
+    /// <summary>It holds its harnesses' keys, in its store's vault (feature 0031, ADR-0046).</summary>
+    public override bool HoldsKeys => true;
+
     /// <summary>
     /// R2: <c>Azure:Subscription</c> and <c>Azure:ResourceGroup</c> are set, and every environment in
-    /// <c>Catalogue:Environments</c> lists at least one size (ADR-0034).
+    /// <c>Catalogue:Environments</c> lists at least one size (ADR-0034); and its store is a vault (feature 0031 R4,
+    /// ADR-0046), whose <c>StoreUri</c> and <c>StoreName</c> the host checks as it opens it.
     /// </summary>
     /// <exception cref="ProviderOptionsException">Something else, naming the setting or the environment and what to write.</exception>
     public override void Validate(IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         AzureOptions.Read(configuration);
+
+        if (!string.Equals(configuration[StoreOptions.StoreKey]?.Trim(), "keyvault", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ProviderOptionsException(
+                "The azure supervisor keeps its store and its harnesses' keys in a Key Vault: set Store=keyvault, StoreUri and StoreName (ADR-0046).");
+        }
 
         foreach (var environment in configuration.GetSection(CatalogueOptions.Section).GetSection("Environments").GetChildren())
         {
@@ -42,11 +54,21 @@ public sealed class AzureRegistration : ProviderRegistration
         }
     }
 
+    // Its harnesses' keys are in its store's vault (ADR-0046), reached as the same workload identity as Azure itself.
     public override IHarnessProvider Create(ProviderContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
         var options = AzureOptions.Read(context.Configuration);
-        var cloud = new ArmAzureCloud(options, context.Loggers.CreateLogger<ArmAzureCloud>());
-        return new AzureProvider(cloud, context, options, new AzureSizes(cloud, TimeProvider.System), context.Loggers.CreateLogger<AzureProvider>());
+        var store = StoreOptions.Resolve(context.Configuration)
+            ?? throw new ProviderOptionsException("The azure supervisor keeps its store and its harnesses' keys in a Key Vault: set Store=keyvault, StoreUri and StoreName (ADR-0046).");
+        var credential = new DefaultAzureCredential();
+        var cloud = new ArmAzureCloud(options, context.Loggers.CreateLogger<ArmAzureCloud>(), credential);
+        return new AzureProvider(
+            cloud,
+            context,
+            options,
+            new AzureSizes(cloud, TimeProvider.System),
+            new KeyVaultHarnessKeys(store.Vault, credential),
+            context.Loggers.CreateLogger<AzureProvider>());
     }
 }

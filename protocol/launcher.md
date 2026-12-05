@@ -5,7 +5,7 @@ gateway itself: it runs **Setup**, the program released with every harness versi
 (cogito2 ADR-0277), through the one path a sudoers rule lets it run as root (cogito2 ADR-0278). This page is what a
 supervisor expects of Setup. It is owned here, on the same terms as the platform protocol
 ([ADR-0010](../docs/architecture/0010-the-protocol-is-written-down-here.md)): Setup, which is cogito2's, checks itself
-against a copy. It is version `2.3`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
+against a copy. It is version `2.4`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
 and no target or option is removed or changes meaning within a major version. Its version, and the supervisor
 protocol's, are also in [`versions.json`](versions.json)
 ([ADR-0042](../docs/architecture/0042-the-contracts-versions-are-in-protocol-versions-json.md)).
@@ -29,6 +29,11 @@ supervisor then skips the read, saying Setup is too old to report the machine.
 targets `machine-configure`, `machine-update` and `machine-reboot`, which take no `--harness` and carry out the
 platform's machine work ([machines.md](machines.md#machine-work)). It is additive: a Setup before `2.3` refuses each as
 an unknown target (exit `2`), and the supervisor fails the work, saying Setup is too old for it.
+
+`2.4` ([ADR-0047](../docs/architecture/0047-a-supervisor-held-key-is-made-before-provisioning-and-read-by-the-vms-own-identity.md)) adds `install`'s `--key-source keyvault|secretsmanager`, `--key-source-uri` and
+`--key-source-identity`, for a harness whose store key its supervisor holds, and `status`'s `key_source` may name them.
+It is additive: only such a harness's `install` names them, and a Setup before `2.4` refuses them (exit `2`), which fails
+the work saying Setup is too old for it.
 
 ## The launcher
 
@@ -75,7 +80,7 @@ act on the machine, under every harness on it, and name no harness.
 | Target | Options | What it does | Time allowed |
 |---|---|---|---|
 | `status` | `--harness <id>` | Prints what the harness's gateway is (below). Changes nothing; stages nothing. | 1 minute |
-| `install` | `--harness <id>` `--bundle <path>` `[--key -]` | Installs the bundle's version for the harness. With `--key -`, connects its gateway as the harness with the key on standard input; without, keeps the connection its data folder holds. Starts the gateway. | 15 minutes |
+| `install` | `--harness <id>` `--bundle <path>` `[--key -]` `[--key-source keyvault\|secretsmanager --key-source-uri <secret> [--key-source-identity <client id>]]` | Installs the bundle's version for the harness. With `--key -`, connects its gateway as the harness with the key on standard input; without, keeps the connection its data folder holds. With `--key-source`, its gateway's store key is the secret named, read as the machine's own identity (since `2.4`). Starts the gateway. | 15 minutes |
 | `upgrade` | `--harness <id>` `--bundle <path>` | Moves the harness's installed gateway to the bundle's version, keeping its connection and data. | 15 minutes |
 | `start`, `stop`, `restart` | `--harness <id>` | The harness's gateway's service. | 1 minute |
 | `uninstall` | `--harness <id>` | Removes the harness's gateway, keeping its data folder and connection. | 15 minutes |
@@ -86,7 +91,8 @@ act on the machine, under every harness on it, and name no harness.
 | `machine-reboot` | | Prints `machine-status`'s line, then reboots the machine, exiting `0` before the reboot takes it (below). Since `2.3`. | 1 minute |
 
 Setup has other targets (`check`, which reads the machine and takes no `--harness`; `reconnect`; `windows-dev`) and
-options (`--key-source`, `--folder`) that a supervisor doesn't use; the key source is Setup's default.
+options (`--folder`) that a supervisor doesn't use. The key source is Setup's default, unless the supervisor holds the
+harness's key: then it names it (since `2.4`).
 
 Setup may assume that one target runs at a time on a machine: a supervisor runs one, whichever harness it names, and
 waits for it to end before the next.
@@ -99,6 +105,12 @@ waits for it to end before the next.
 - **`--bundle <path>`**: a harness bundle (`.tar.gz`) on the machine, downloaded by the supervisor and checked against
   the assignment's `sha256` ([work.md](work.md)). Setup verifies the bundle's signature, stages it, and runs that
   version's Setup with the target.
+- **`--key-source keyvault|secretsmanager`**, **`--key-source-uri <secret>`**, **`--key-source-identity <client id>`**
+  (since `2.4`): the harness's store key is the secret at `<secret>`, which its supervisor made and gave the machine's
+  identity access to alone (ADR-0047): `https://<vault>.vault.azure.net/secrets/harness-<id>` or
+  `https://secretsmanager.<region>.amazonaws.com/harness-<id>`. The gateway reads it as the machine's identity, the
+  managed identity `--key-source-identity` names where the machine has several, and never creates it. A supervisor
+  names them only to `install`; `upgrade` keeps the source installed.
 - **`--key -`**: a connection key is on standard input, and nothing else is: the key alone, which the supervisor fetched
   for this install ([work.md](work.md#post-supervisorsidworkharnesskey)). `--key` takes nothing but `-`: a key is never
   an argument, a file or a log line. Setup refuses (`2`) anything else.
@@ -116,7 +128,7 @@ written, nulls too:
 | Field | |
 |---|---|
 | `installed` | The gateway version installed for the harness, or `null`. |
-| `key_source` | The key source it was installed with, `systemd` or `cogito2`, or `null`. |
+| `key_source` | The key source it was installed with, `systemd` or `cogito2`, or since `2.4` `keyvault` or `secretsmanager`, or `null`. |
 | `connected` | Whether the harness's data folder holds a connection: an identity, and its data. True for a gateway uninstalled with its data kept. |
 | `active` | Whether the harness's gateway's service is active. |
 | `runtime` | The agent runtime of the version installed for the harness: `running` (its service is active), `waiting` (its path unit is active and its service not: the gateway hasn't written its configuration yet), `failed` (its service failed), `stopped` (neither is active), or `null` (the version has no runtime, or none is installed). Since `2.1`. |

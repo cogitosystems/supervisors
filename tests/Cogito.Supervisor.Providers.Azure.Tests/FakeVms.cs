@@ -38,6 +38,9 @@ internal sealed class FakeVms
 
     public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    // Whether Setup knows install's --key-source (launcher contract 2.4); a Setup before it refuses it as an unknown option.
+    public bool KnowsKeySource { get; set; } = true;
+
     // When set, status answers this on a VM from its second run there on.
     public RunResult? StatusAgain { get; set; }
 
@@ -81,6 +84,11 @@ internal sealed class FakeVms
             return this.Machine is { } machine
                 ? new RunResult(0, $"Reading the machine.\n{JsonSerializer.Serialize(machine, Snake)}", false)
                 : new RunResult(2, "error: unknown target 'machine-status'.", false);
+        }
+
+        if (!this.KnowsKeySource && arguments.Contains("--key-source"))
+        {
+            return new RunResult(2, "error: unknown option '--key-source'.", false);
         }
 
         var gateway = this.Gateway(run.Name);

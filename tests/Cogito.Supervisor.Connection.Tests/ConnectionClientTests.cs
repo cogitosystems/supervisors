@@ -68,6 +68,28 @@ public sealed class ConnectionClientTests
         await Assert.That(body).DoesNotContain("holds_one_harness");
     }
 
+    // Feature 0031 R1, ADR-0047: a kind that holds its harnesses' keys says so; one that doesn't sends nothing
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task EnrollSendsHoldsKeysOnlyWhenTheKindHoldsThem(bool holdsKeys)
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.NoContent);
+        var client = ClientOver(handler, Connector.Supervisor with { Provider = "azure", HoldsKeys = holdsKeys });
+
+        await client.EnrollAsync(NodeId, "the-token", "the-public-key", CancellationToken.None);
+
+        var body = handler.Requests.Single().Body;
+        if (holdsKeys)
+        {
+            await Assert.That(body).Contains("\"holds_keys\":true");
+        }
+        else
+        {
+            await Assert.That(body).DoesNotContain("holds_keys");
+        }
+    }
+
     // Feature 0024, ADR-0038: the store key's source and what protects the store go with enrolment, from the connector's host
     [Test]
     public async Task EnrollSendsTheKeySourceAndWhatProtectsTheStore()

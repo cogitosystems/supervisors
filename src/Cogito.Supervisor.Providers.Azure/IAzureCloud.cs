@@ -50,10 +50,28 @@ internal interface IAzureCloud
 
     // Of the actions given, those the identity's permissions on the group don't include.
     Task<IReadOnlyList<string>> MissingPermissionsAsync(IReadOnlyList<string> actions, CancellationToken ct);
+
+    // The resource id of the Key Vault of that name in the subscription, as the identity can read it (feature 0031 R5,
+    // ADR-0047); null: there is none it can read.
+    Task<string?> FindVaultAsync(string name, CancellationToken ct);
+
+    // The principal of the VM's system-assigned identity, given it one when it has none (R7).
+    Task<Guid> EnsureIdentityAsync(string name, CancellationToken ct);
+
+    // Key Vault Secrets User for the principal on the vault's secret alone, named by the three so that making it again
+    // changes nothing; then that role on that secret taken from every other principal (R8).
+    Task GrantSecretAsync(string vault, string secret, Guid principal, CancellationToken ct);
+
+    // Key Vault Secrets User on the vault's secret taken from every principal; none there, or no secret, is not an error (R10).
+    Task RevokeSecretAsync(string vault, string secret, CancellationToken ct);
+
+    // Of the actions and data actions given, those the identity's permissions on the vault don't include (R11).
+    Task<IReadOnlyList<string>> MissingVaultPermissionsAsync(string vault, IReadOnlyList<string> actions, IReadOnlyList<string> dataActions, CancellationToken ct);
 }
 
-// A VM in the group, by its name: its cogito-harness tag (null: none), region, size, architecture (x64 or arm64) and power.
-internal sealed record HarnessVm(string Name, string? HarnessTag, string Region, string Size, string Architecture, VmPower Power);
+// A VM in the group, by its name: its cogito-harness tag (null: none), region, size, architecture (x64 or arm64) and power;
+// and the principal of its system-assigned identity, null when it has none (feature 0031 R7).
+internal sealed record HarnessVm(string Name, string? HarnessTag, string Region, string Size, string Architecture, VmPower Power, Guid? PrincipalId = null);
 
 internal enum VmPower
 {
@@ -64,7 +82,8 @@ internal enum VmPower
     Other,
 }
 
-// A VM to make: its name, its harness (32 hexadecimal digits), region, size, architecture (x64 or arm64) and user data.
+// A VM to make: its name, its harness (32 hexadecimal digits), region, size, architecture (x64 or arm64) and user data. It is
+// made with a system-assigned identity, which reads nothing until a harness's key is granted it (feature 0031 R7).
 internal sealed record VmRequest(string Name, string Harness, string Region, string Size, string Architecture, string UserData);
 
 // What a run command's script did: its exit code, what it wrote (both streams), and whether it ran out of its time.

@@ -30,9 +30,39 @@ public sealed class AzurePreflightTests
         var checks = await this.Preflight(Catalogue).RunAsync(CancellationToken.None);
 
         await Assert.That(checks.Select(check => check.Name)).IsEquivalentTo(
-            [AzurePreflight.Identity, AzurePreflight.Group, AzurePreflight.Regions, AzurePreflight.Sizes], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            [AzurePreflight.Identity, AzurePreflight.Group, AzurePreflight.Regions, AzurePreflight.Sizes, AzurePreflight.Vault], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(checks.All(check => check.Status == PreflightStatus.Passed)).IsTrue();
-        await Assert.That(this.cloud.Calls.Any(call => call is nameof(IAzureCloud.CreateAsync) or nameof(IAzureCloud.EnsureNetworkAsync) or nameof(IAzureCloud.RunAsync))).IsFalse();
+        await Assert.That(this.cloud.Calls.Any(call => call is nameof(IAzureCloud.CreateAsync) or nameof(IAzureCloud.EnsureNetworkAsync) or nameof(IAzureCloud.RunAsync)
+            or nameof(IAzureCloud.GrantSecretAsync) or nameof(IAzureCloud.RevokeSecretAsync) || call.StartsWith("Keys.", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(this.cloud.VaultsFound).IsEquivalentTo([FakeHarnessKeys.VaultName]);
+    }
+
+    // Scenario: Preflight finds the vault the supervisor can't grant from (feature 0031 R11)
+    [Test]
+    public async Task AnIdentityThatCannotGrantOnTheVaultFailsTheVaultCheckNamingWhatIsMissing()
+    {
+        this.cloud.VaultMissing.AddRange(["Microsoft.Authorization/roleAssignments/write", "Microsoft.KeyVault/vaults/secrets/setSecret/action"]);
+
+        var checks = await this.Preflight(Catalogue).RunAsync(CancellationToken.None);
+
+        var vault = checks.Single(check => check.Name == AzurePreflight.Vault);
+        await Assert.That(vault.Status).IsEqualTo(PreflightStatus.Failed);
+        await Assert.That(vault.Message).Contains("Microsoft.Authorization/roleAssignments/write, Microsoft.KeyVault/vaults/secrets/setSecret/action");
+        await Assert.That(vault.Message).Contains("vault.bicep");
+        await Assert.That(checks.Where(check => check.Name != AzurePreflight.Vault).All(check => check.Status == PreflightStatus.Passed)).IsTrue();
+    }
+
+    [Test]
+    public async Task AVaultTheIdentityCannotFindFailsTheVaultCheckAndAsksNoMore()
+    {
+        this.cloud.VaultId = null;
+
+        var vault = (await this.Preflight(Catalogue).RunAsync(CancellationToken.None)).Single(check => check.Name == AzurePreflight.Vault);
+
+        await Assert.That(vault.Status).IsEqualTo(PreflightStatus.Failed);
+        await Assert.That(vault.Message).Contains($"The vault {FakeHarnessKeys.VaultName} (StoreUri) is not one of subscription");
+        await Assert.That(vault.Message).Contains("Reader");
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAzureCloud.MissingVaultPermissionsAsync));
     }
 
     // Scenario: Preflight reports what the identity can't do
@@ -113,5 +143,6 @@ public sealed class AzurePreflightTests
         await Assert.That(regions.Message).Contains("within 10 seconds");
     }
 
-    private AzurePreflight Preflight(CatalogueOptions catalogue) => new(this.cloud, Options, catalogue, new AzureSizes(this.cloud, this.time), this.time);
+    private AzurePreflight Preflight(CatalogueOptions catalogue) =>
+        new(this.cloud, Options, catalogue, new AzureSizes(this.cloud, this.time), new FakeHarnessKeys(this.cloud), this.time);
 }

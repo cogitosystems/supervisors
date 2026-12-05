@@ -11,7 +11,7 @@
       "type": ["string", "null"]
     },
     "key_source": {
-      "description": "The key source the gateway was installed with, systemd or cogito2; null when none is installed.",
+      "description": "The key source the gateway was installed with: systemd or cogito2, or since launcher 2.4 keyvault or secretsmanager; null when none is installed.",
       "type": ["string", "null"]
     },
     "connected": {

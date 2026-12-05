@@ -35,6 +35,7 @@ Body: [`enroll-request`](schemas/enroll-request.schema.json). Not signed: the to
 | `machine_bound` | Whether the kind is bound to its machine (below). Optional. |
 | `build` | The build digest ([below](#the-build-build)). Optional; added in `1.1`. |
 | `key_source`, `key_protection` | The store key's source and what protects the store ([below](#the-stores-protection-key_source-and-key_protection)). Optional; added in `1.4`. |
+| `holds_keys` | `true` when the supervisor holds its harnesses' store keys when their owners choose (below). Optional; added in `1.7`. |
 
 A supervisor enrols when the platform says it isn't enrolled: at its first heartbeat (`409`), and when asking for its
 store key (`409`, [store-key.md](store-key.md)). Enrolling with the key already enrolled is harmless; enrolling a new key
@@ -76,7 +77,20 @@ ignores it from an older one.
 Until the platform adopts the field (cogitosystems/cogito2#262) it ignores it, as a reader ignores what it doesn't know,
 and the names decide.
 
-## `POST /supervisors/{id}/heartbeat`
+### Holding harnesses' keys: `holds_keys`
+
+Since `1.7` ([ADR-0047](../docs/architecture/0047-a-supervisor-held-key-is-made-before-provisioning-and-read-by-the-vms-own-identity.md)), a supervisor that can hold its harnesses' store keys sends `holds_keys: true`: given
+an assignment whose `custody` is `supervisor` ([work.md](work.md)), it makes the harness's key in a vault of its own,
+gives the harness's machine access to it alone, and names it to Setup's `install` (launcher `2.4`). Its registration
+says so (`ProviderRegistration.HoldsKeys`): `azure` sends it, `local` doesn't. A supervisor that doesn't hold keys
+leaves it out.
+
+The platform adopts it with the kind and `machine_bound`, from an environment's first supervisor, and offers a harness's
+owner `supervisor` custody only where the environment holds keys (cogito2 ADR-0543). A later supervisor of the
+environment reporting otherwise has its catalogue refused `urn:cogito2:supervisor:kind`, its `detail` naming
+`holds_keys`. A platform before `1.7` ignores it.
+
+## `POST /supervisors/<built-in function id>/heartbeat`
 
 Body: [`signed-beat`](schemas/signed-beat.schema.json), signed in the body ([signing.md](signing.md)).
 

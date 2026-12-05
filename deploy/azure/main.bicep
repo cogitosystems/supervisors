@@ -21,10 +21,13 @@ param connectionKey string
 @description('The supervisor\'s settings: Azure:Subscription, Azure:ResourceGroup and the environments it declares.')
 param settings string = loadTextContent('appsettings.json')
 
-@description('A name for the supervisor\'s resources.')
+@description('The supervisor\'s name: its resources\' and, as StoreName, what its entries in the vault begin with. Unique among the supervisors sharing the vault: 2 to 20 lower-case letters, digits and single hyphens, not harness.')
 @minLength(2)
 @maxLength(20)
-param name string = 'supervisor'
+param name string
+
+@description('The resource id of the Key Vault, in this subscription, the organization\'s supervisors share (ADR-0046): an earlier deployment\'s vaultId output. Empty: one is made here.')
+param vault string = ''
 
 @description('Where the supervisor\'s own resources go. Its harnesses go where the settings\' environments say.')
 param location string = resourceGroup().location
@@ -32,11 +35,11 @@ param location string = resourceGroup().location
 @description('The image to run; a fork publishes its own (ADR-0025).')
 param image string = 'ghcr.io/cogitosystems/supervisor-azure'
 
-// Key Vault Secrets Officer, a built-in role
-var secretsOfficer = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7')
-
-// a vault's name is global: 3 to 24 letters, digits and hyphens
-var vaultName = 'sv-${uniqueString(resourceGroup().id, name)}'
+// a vault named, or one made here: a vault's name is global, 3 to 24 letters, digits and hyphens
+var makesVault = empty(vault)
+var vaultName = makesVault ? 'sv-${uniqueString(resourceGroup().id, name)}' : last(split(vault, '/'))
+var vaultGroup = makesVault ? resourceGroup().name : split(vault, '/')[4]
+var vaultUri = 'https://${vaultName}${az.environment().suffixes.keyvaultDns}/'
 
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: name
@@ -51,8 +54,8 @@ module harnesses 'harness-group.bicep' = {
   }
 }
 
-// the supervisor's store: its identity key and connection, a secret each (ADR-0035)
-resource vault 'Microsoft.KeyVault/vaults@2023-07-01' = {
+// the store of the organization's supervisors, and their harnesses' keys (ADR-0035, ADR-0046), when none is named
+resource madeVault 'Microsoft.KeyVault/vaults@2023-07-01' = if (makesVault) {
   name: vaultName
   location: location
   properties: {
@@ -67,13 +70,16 @@ resource vault 'Microsoft.KeyVault/vaults@2023-07-01' = {
   }
 }
 
-resource keeps 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(vault.id, identity.id, secretsOfficer)
-  scope: vault
-  properties: {
+// its roles on the vault, where the vault is (ADR-0047)
+module keeps 'vault.bicep' = {
+  name: '${name}-vault'
+  scope: resourceGroup(vaultGroup)
+  dependsOn: [
+    madeVault
+  ]
+  params: {
+    vaultName: vaultName
     principalId: identity.properties.principalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: secretsOfficer
   }
 }
 
@@ -143,7 +149,12 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
             }
             {
               name: 'StoreUri'
-              value: vault.properties.vaultUri
+              value: vaultUri
+            }
+            {
+              // its entries in the shared vault begin <name>- (ADR-0046)
+              name: 'StoreName'
+              value: name
             }
             {
               // DefaultAzureCredential's managed identity: this one, not a system-assigned one
@@ -180,8 +191,11 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
   }
 }
 
-@description('The supervisor\'s vault: its store.')
-output vault string = vault.properties.vaultUri
+@description('The vault: its store and its harnesses\' keys.')
+output vault string = vaultUri
+
+@description('The vault\'s resource id: give it as vault to the organization\'s next supervisor.')
+output vaultId string = resourceId(subscription().subscriptionId, vaultGroup, 'Microsoft.KeyVault/vaults', vaultName)
 
 @description('The supervisor\'s identity, which acts in the harnesses\' group.')
 output principalId string = identity.properties.principalId

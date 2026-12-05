@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.6
+# The supervisor protocol, version 1.7
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -68,7 +68,12 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.6`.** Nothing in a request names a version. `1.6` added machine work: `machines` in
+- **This document is version `1.7`.** Nothing in a request names a version. `1.7` added who holds a harness's
+  store key: the optional `holds_keys` at enrolment, sent by a supervisor that can hold its harnesses' keys
+  ([enrolment-and-presence.md](enrolment-and-presence.md#holding-harnesses-keys-holds_keys)), and `custody` on an
+  assignment, `cogito2` or `supervisor` ([work.md](work.md)), with the launcher's `2.4`
+  ([ADR-0047](../docs/architecture/0047-a-supervisor-held-key-is-made-before-provisioning-and-read-by-the-vms-own-identity.md)); a platform before `1.7` ignores `holds_keys` and sends no `custody`, which a supervisor reads as
+  `cogito2`. `1.6` added machine work: `machines` in
   `GET work`'s answer, each a machine's `configure`, `update` or `reboot`, and the route
   `POST /supervisors/{id}/machines/work/report`, signed for `cogito2-machine-work-report`
   ([machines.md](machines.md#machine-work),
