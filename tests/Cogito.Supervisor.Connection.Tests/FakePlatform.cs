@@ -127,6 +127,25 @@ public sealed class FakePlatform : HttpMessageHandler
     /// <summary>What a machine report is answered with instead of <c>204</c>, while it answers one.</summary>
     public Func<HttpResponseMessage?>? MachineReportRefusal { get; set; }
 
+    /// <summary>The node's live machine work, by machine (<c>environment:&lt;key&gt;</c>, <c>harness:&lt;id&gt;</c>): what <c>/work</c> answers as <c>machines</c>.</summary>
+    public ConcurrentDictionary<string, FakeMachineAssignment> MachineAssignments { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Every machine work report taken or refused, in order, as its JSON (feature 0029).</summary>
+    public ConcurrentQueue<JsonElement> MachineWorkReports { get; } = new();
+
+    /// <summary>What a machine work report is answered with instead, when set: given the report.</summary>
+    public Func<JsonElement, HttpResponseMessage?>? MachineWorkRefusal { get; set; }
+
+    /// <summary>Gives the node machine work: it is answered by <c>/work</c>'s <c>machines</c>, and every open stream says <c>work</c>.</summary>
+    public void AssignMachine(FakeMachineAssignment assignment)
+    {
+        this.MachineAssignments[assignment.Key] = assignment;
+        foreach (var stream in this.streams)
+        {
+            stream.Write("work");
+        }
+    }
+
     /// <summary>Asks the node to check itself, as an owner's <em>Check now</em> does: every open stream says <c>preflight</c>.</summary>
     public void AskForPreflight()
     {
@@ -216,6 +235,12 @@ public sealed class FakePlatform : HttpMessageHandler
 
         if (parts.Length == 5)
         {
+            // a supervisor reports on its machine work (feature 0029, ADR-0044)
+            if (parts[2] == "machines" && parts[3] == "work" && parts[4] == "report")
+            {
+                return Signed(request, Purposes.MachineWorkReport) ? this.ReportMachineWork(body) : new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+
             return parts[2] == "work" && Signed(request, parts[4] == "key" ? Purposes.ConnectionKey : Purposes.WorkReport)
                 ? parts[4] switch
                 {
@@ -261,7 +286,47 @@ public sealed class FakePlatform : HttpMessageHandler
             target = new { generation = assignment.Generation, run = assignment.Run },
         });
 
-        return Json(new { assignments });
+        var machines = this.MachineAssignments.Values.Select(assignment => new
+        {
+            environment = assignment.Environment,
+            harness = assignment.Harness,
+            epoch = assignment.Epoch,
+            expires_at = DateTimeOffset.UtcNow.AddMinutes(5),
+            action = assignment.Action,
+            maintenance = assignment.Maintenance,
+        });
+
+        return Json(new { assignments, machines });
+    }
+
+    private HttpResponseMessage ReportMachineWork(byte[] body)
+    {
+        using var report = JsonDocument.Parse(body);
+        var root = report.RootElement.Clone();
+        this.MachineWorkReports.Enqueue(root);
+
+        if (this.MachineWorkRefusal?.Invoke(root) is { } refusal)
+        {
+            return refusal;
+        }
+
+        var key = root.TryGetProperty("harness", out var harness) ? $"harness:{harness.GetString()}" : $"environment:{root.GetProperty("environment").GetString()}";
+        if (!this.MachineAssignments.TryGetValue(key, out var assignment))
+        {
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+
+        if (assignment.Epoch != root.GetProperty("epoch").GetInt32())
+        {
+            return Problem(HttpStatusCode.Conflict, ConnectionClient.AssignmentLostProblemType);
+        }
+
+        if (root.TryGetProperty("outcome", out _))
+        {
+            this.MachineAssignments.TryRemove(key, out _);
+        }
+
+        return new HttpResponseMessage(HttpStatusCode.NoContent);
     }
 
     private HttpResponseMessage ReportPreflight(byte[] body)
@@ -465,6 +530,12 @@ public sealed record FakeAssignment(
     int Generation = 1,
     string Run = "running",
     string? Version = null);
+
+/// <summary>A piece of a supervisor's machine work, as the fake platform holds it: exactly one of its environment and harness.</summary>
+public sealed record FakeMachineAssignment(string? Environment, string? Harness, int Epoch, string Action, string? Maintenance = "managed")
+{
+    public string Key => this.Harness is { } harness ? $"harness:{harness}" : $"environment:{this.Environment}";
+}
 
 /// <summary>A Server-Sent Events response body the test writes events to as it goes, and ends.</summary>
 public sealed class EventStreamContent : HttpContent

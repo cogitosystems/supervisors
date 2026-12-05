@@ -10,13 +10,17 @@ using Microsoft.AspNetCore.Http;
 
 namespace Cogito.Supervisor.EndToEnd.StandIn;
 
-/// <summary>The supervisor's routes beyond enrolment and presence: its work (work.md), its catalogue, its preflight and its machines (machines.md).</summary>
+/// <summary>
+/// The supervisor's routes beyond enrolment and presence: its work (work.md), its catalogue, its preflight, and its
+/// machines and their work (machines.md).
+/// </summary>
 public sealed partial class StandInPlatform
 {
     /// <summary>The environment and size every assignment is placed on: the variant's one environment, and its one size.</summary>
     public const string Environment = "echo";
 
     private readonly ConcurrentDictionary<string, StandInAssignment> assignments = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, StandInMachineWork> machineWork = new(StringComparer.Ordinal);
     private int epochs;
 
     private Answer? EnrolmentRefusal { get; set; }
@@ -48,6 +52,22 @@ public sealed partial class StandInPlatform
         return assignment;
     }
 
+    /// <summary>
+    /// Gives its supervisor machine work on its environment's machine (the variant's one environment), at a new epoch,
+    /// replacing any live work on it, and says <c>work</c> on its stream (machines.md).
+    /// </summary>
+    public StandInMachineWork AssignMachine(string action, string maintenance = "managed")
+    {
+        var work = new StandInMachineWork(Environment, Interlocked.Increment(ref this.epochs), action, maintenance);
+        this.machineWork[work.Environment] = work;
+        this.Supervisor.Raise(EventNames.Work);
+        return work;
+    }
+
+    /// <summary>The supervisor's reports on its machine work, in order.</summary>
+    public IReadOnlyList<JsonElement> MachineWorkReports() =>
+        [.. this.received.Where(seen => seen.Route == "machines/work/report" && seen.Body is not null).Select(seen => seen.Body!.Value)];
+
     private Answer SupervisorRoute(StandInNode node, string route, string? harness, HttpRequest request, byte[] body) =>
         route switch
         {
@@ -68,6 +88,9 @@ public sealed partial class StandInPlatform
             "machines/report" => this.Verified(node, route, Purposes.MachineReport, request, body)
                 ?? this.Checked(node, route, "machine-report", body)
                 ?? new Answer(HttpStatusCode.NoContent),
+            "machines/work/report" => this.Verified(node, route, Purposes.MachineWorkReport, request, body)
+                ?? this.Checked(node, route, "machine-work-report", body)
+                ?? this.ReportMachineWork(body),
             _ => new Answer(HttpStatusCode.NotFound),
         };
 
@@ -94,7 +117,46 @@ public sealed partial class StandInPlatform
             });
         }
 
-        return new Answer(HttpStatusCode.OK, Own("work-assignments", new JsonObject { ["assignments"] = assignments }));
+        var machines = new JsonArray();
+        foreach (var work in this.machineWork.Values.OrderBy(work => work.Epoch))
+        {
+            machines.Add(new JsonObject
+            {
+                ["environment"] = work.Environment,
+                ["epoch"] = work.Epoch,
+                ["expires_at"] = DateTimeOffset.UtcNow.AddMinutes(10).ToString("O"),
+                ["action"] = work.Action,
+                ["maintenance"] = work.Maintenance,
+            });
+        }
+
+        return new Answer(HttpStatusCode.OK, Own("work-assignments", new JsonObject { ["assignments"] = assignments, ["machines"] = machines }));
+    }
+
+    // a report on machine work is answered as a harness's is (machines.md)
+    private Answer ReportMachineWork(byte[] body)
+    {
+        using var report = JsonDocument.Parse(body);
+        if (!report.RootElement.TryGetProperty("environment", out var environment)
+            || this.machineWork.GetValueOrDefault(environment.GetString() ?? string.Empty) is not { } work)
+        {
+            return new Answer(HttpStatusCode.NotFound);
+        }
+
+        if (work.Epoch != report.RootElement.GetProperty("epoch").GetInt32())
+        {
+            return new Answer(
+                HttpStatusCode.Conflict,
+                Problem(HttpStatusCode.Conflict, ConnectionClient.AssignmentLostProblemType, $"Machine {work.Environment} has work at epoch {work.Epoch} now."),
+                Problem: true);
+        }
+
+        if (report.RootElement.TryGetProperty("outcome", out var outcome) && outcome.ValueKind == JsonValueKind.String)
+        {
+            this.machineWork.TryRemove(new KeyValuePair<string, StandInMachineWork>(work.Environment, work));
+        }
+
+        return new Answer(HttpStatusCode.NoContent);
     }
 
     private Answer Report(string harness, byte[] body)

@@ -30,6 +30,28 @@ internal sealed class FakeWork(WorkAssignment assignment) : IWorkReporter
     }
 }
 
+// A reporter that records the phases a provider reports of a piece of machine work (feature 0029).
+internal sealed class FakeMachineWork(MachineAssignment assignment) : IMachineWorkReporter
+{
+    public MachineAssignment Assignment => assignment;
+
+    public List<(string Phase, string? Message)> Reports { get; } = [];
+
+    // A machine's work, as the platform gives it: by default, the harness's of Assignments.
+    public static MachineAssignment Of(string action, string? harness = "", string? environment = null, string? maintenance = "managed") =>
+        new(environment, harness == string.Empty ? Assignments.Harness : harness, 1, DateTimeOffset.UtcNow.AddMinutes(5), action, maintenance);
+
+    public Task ReportAsync(string phase, string? message = null, CancellationToken cancellationToken = default)
+    {
+        lock (this.Reports)
+        {
+            this.Reports.Add((phase, message));
+        }
+
+        return Task.CompletedTask;
+    }
+}
+
 // A logger that keeps each line, "Level: message".
 internal sealed class ListLogger : ILogger, ILoggerFactory
 {

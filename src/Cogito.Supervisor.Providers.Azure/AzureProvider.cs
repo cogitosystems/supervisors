@@ -9,7 +9,9 @@ namespace Cogito.Supervisor.Providers.Azure;
 // power, and Setup's status decides the rest (SetupActions, unchanged), so each is safe to repeat, by this supervisor or
 // another of the environment. Actions for different harnesses run at once; on one harness's VM, one action or read at a
 // time. Each VM is a machine to report (feature 0029, ADR-0043): read with Setup's machine-status through Run Command when
-// it runs, under the same lock its harness's actions take, and not read when it doesn't (a stopped harness's).
+// it runs, under the same lock its harness's actions take, and not read when it doesn't (a stopped harness's). Its machine
+// work (ADR-0044) takes that lock too: configure and update are Setup's targets through Run Command on a running VM, and a
+// reboot is Azure's own restart of the VM, after which its agent is waited for so that the machine can be read again.
 internal sealed class AzureProvider(
     IAzureCloud cloud,
     ProviderContext context,
@@ -96,6 +98,61 @@ internal sealed class AzureProvider(
             }
 
             return await this.Actions(vm).MachineStatusAsync(cancellationToken);
+        }, cancellationToken);
+    }
+
+    // ADR-0044: configure, Setup's machine-configure on the harness's running VM, under its lock.
+    public Task ConfigureAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+        this.WorkAsync(work, (vm, ct) => this.Actions(vm).MachineConfigureAsync(work, ct), cancellationToken);
+
+    // ADR-0044: update, Setup's machine-update on the harness's running VM, under its lock.
+    public Task UpdateAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+        this.WorkAsync(work, (vm, ct) => this.Actions(vm).MachineUpdateAsync(work, ct), cancellationToken);
+
+    // ADR-0044: reboot, Azure's restart of the harness's running VM, which ends when it runs again; then its agent, waited
+    // for, so that the machine can be read. Setup's machine-reboot isn't used: a Run Command cut off by its own reboot
+    // couldn't be told from one that failed. An agent not back within its time is logged, and the platform fails a reboot
+    // that doesn't come back.
+    public Task RebootAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+        this.WorkAsync(
+            work,
+            async (vm, ct) =>
+            {
+                await work.ReportAsync(MachinePhases.Rebooting, $"Restarting {vm.Name} through Azure.", ct);
+                await cloud.RestartAsync(vm.Name, ct);
+                logger.LogInformation("Restarted {Vm} for harness {Harness}: {Size} in {Region}.", vm.Name, vm.HarnessTag, vm.Size, vm.Region);
+                if (!await this.AgentAsync(vm, ct))
+                {
+                    logger.LogWarning("{Vm}'s VM agent did not report ready within {Minutes} minutes of its restart: its machine is read at its next read.", vm.Name, AgentTimeout.TotalMinutes);
+                }
+            },
+            cancellationToken);
+
+    // Machine work on a harness's VM, under its lock: the work names the harness, whose VM must be there and running, its
+    // agent ready. A stopped harness's VM is deallocated, and isn't started for its machine's sake (ADR-0036, ADR-0043).
+    private async Task WorkAsync(IMachineWorkReporter work, Func<HarnessVm, CancellationToken, Task> act, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        if (Machine.Of(work.Assignment).Harness is not { } harness || !Guid.TryParseExact(harness, "N", out _))
+        {
+            throw new WorkFailedException($"This supervisor's machines are its harnesses' VMs, not {work.Assignment.Named}'s: nothing was run.");
+        }
+
+        await this.HoldingAsync(harness, async () =>
+        {
+            var vm = await this.FindAsync(harness, cancellationToken) ?? throw None(harness);
+            if (vm.Power is not (VmPower.Running or VmPower.Starting))
+            {
+                throw new WorkFailedException($"{vm.Name} is {vm.Power.ToString().ToLowerInvariant()}: its harness is stopped, and its machine is worked on when it runs again.");
+            }
+
+            if (!await this.AgentAsync(vm, cancellationToken))
+            {
+                throw new WorkFailedException($"{vm.Name}'s VM agent did not report ready within {AgentTimeout.TotalMinutes:0} minutes.");
+            }
+
+            await act(vm, cancellationToken);
+            return 0;
         }, cancellationToken);
     }
 
@@ -308,15 +365,9 @@ internal sealed class AzureProvider(
     // action goes on.
     private async Task ReadyAsync(IWorkReporter work, HarnessVm vm, SetupActions actions, CancellationToken cancellationToken)
     {
-        var waited = this.time.GetTimestamp();
-        while (!await cloud.AgentReadyAsync(vm.Name, cancellationToken))
+        if (!await this.AgentAsync(vm, cancellationToken))
         {
-            if (this.time.GetElapsedTime(waited) >= AgentTimeout)
-            {
-                throw new WorkFailedException($"{vm.Name}'s VM agent did not report ready within {AgentTimeout.TotalMinutes:0} minutes.");
-            }
-
-            await Task.Delay(AgentPoll, this.time, cancellationToken);
+            throw new WorkFailedException($"{vm.Name}'s VM agent did not report ready within {AgentTimeout.TotalMinutes:0} minutes.");
         }
 
         var bootstrap = await cloud.RunAsync(vm.Name, ReadyScript, new Dictionary<string, string>(), new Dictionary<string, string>(), BootstrapTimeout, cancellationToken);
@@ -342,6 +393,23 @@ internal sealed class AzureProvider(
         logger.LogWarning("{Vm}'s bootstrap failed ({Said}) and it holds nothing of harness {Harness}: deleting it.", vm.Name, said, harness);
         await this.DeleteAsync(vm, cancellationToken);
         throw new WorkFailedException($"{vm.Name}'s bootstrap failed ({said}), so it was deleted: the next attempt makes it again.");
+    }
+
+    // R7: whether the VM's agent reports ready within its time, asked every AgentPoll.
+    private async Task<bool> AgentAsync(HarnessVm vm, CancellationToken cancellationToken)
+    {
+        var waited = this.time.GetTimestamp();
+        while (!await cloud.AgentReadyAsync(vm.Name, cancellationToken))
+        {
+            if (this.time.GetElapsedTime(waited) >= AgentTimeout)
+            {
+                return false;
+            }
+
+            await Task.Delay(AgentPoll, this.time, cancellationToken);
+        }
+
+        return true;
     }
 
     // What Setup holds of the harness, or none when there is no launcher to ask (a bootstrap that placed none).

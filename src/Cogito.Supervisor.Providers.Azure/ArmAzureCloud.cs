@@ -258,6 +258,14 @@ internal sealed class ArmAzureCloud : IAzureCloud
             return 0;
         });
 
+    // Feature 0029, ADR-0044: a machine's reboot, Azure's own restart, which completes when the VM runs again.
+    public Task RestartAsync(string name, CancellationToken ct) =>
+        AskAsync($"restart {name}", async () =>
+        {
+            await (await this.VmAsync(name, ct)).RestartAsync(WaitUntil.Completed, ct);
+            return 0;
+        });
+
     // R12: its disk, NIC and address go with it (deleteOption Delete, R5).
     public Task DeleteAsync(string name, CancellationToken ct) =>
         AskAsync($"delete {name}", async () =>

@@ -65,8 +65,11 @@ public sealed partial class ConnectionClient
     /// <summary>The problem type of the <c>409</c> that says an assignment is lost.</summary>
     public const string AssignmentLostProblemType = "urn:cogito2:supervisor:assignment-lost";
 
-    /// <summary>The supervisor's live assignments, or <see langword="null"/> when the platform would not say.</summary>
-    public async Task<IReadOnlyList<WorkAssignment>?> GetWorkAsync(string nodeId, CancellationToken cancellationToken)
+    /// <summary>
+    /// The supervisor's live assignments and machine work, each list empty when the platform sent none (a platform before
+    /// protocol <c>1.6</c> sends no <c>machines</c>), or <see langword="null"/> when the platform would not say.
+    /// </summary>
+    public async Task<WorkAssignments?> GetWorkAsync(string nodeId, CancellationToken cancellationToken)
     {
         using var response = await this.SendSignedAsync(
             HttpMethod.Get, $"{this.segment}/{nodeId}/work", Purposes.Work, null, HttpCompletionOption.ResponseContentRead, cancellationToken);
@@ -79,7 +82,7 @@ public sealed partial class ConnectionClient
         try
         {
             var work = await response.Content.ReadFromJsonAsync(ConnectionJsonContext.Default.WorkAssignments, cancellationToken);
-            return work?.Assignments ?? [];
+            return new WorkAssignments(work?.Assignments ?? [], work?.Machines ?? []);
         }
         catch (JsonException)
         {

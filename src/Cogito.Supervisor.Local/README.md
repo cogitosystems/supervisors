@@ -432,11 +432,34 @@ machine ends. Each read is logged:
 Machine environment default: ubuntu 24.04, 12 pending (3 security), no reboot needed.
 ```
 
-A read never runs beside an action on the same machine: on `local` it waits for the action under way, and none starts
-until it ends. A machine that can't be read now (a stopped harness's deallocated VM), or whose Setup refuses
+A read never runs beside an action or machine work on the same machine: on `local` it waits for the one under way, and
+none starts until it ends. A machine that can't be read now (a stopped harness's deallocated VM), or whose Setup refuses
 `machine-status` (one older than launcher contract `2.2`, which is too old to report the machine, or a machine with
 neither `apt` nor `dnf`), is logged and not reported, and is read again at its next read. A platform that doesn't know
 the route answers `404`, which is logged as a warning; the machine is reported again at its next read.
+
+### Its machines' work
+
+The platform keeps each machine up to date at the level its environment's owner chose, and gives the supervisor
+**machine work** to do it, read with its harnesses' assignments (`GET work`'s `machines`, protocol `1.6`,
+[machines.md](../../protocol/machines.md#machine-work), [ADR-0044](../../docs/architecture/0044-machine-work-is-carried-out-through-the-machine-provider.md)).
+The supervisor carries out each piece with Setup's machine targets ([launcher contract `2.3`](../../protocol/launcher.md#the-machines-work)),
+under the same one-at-a-time as its actions, and reports it, `POST /supervisors/{id}/machines/work/report` (signed for
+`cogito2-machine-work-report`):
+
+- **`configure`** runs `machine-configure --maintenance off|security|managed`, which writes Setup's own files for the
+  level; then the machine is read and reported, with the level as its `maintenance`, and the work ends `done`.
+- **`update`** runs `machine-update`, which installs the pending updates with every harness left running; then the
+  machine is read and reported, and the work ends `done`. An update that would leave a dependency below what an
+  installed version needs fails, with Setup's line naming the package.
+- **`reboot`** reports `rebooting` and reboots the machine; no `done` follows, since the platform ends the work once the
+  machine reports a later boot and its harnesses beat again. On `local`, `machine-reboot` reboots the machine the
+  supervisor runs on, which goes down with it and reports the machine when it starts again; it remembers the reboot in
+  its data folder (`machine-reboot`), so that the same work, still live then, isn't run again. On `azure`, the VM is
+  restarted through Azure, and the machine read and reported once its agent is back.
+
+A Setup older than launcher contract `2.3` refuses each target as unknown, and the work fails, saying Setup is too old
+for it. A provider without machines (`process`) fails each piece at once, saying so.
 
 ## Its catalogue: the environments and sizes it deploys into
 

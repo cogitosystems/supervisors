@@ -21,8 +21,8 @@ public sealed class SchemaTests
     private static readonly string[] Bodies =
     [
         "catalogue", "connection-key-request", "enroll-request", "gateway-status", "machine-report", "machine-status",
-        "preflight-report", "problem", "release-request", "release-response", "signed-beat", "work-assignments",
-        "work-report",
+        "machine-work-report", "preflight-report", "problem", "release-request", "release-response", "signed-beat",
+        "work-assignments", "work-report",
     ];
 
     public static IEnumerable<string> SchemaNames() => Protocol.SchemaNames();
@@ -190,6 +190,30 @@ public sealed class SchemaTests
         await Assert.That(Protocol.Errors("work-report", platform.Body)).IsEmpty();
     }
 
+    // Feature 0029, R7: the machine work report as the machine work reporter builds it, naming its machine either way
+    [Test]
+    [Arguments("default", null, MachinePhases.Running, "Updating the machine's packages.", null)]
+    [Arguments(null, Harness, MachinePhases.Rebooting, "Restarting harness-a1b2 through Azure.", null)]
+    [Arguments("default", null, MachinePhases.Done, null, "done")]
+    [Arguments(null, Harness, MachinePhases.Failed, "Setup refused machine-update (error: podman 4.9.3 is below 5.0.)", "failed")]
+    public async Task AMachineWorkReportIsValid(string? environment, string? harness, string phase, string? message, string? outcome)
+    {
+        var platform = new Capturing();
+
+        await platform.Client(LocalRegistration.Instance.Connector).ReportMachineWorkAsync(
+            NodeId, new MachineWorkReport(environment, harness, 2, phase, message, outcome), CancellationToken.None);
+
+        await Assert.That(platform.Requests.Single().Path).IsEqualTo($"/supervisors/{NodeId}/machines/work/report");
+        await Assert.That(Protocol.Errors("machine-work-report", platform.Body)).IsEmpty();
+    }
+
+    [Test]
+    public async Task AMachineWorkReportNamingBothMachinesOrNeitherIsInvalid()
+    {
+        await Assert.That(Protocol.Errors("machine-work-report", """{"environment":"default","harness":"a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d","epoch":2,"phase":"running"}""")).IsNotEmpty();
+        await Assert.That(Protocol.Errors("machine-work-report", """{"epoch":2,"phase":"running"}""")).IsNotEmpty();
+    }
+
     [Test]
     public async Task ThePreflightReportIsValid()
     {
@@ -231,12 +255,20 @@ public sealed class SchemaTests
         var assignments = await platform.Client(LocalRegistration.Instance.Connector).GetWorkAsync(NodeId, CancellationToken.None);
 
         await Assert.That(Protocol.Errors("work-assignments", json)).IsEmpty();
-        var assignment = assignments!.Single();
+        var assignment = assignments!.Assignments!.Single();
         await Assert.That(assignment.Harness).IsEqualTo(Harness);
         await Assert.That(assignment.Epoch).IsEqualTo(3);
         await Assert.That(assignment.Action).IsEqualTo(WorkAssignment.Deploy);
         await Assert.That(assignment.Target!.Run).IsEqualTo("running");
         await Assert.That(assignment.Bundles!.Single().Rid).IsEqualTo("linux-x64");
+
+        // and its machine work (feature 0029, R7)
+        var machine = assignments.Machines!.Single();
+        await Assert.That(machine.Environment).IsEqualTo("default");
+        await Assert.That(machine.Harness).IsNull();
+        await Assert.That(machine.Epoch).IsEqualTo(2);
+        await Assert.That(machine.Action).IsEqualTo(MachineAssignment.Update);
+        await Assert.That(machine.Maintenance).IsEqualTo("managed");
     }
 
     [Test]

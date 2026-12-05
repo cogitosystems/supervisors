@@ -11,7 +11,9 @@ namespace Cogito.Supervisor.Host.Tests.Work;
 /// <summary>
 /// The supervisor's work loop (R12, ADR-0300, ADR-0305) against a fake platform: it reads its work on <c>ready</c> and
 /// <c>work</c>, carries out each assignment through its provider, and reports how it ended; a lost assignment is acted
-/// on no further.
+/// on no further. It takes machine work beside it (feature 0029, R9 to R11, ADR-0044): each action, its machine read and
+/// reported before it ends, a reboot that sends no done, a failure, a provider without machines, a lost assignment and a
+/// newer epoch.
 /// </summary>
 public sealed class WorkServiceTests : IAsyncDisposable
 {
@@ -198,6 +200,223 @@ public sealed class WorkServiceTests : IAsyncDisposable
         await Assert.That(provider.Actions).IsEquivalentTo([(WorkAssignment.Deploy, harness)]);
     }
 
+    // Scenario: Configure
+    [Test]
+    public async Task ConfigureReportsRunningReadsTheMachineAndEndsDone()
+    {
+        var machines = new MachineReadSignal();
+        var reads = this.ServeReads(machines);
+        var provider = new RecordingMachines();
+        await this.StartAsync(provider, machines: machines);
+
+        this.platform.AssignMachine(new FakeMachineAssignment("default", null, 1, MachineAssignment.Configure, "security"));
+
+        var end = await this.EndOfMachineAsync("environment:default");
+        await Assert.That(provider.Work).IsEquivalentTo([(MachineAssignment.Configure, "environment:default", 1, "security")]);
+        await Assert.That(end.GetProperty("environment").GetString()).IsEqualTo("default");
+        await Assert.That(end.TryGetProperty("harness", out _)).IsFalse();
+        await Assert.That(end.GetProperty("phase").GetString()).IsEqualTo(MachinePhases.Done);
+        await Assert.That(end.GetProperty("outcome").GetString()).IsEqualTo("done");
+        await Assert.That(end.GetProperty("epoch").GetInt32()).IsEqualTo(1);
+
+        // running first; then the machine read and reported, while only running had been reported; then done
+        var phases = this.platform.MachineWorkReports.Select(report => report.GetProperty("phase").GetString()!).ToList();
+        await Assert.That(phases).IsEquivalentTo([MachinePhases.Running, MachinePhases.Done], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(reads.Machines).IsEquivalentTo([(Machine.OfEnvironment("default"), 1)]);
+    }
+
+    // Scenario: Update
+    [Test]
+    public async Task UpdateOfAHarnesssMachineEndsDone()
+    {
+        var machines = new MachineReadSignal();
+        var reads = this.ServeReads(machines);
+        var provider = new RecordingMachines();
+        await this.StartAsync(provider, machines: machines);
+        var harness = Guid.NewGuid().ToString("N");
+
+        this.platform.AssignMachine(new FakeMachineAssignment(null, harness, 2, MachineAssignment.Update));
+
+        var end = await this.EndOfMachineAsync($"harness:{harness}");
+        await Assert.That(provider.Work).IsEquivalentTo([(MachineAssignment.Update, $"harness:{harness}", 2, "managed")]);
+        await Assert.That(end.GetProperty("harness").GetString()).IsEqualTo(harness);
+        await Assert.That(end.GetProperty("outcome").GetString()).IsEqualTo("done");
+        await Assert.That(reads.Machines).IsEquivalentTo([(Machine.OfHarness(harness), 1)]);
+    }
+
+    // Scenario: An update below a dependency's minimum
+    [Test]
+    public async Task AnUpdateThatFailsEndsFailedWithSetupsLine()
+    {
+        var machines = new MachineReadSignal();
+        var reads = this.ServeReads(machines);
+        var provider = new RecordingMachines { Failure = "Setup refused machine-update (error: podman 4.9.3 is below the 5.0 harness 1.4.0 needs.): …" };
+        await this.StartAsync(provider, machines: machines);
+
+        this.platform.AssignMachine(new FakeMachineAssignment("default", null, 1, MachineAssignment.Update));
+
+        var end = await this.EndOfMachineAsync("environment:default");
+        await Assert.That(end.GetProperty("outcome").GetString()).IsEqualTo("failed");
+        await Assert.That(end.GetProperty("phase").GetString()).IsEqualTo(MachinePhases.Failed);
+        await Assert.That(end.GetProperty("message").GetString()).Contains("podman");
+
+        // the machine is read again all the same, once the work has ended
+        await WaitUntilAsync(() => reads.Machines.Count == 1, "the machine's read");
+        await Assert.That(reads.Machines.Single().Reported).IsEqualTo(2);
+    }
+
+    // Scenario: A local reboot, an azure reboot (the loop's half)
+    [Test]
+    public async Task ARebootReportsRebootingReadsTheMachineAndSendsNoDone()
+    {
+        var machines = new MachineReadSignal();
+        var reads = this.ServeReads(machines);
+        var provider = new RecordingMachines();
+        await this.StartAsync(provider, machines: machines);
+        var harness = Guid.NewGuid().ToString("N");
+
+        this.platform.AssignMachine(new FakeMachineAssignment(null, harness, 1, MachineAssignment.Reboot));
+        await WaitUntilAsync(() => reads.Machines.Count == 1, "the machine's read after its reboot");
+
+        // the reboot stays live until the platform sees the machine back: more work doesn't run it again
+        var other = Guid.NewGuid().ToString("N");
+        this.platform.Assign(new FakeAssignment(other, 1, WorkAssignment.Deploy));
+        await this.EndOfAsync(other);
+        await this.StopAsync();
+
+        await Assert.That(provider.Work).IsEquivalentTo([(MachineAssignment.Reboot, $"harness:{harness}", 1, "managed")]);
+        await Assert.That(this.platform.MachineWorkReports.Select(report => report.GetProperty("phase").GetString()!)).IsEquivalentTo([MachinePhases.Rebooting]);
+        await Assert.That(this.platform.MachineWorkReports.Any(report => report.TryGetProperty("outcome", out _))).IsFalse();
+        await Assert.That(this.platform.MachineAssignments.ContainsKey($"harness:{harness}")).IsTrue();
+    }
+
+    // Scenario: A provider without machines
+    [Test]
+    public async Task AProviderWithoutMachinesFailsMachineWorkAtOnce()
+    {
+        await this.StartAsync(new RecordingProvider());
+
+        this.platform.AssignMachine(new FakeMachineAssignment("default", null, 1, MachineAssignment.Configure, "security"));
+
+        var end = await this.EndOfMachineAsync("environment:default");
+        await Assert.That(end.GetProperty("outcome").GetString()).IsEqualTo("failed");
+        await Assert.That(end.GetProperty("message").GetString()).IsEqualTo("This supervisor's provider, fake, has no machines: it can't configure machine environment default.");
+        await Assert.That(this.platform.MachineWorkReports.Count).IsEqualTo(1);
+    }
+
+    // Scenario: The assignment is lost
+    [Test]
+    public async Task LostMachineWorkIsActedOnNoFurther()
+    {
+        this.platform.MachineWorkRefusal = _ => FakePlatform.Problem(HttpStatusCode.Conflict, ConnectionClient.AssignmentLostProblemType);
+        var machines = new MachineReadSignal();
+        var reads = this.ServeReads(machines);
+        var provider = new RecordingMachines();
+        await this.StartAsync(provider, machines: machines);
+
+        this.platform.AssignMachine(new FakeMachineAssignment("default", null, 1, MachineAssignment.Update));
+        await WaitUntilAsync(() => provider.Lost == 1);
+        await this.StopAsync();
+
+        await Assert.That(provider.Reached).IsEqualTo(0);
+        await Assert.That(this.platform.MachineWorkReports.Count).IsEqualTo(1);
+        await Assert.That(reads.Machines).IsEmpty();
+    }
+
+    // Scenario: A newer epoch while working
+    [Test]
+    public async Task ANewerEpochIsTakenUpWhenTheWorkUnderWayEnds()
+    {
+        var machines = new MachineReadSignal();
+        this.ServeReads(machines);
+        var provider = new RecordingMachines { Holding = new TaskCompletionSource() };
+        await this.StartAsync(provider, machines: machines);
+
+        this.platform.AssignMachine(new FakeMachineAssignment("default", null, 3, MachineAssignment.Update));
+        await provider.Entered.Task;
+        this.platform.AssignMachine(new FakeMachineAssignment("default", null, 4, MachineAssignment.Update));
+
+        // one piece of work at a time on the machine: epoch 4 waits for epoch 3's
+        await Task.Delay(100);
+        await Assert.That(provider.Work.Count).IsEqualTo(1);
+
+        provider.Holding.SetResult();
+        var end = await this.EndOfMachineAsync("environment:default", epoch: 4);
+        await Assert.That(end.GetProperty("outcome").GetString()).IsEqualTo("done");
+        await Assert.That(provider.Work.Select(work => work.Epoch)).IsEquivalentTo([3, 4], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    // Harness and machine work are keyed apart: a harness's and its machine's are both carried out.
+    [Test]
+    public async Task HarnessAndMachineWorkAreKeyedApart()
+    {
+        var machines = new MachineReadSignal();
+        this.ServeReads(machines);
+        var provider = new RecordingMachines();
+        await this.StartAsync(provider, machines: machines);
+        var harness = Guid.NewGuid().ToString("N");
+
+        this.platform.Assign(new FakeAssignment(harness, 1, WorkAssignment.Deploy));
+        this.platform.AssignMachine(new FakeMachineAssignment(null, harness, 1, MachineAssignment.Configure, "off"));
+
+        await this.EndOfAsync(harness);
+        await this.EndOfMachineAsync($"harness:{harness}");
+        await Assert.That(provider.Actions).IsEquivalentTo([(WorkAssignment.Deploy, harness)]);
+        await Assert.That(provider.Work.Single().Action).IsEqualTo(MachineAssignment.Configure);
+    }
+
+    /// <summary>The report that ended the machine's work at <paramref name="epoch"/>, or at any.</summary>
+    private async Task<System.Text.Json.JsonElement> EndOfMachineAsync(string key, int? epoch = null)
+    {
+        System.Text.Json.JsonElement? end = null;
+        await WaitUntilAsync(() =>
+        {
+            end = this.platform.MachineWorkReports
+                .Where(report => KeyOf(report) == key && report.TryGetProperty("outcome", out _) && (epoch is null || report.GetProperty("epoch").GetInt32() == epoch))
+                .Select(report => (System.Text.Json.JsonElement?)report)
+                .FirstOrDefault();
+            return end is not null;
+        },
+        $"the end of {key}'s work");
+
+        return end!.Value;
+    }
+
+    private static string KeyOf(System.Text.Json.JsonElement report) =>
+        report.TryGetProperty("harness", out var harness) ? $"harness:{harness.GetString()}" : $"environment:{report.GetProperty("environment").GetString()}";
+
+    /// <summary>Serves the signal's reads as the report service would, recording each machine with how many machine work reports had been sent.</summary>
+    private Reads ServeReads(MachineReadSignal machines)
+    {
+        var reads = new Reads();
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                var asked = await machines.WaitAsync(TimeSpan.FromMinutes(10), TimeProvider.System, CancellationToken.None);
+                foreach (var read in asked ?? [])
+                {
+                    if (read.Machine is { } machine)
+                    {
+                        lock (reads.Machines)
+                        {
+                            reads.Machines.Add((machine, this.platform.MachineWorkReports.Count));
+                        }
+                    }
+
+                    read.Done?.TrySetResult();
+                }
+            }
+        });
+
+        return reads;
+    }
+
+    private sealed class Reads
+    {
+        public List<(Machine Machine, int Reported)> Machines { get; } = [];
+    }
+
     private async Task StartAsync(IHarnessProvider provider, PreflightSignal? signal = null, MachineReadSignal? machines = null)
     {
         await this.ServeAsync(provider, signal, machines: machines);
@@ -306,6 +525,88 @@ public sealed class WorkServiceTests : IAsyncDisposable
             Task.FromResult<IReadOnlyList<PreflightCheck>>([]);
 
         private static Task Fail() => Task.FromException(new WorkFailedException(Why));
+    }
+
+    /// <summary>
+    /// A provider with machines too: its harness actions as <see cref="RecordingProvider"/>'s, and its machine work reporting
+    /// running or rebooting, recorded, then failing with <see cref="Failure"/> when set, or waiting for <see cref="Holding"/>.
+    /// </summary>
+    private sealed class RecordingMachines : IHarnessProvider, IMachineProvider
+    {
+        private readonly RecordingProvider harnesses = new();
+
+        public List<(string Action, string Machine, int Epoch, string Maintenance)> Work { get; } = [];
+
+        public List<(string Action, string Harness)> Actions => this.harnesses.Actions;
+
+        public string? Failure { get; init; }
+
+        public TaskCompletionSource? Holding { get; init; }
+
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Lost { get; private set; }
+
+        public int Reached { get; private set; }
+
+        public string Kind => "fake";
+
+        public Task DeployAsync(IWorkReporter work, CancellationToken cancellationToken) => this.harnesses.DeployAsync(work, cancellationToken);
+
+        public Task UpdateAsync(IWorkReporter work, CancellationToken cancellationToken) => this.harnesses.UpdateAsync(work, cancellationToken);
+
+        public Task RestartAsync(IWorkReporter work, CancellationToken cancellationToken) => this.harnesses.RestartAsync(work, cancellationToken);
+
+        public Task StopAsync(IWorkReporter work, CancellationToken cancellationToken) => this.harnesses.StopAsync(work, cancellationToken);
+
+        public Task StartAsync(IWorkReporter work, CancellationToken cancellationToken) => this.harnesses.StartAsync(work, cancellationToken);
+
+        public Task RemoveAsync(IWorkReporter work, CancellationToken cancellationToken) => this.harnesses.RemoveAsync(work, cancellationToken);
+
+        public Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken) => this.harnesses.TypesAsync(environment, cancellationToken);
+
+        public Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) => this.harnesses.PreflightAsync(cancellationToken);
+
+        public Task<IReadOnlyList<Machine>> MachinesAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<Machine>>([]);
+
+        public Task<MachineStatus?> StatusAsync(Machine machine, CancellationToken cancellationToken) => Task.FromResult<MachineStatus?>(null);
+
+        public Task ConfigureAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => this.WorkAsync(work, MachinePhases.Running, cancellationToken);
+
+        public Task UpdateAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => this.WorkAsync(work, MachinePhases.Running, cancellationToken);
+
+        public Task RebootAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => this.WorkAsync(work, MachinePhases.Rebooting, cancellationToken);
+
+        private async Task WorkAsync(IMachineWorkReporter work, string phase, CancellationToken cancellationToken)
+        {
+            lock (this.Work)
+            {
+                this.Work.Add((work.Assignment.Action, Machine.Of(work.Assignment).Key, work.Assignment.Epoch, work.Assignment.Maintenance ?? "(none)"));
+            }
+
+            try
+            {
+                await work.ReportAsync(phase, "Working.", cancellationToken);
+            }
+            catch (AssignmentLostException)
+            {
+                this.Lost++;
+                throw;
+            }
+
+            this.Entered.TrySetResult();
+            if (this.Holding is { } holding)
+            {
+                await holding.Task;
+            }
+
+            if (this.Failure is { } failure)
+            {
+                throw new WorkFailedException(failure);
+            }
+
+            this.Reached++;
+        }
     }
 
     /// <summary>A provider that reports started and records what it was asked to do.</summary>

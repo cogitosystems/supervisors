@@ -2,16 +2,62 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/work-assignments.schema.json",
   "title": "Work assignments",
-  "description": "The 200 answer of GET /supervisors/{id}/work, signed for cogito2-work: the supervisor's live assignments. Protocol 1.0.",
+  "description": "The 200 answer of GET /supervisors/{id}/work, signed for cogito2-work: the supervisor's live assignments, and since protocol 1.6 its live machine work. Protocol 1.0.",
   "type": "object",
   "required": ["assignments"],
   "properties": {
     "assignments": {
       "type": "array",
       "items": { "$ref": "#/$defs/assignment" }
+    },
+    "machines": {
+      "description": "The supervisor's live machine work, one piece at most per machine. Since protocol 1.6; a platform before it sends none.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/machine" }
     }
   },
   "$defs": {
+    "machine": {
+      "type": "object",
+      "required": ["epoch", "expires_at", "action"],
+      "oneOf": [
+        {
+          "required": ["environment"],
+          "properties": { "environment": { "type": "string" }, "harness": { "type": "null" } }
+        },
+        {
+          "required": ["harness"],
+          "properties": { "harness": { "type": "string" }, "environment": { "type": "null" } }
+        }
+      ],
+      "properties": {
+        "environment": {
+          "description": "The machine of a machine-bound environment: the environment's key in the supervisor's catalogue.",
+          "type": ["string", "null"]
+        },
+        "harness": {
+          "description": "The machine of a harness, where the supervisor's kind makes a machine per harness: the harness, 32 hexadecimal digits.",
+          "type": ["string", "null"]
+        },
+        "epoch": {
+          "description": "The work's epoch, which every report on it carries.",
+          "type": "integer"
+        },
+        "expires_at": {
+          "description": "When the work lapses unless a report renews it.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "action": {
+          "description": "The one action to take.",
+          "enum": ["configure", "update", "reboot"]
+        },
+        "maintenance": {
+          "description": "The environment's maintenance level, off, security or managed: what configure configures the machine to.",
+          "type": ["string", "null"]
+        }
+      }
+    },
     "assignment": {
       "type": "object",
       "required": ["harness", "epoch", "expires_at", "action", "keep_data", "target"],

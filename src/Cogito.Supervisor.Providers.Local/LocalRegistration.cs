@@ -32,6 +32,8 @@ public sealed class LocalRegistration : ProviderRegistration
             context.Loggers.CreateLogger<LocalProvider>(),
             machine: () => HostSpecification.Read(context.DataDirectory),
             // its one machine is the one environment its catalogue declares (feature 0029)
-            environment: context.Catalogue.Environments.FirstOrDefault()?.Key ?? CatalogueOptions.DefaultKey);
+            environment: context.Catalogue.Environments.FirstOrDefault()?.Key ?? CatalogueOptions.DefaultKey,
+            // where it remembers the reboot it ran, so that its work read again once the machine is back isn't run again
+            data: context.DataDirectory);
     }
 }

@@ -10,7 +10,8 @@ namespace Cogito.Supervisor.Providers.Azure.Tests;
 /// deallocated when its harness is left stopped, and deleted to remove it; and, as on local, a harness left started has its
 /// status read again through Run Command and its runtime and sandbox reported (#27, ADR-0041); and its machines are its
 /// harnesses' VMs, each read with Setup's machine-status when it runs, under the lock its harness's actions take (#29,
-/// ADR-0043).
+/// ADR-0043); and its machine work is Setup's machine targets through Run Command on a running VM, and a reboot Azure's own
+/// restart, under the same lock (#29, ADR-0044).
 /// </summary>
 public sealed class AzureProviderTests
 {
@@ -633,6 +634,125 @@ public sealed class AzureProviderTests
         // with nothing holding it, another VM's machine is read at once
         this.vms.Holding = null;
         await Assert.That(await provider.StatusAsync(Machine.OfHarness(other), CancellationToken.None)).IsNotNull();
+    }
+
+    // Scenario: Configure (on a harness's machine)
+    [Test]
+    public async Task ConfigureRunsMachineConfigureOnTheHarnesssVm()
+    {
+        this.cloud.Add(Assignments.Harness);
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Configure, maintenance: "security"));
+
+        await this.Provider().ConfigureAsync(work, CancellationToken.None);
+
+        var run = this.cloud.Runs.Single();
+        await Assert.That(run.Name).IsEqualTo(Vm);
+        await Assert.That(run.Parameters[RunCommandLauncher.ArgumentsParameter]).IsEqualTo("machine-configure --maintenance security");
+        await Assert.That(work.Reports).IsEquivalentTo([(MachinePhases.Running, (string?)"Configuring the machine's updates: security.")]);
+    }
+
+    // Scenario: Update
+    [Test]
+    public async Task UpdateRunsMachineUpdateOnTheHarnesssVm()
+    {
+        this.cloud.Add(Assignments.Harness);
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Update));
+
+        await this.Provider().UpdateAsync(work, CancellationToken.None);
+
+        var run = this.cloud.Runs.Single();
+        await Assert.That(run.Name).IsEqualTo(Vm);
+        await Assert.That(run.Parameters[RunCommandLauncher.ArgumentsParameter]).IsEqualTo("machine-update");
+        await Assert.That(run.Timeout).IsEqualTo(SetupActions.UpdateTimeout);
+        await Assert.That(work.Reports.Single().Phase).IsEqualTo(MachinePhases.Running);
+    }
+
+    // Scenario: An azure reboot (the provider's half)
+    [Test]
+    public async Task ARebootRestartsTheVmThroughAzure()
+    {
+        this.cloud.Add(Assignments.Harness);
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Reboot));
+
+        await this.Provider().RebootAsync(work, CancellationToken.None);
+
+        await Assert.That(work.Reports).IsEquivalentTo([(MachinePhases.Rebooting, (string?)$"Restarting {Vm} through Azure.")]);
+        await Assert.That(this.cloud.Restarted).IsEquivalentTo([Vm]);
+        await Assert.That(this.cloud.Runs).IsEmpty();
+
+        // its agent is waited for after the restart, so that the machine can be read
+        await Assert.That(this.cloud.Calls.LastIndexOf(nameof(IAzureCloud.AgentReadyAsync))).IsGreaterThan(this.cloud.Calls.IndexOf(nameof(IAzureCloud.RestartAsync)));
+        await Assert.That(this.logger.Lines).Contains($"Information: Restarted {Vm} for harness {Assignments.Harness}: Standard_B2s in westeurope.");
+    }
+
+    [Test]
+    public async Task AnAgentNotBackAfterTheRestartIsLoggedAndFailsNothing()
+    {
+        this.cloud.Add(Assignments.Harness);
+        this.cloud.AgentReadyAfterRestart = false;
+
+        var rebooting = this.Provider().RebootAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Reboot)), CancellationToken.None);
+        while (!rebooting.IsCompleted)
+        {
+            var seen = this.cloud.Calls.Count;
+            this.time.Advance(AzureProvider.AgentPoll);
+            for (var spin = 0; spin < 1000 && !rebooting.IsCompleted && this.cloud.Calls.Count == seen; spin++)
+            {
+                await Task.Delay(1);
+            }
+        }
+
+        await rebooting;
+        await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Warning: {Vm}'s VM agent did not report ready within 10 minutes of its restart", StringComparison.Ordinal))).IsTrue();
+    }
+
+    [Test]
+    [Arguments(nameof(VmPower.Deallocated))]
+    [Arguments(nameof(VmPower.Stopped))]
+    public async Task MachineWorkOnAStoppedHarnesssVmFailsAndDoesNotStartIt(string power)
+    {
+        this.cloud.Add(Assignments.Harness, Enum.Parse<VmPower>(power));
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().UpdateAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Update)), CancellationToken.None));
+
+        await Assert.That(failed!.Message).Contains("its harness is stopped");
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAzureCloud.StartAsync));
+        await Assert.That(this.cloud.Runs).IsEmpty();
+    }
+
+    [Test]
+    public async Task MachineWorkWithNoVmOrNotAHarnesssFails()
+    {
+        var none = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().RebootAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Reboot)), CancellationToken.None));
+        await Assert.That(none!.Message).IsEqualTo($"There is no VM for harness {Assignments.Harness}: deploy it first.");
+
+        var environment = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Provider().ConfigureAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Configure, harness: null, environment: "westeurope")), CancellationToken.None));
+        await Assert.That(environment!.Message).IsEqualTo("This supervisor's machines are its harnesses' VMs, not environment westeurope's: nothing was run.");
+        await Assert.That(this.cloud.Restarted).IsEmpty();
+    }
+
+    // Machine work on a VM waits for its harness's action under way.
+    [Test]
+    public async Task MachineWorkWaitsForTheActionOnItsVm()
+    {
+        this.cloud.Add(Assignments.Harness);
+        this.vms.Gateways[Vm] = new GatewayStatus("1.2.0", "cogito2", true, true);
+        var provider = this.Provider();
+        this.vms.Holding = new TaskCompletionSource();
+
+        var restart = Task.Run(() => provider.RestartAsync(new FakeWork(Assignments.Of(WorkAssignment.Restart)), CancellationToken.None));
+        await this.vms.Entered.Task;
+        var update = Task.Run(() => provider.UpdateAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Update)), CancellationToken.None));
+
+        // a negative with no later signal (ADR-0380): work held back leaves nothing to observe until the action lets go
+        await Task.Delay(100);
+        await Assert.That(this.Scripts()).DoesNotContain("machine-update");
+
+        this.vms.Holding.SetResult();
+        await Task.WhenAll(restart, update);
+        var scripts = this.Scripts().ToList();
+        await Assert.That(scripts.IndexOf("machine-update")).IsGreaterThan(scripts.LastIndexOf("restart"));
     }
 
     private int MachineReads(string vm)

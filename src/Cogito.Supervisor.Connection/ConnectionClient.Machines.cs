@@ -29,7 +29,10 @@ public enum MachineReportOutcome
     Unreachable,
 }
 
-/// <summary>A supervisor's machines (feature 0029): the report of each, a request signed for <see cref="Purposes.MachineReport"/>.</summary>
+/// <summary>
+/// A supervisor's machines (feature 0029): the report of each, a request signed for <see cref="Purposes.MachineReport"/>,
+/// and the report on a piece of machine work, signed for <see cref="Purposes.MachineWorkReport"/>.
+/// </summary>
 public sealed partial class ConnectionClient
 {
     /// <summary>Reports one of the supervisor's machines as Setup's <c>machine-status</c> says it is (ADR-0043).</summary>
@@ -69,6 +72,50 @@ public sealed partial class ConnectionClient
                     HttpStatusCode.Forbidden => MachineReportOutcome.Disabled,
                     >= HttpStatusCode.InternalServerError => MachineReportOutcome.Unreachable,
                     _ => MachineReportOutcome.Rejected,
+                };
+        }
+    }
+
+    /// <summary>
+    /// Reports on a piece of machine work (ADR-0044): its phase, and its end when <see cref="MachineWorkReport.Outcome"/>
+    /// says so; answered as a harness's report is (<see cref="ReportWorkAsync"/>).
+    /// </summary>
+    public async Task<ReportOutcome> ReportMachineWorkAsync(string nodeId, MachineWorkReport report, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await this.SendSignedAsync(
+                HttpMethod.Post,
+                $"{this.segment}/{nodeId}/machines/work/report",
+                Purposes.MachineWorkReport,
+                JsonSerializer.SerializeToUtf8Bytes(report, ConnectionJsonContext.Default.MachineWorkReport),
+                HttpCompletionOption.ResponseContentRead,
+                cancellationToken);
+        }
+        catch (HttpRequestException)
+        {
+            return ReportOutcome.Unreachable;
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // the client timed out
+            return ReportOutcome.Unreachable;
+        }
+
+        using (response)
+        {
+            return response.IsSuccessStatusCode
+                ? ReportOutcome.Taken
+                : response.StatusCode switch
+                {
+                    HttpStatusCode.Conflict => ReportOutcome.Lost,
+                    HttpStatusCode.NotFound => ReportOutcome.NotFound,
+                    HttpStatusCode.Forbidden => ReportOutcome.Disabled,
+                    >= HttpStatusCode.InternalServerError => ReportOutcome.Unreachable,
+                    _ => ReportOutcome.Rejected,
                 };
         }
     }

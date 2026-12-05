@@ -255,6 +255,39 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
         await Assert.That(MachineReportService.Of(local, new MachineRead(HarnessA, "elsewhere"))).IsEmpty();
     }
 
+    // Feature 0029, ADR-0044: machine work has its machine read and reported, and waits until it has been.
+    [Test]
+    public async Task MachineWorkWaitsForItsMachineToBeReadAndReported()
+    {
+        var provider = new FakeMachines { [Machine.OfHarness(HarnessA)] = Ubuntu, [Machine.OfHarness(HarnessB)] = Ubuntu };
+        var time = new WatchedTime(DateTimeOffset.UtcNow);
+        await this.StartAsync(provider, time);
+        await WaitingAsync(time, 1);
+
+        await this.signal.ReadAsync(Machine.OfHarness(HarnessA), CancellationToken.None).WaitAsync(Waits.Deadline);
+
+        // reported by the time the wait ends, and only it
+        await Assert.That(this.Sent).IsEqualTo(3);
+        await Assert.That(this.platform.MachineReports.Last().GetProperty("harness").GetString()).IsEqualTo(HarnessA);
+        await Assert.That(provider.Reads.Count(read => read == Machine.OfHarness(HarnessB))).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task MachineWorkWhoseMachineIsNotReadGoesOn()
+    {
+        var provider = new FakeMachines { [Machine.OfEnvironment("default")] = Ubuntu, [Machine.OfHarness(HarnessA)] = null };
+        var time = new WatchedTime(DateTimeOffset.UtcNow);
+        await this.StartAsync(provider, time);
+        await WaitingAsync(time, 1);
+
+        // a VM not running reads as none, and a machine that fails to read is logged: the wait ends either way
+        await this.signal.ReadAsync(Machine.OfHarness(HarnessA), CancellationToken.None).WaitAsync(Waits.Deadline);
+        provider.Failing[Machine.OfEnvironment("default")] = new InvalidOperationException("Setup said nothing.");
+        await this.signal.ReadAsync(Machine.OfEnvironment("default"), CancellationToken.None).WaitAsync(Waits.Deadline);
+
+        await Assert.That(this.Sent).IsEqualTo(1);
+    }
+
     // The service waits for its next daily read on a timer of a day: it makes one as it goes back to waiting.
     private static Task WaitingAsync(WatchedTime time, int times) =>
         WaitUntilAsync(() => time.Made(MachineReportService.Every) == times, $"the service waiting for its next read ({times})");
@@ -290,6 +323,12 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
 
         public Task<IReadOnlyList<Machine>> MachinesAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Machine>>([.. this.machines.Select(machine => machine.Key)]);
+
+        public Task ConfigureAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task UpdateAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task RebootAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<MachineStatus?> StatusAsync(Machine machine, CancellationToken cancellationToken)
         {

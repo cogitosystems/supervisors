@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Cogito.Supervisor.Connection;
 
 namespace Cogito.Supervisor.Providers;
 
@@ -9,7 +10,10 @@ namespace Cogito.Supervisor.Providers;
 /// kind is machine-bound (<c>local</c>), or each harness's, where its kind makes a machine per harness (<c>azure</c>). It
 /// is optional beside <see cref="IHarnessProvider"/>: a provider that doesn't implement it has no machines, and the
 /// supervisor reads and reports none. A provider never reads a machine while it acts on a harness there: Setup assumes one
-/// target at a time on a machine (launcher contract <c>2.2</c>).
+/// target at a time on a machine (launcher contract <c>2.2</c>). It carries out the machine work the platform gives
+/// (ADR-0044, launcher contract <c>2.3</c>): each work method is safe to repeat, as a harness action is, runs under the
+/// machine's lock, and ends as a harness action does: returning is done, <see cref="WorkFailedException"/> failed. The
+/// supervisor reads and reports the machine after each.
 /// </summary>
 public interface IMachineProvider
 {
@@ -21,6 +25,51 @@ public interface IMachineProvider
     /// deallocated VM, a stopped harness's). One that can't be read for another reason throws, saying why.
     /// </summary>
     Task<MachineStatus?> StatusAsync(Machine machine, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// <c>configure</c>: reports <see cref="MachinePhases.Running"/> and configures the machine's updates to the level the
+    /// assignment names, with Setup's <c>machine-configure --maintenance &lt;level&gt;</c>.
+    /// </summary>
+    Task ConfigureAsync(IMachineWorkReporter work, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// <c>update</c>: reports <see cref="MachinePhases.Running"/> and installs the machine's pending updates with Setup's
+    /// <c>machine-update</c>, which stops no harness. One that would leave a dependency below its minimum fails, with
+    /// Setup's line naming it.
+    /// </summary>
+    Task UpdateAsync(IMachineWorkReporter work, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// <c>reboot</c>: reports <see cref="MachinePhases.Rebooting"/> and reboots the machine; no <c>done</c> follows, since
+    /// the platform ends it once the machine is back (cogito2 spec 0267, R17). A provider whose machine is the one it runs on
+    /// returns before the reboot takes it down.
+    /// </summary>
+    Task RebootAsync(IMachineWorkReporter work, CancellationToken cancellationToken);
+}
+
+/// <summary>The phases a supervisor reports of a piece of machine work (feature 0029, ADR-0044).</summary>
+public static class MachinePhases
+{
+    public const string Pending = "pending";
+    public const string Running = "running";
+    public const string Rebooting = "rebooting";
+    public const string Done = "done";
+    public const string Failed = "failed";
+}
+
+/// <summary>
+/// What a provider tells the platform while it carries out a piece of machine work (ADR-0044): each phase it reaches,
+/// which also renews the assignment. The end, done or failed, is the supervisor's to report, from how the provider's work
+/// method returned.
+/// </summary>
+public interface IMachineWorkReporter
+{
+    /// <summary>The machine work being carried out.</summary>
+    MachineAssignment Assignment { get; }
+
+    /// <summary>Reports a phase, with a message for people.</summary>
+    /// <exception cref="AssignmentLostException">The work is no longer this supervisor's: stop.</exception>
+    Task ReportAsync(string phase, string? message = null, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -35,6 +84,13 @@ public sealed record Machine(string? Environment, string? Harness)
     /// <summary>The machine of a harness, named by its id in any form a GUID takes; written as 32 hexadecimal digits.</summary>
     public static Machine OfHarness(string harness) =>
         new(null, Guid.TryParse(harness, out var id) ? id.ToString("N") : harness);
+
+    /// <summary>The machine a piece of machine work names: its harness's where it names one, else its environment's.</summary>
+    public static Machine Of(MachineAssignment assignment)
+    {
+        ArgumentNullException.ThrowIfNull(assignment);
+        return assignment.Harness is { } harness ? OfHarness(harness) : OfEnvironment(assignment.Environment ?? string.Empty);
+    }
 
     /// <summary>What tells it apart from every other machine: <c>environment:&lt;key&gt;</c> or <c>harness:&lt;id&gt;</c>.</summary>
     public string Key => this.Harness is { } harness ? $"harness:{harness}" : $"environment:{this.Environment}";

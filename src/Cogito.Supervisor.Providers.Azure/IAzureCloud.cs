@@ -29,6 +29,10 @@ internal interface IAzureCloud
 
     Task DeallocateAsync(string name, CancellationToken ct);
 
+    // The VM's restart operation, a graceful restart of its operating system, ended when the VM runs again (feature 0029,
+    // ADR-0044): a machine's reboot.
+    Task RestartAsync(string name, CancellationToken ct);
+
     Task DeleteAsync(string name, CancellationToken ct);
 
     // Its VM agent reports ready.

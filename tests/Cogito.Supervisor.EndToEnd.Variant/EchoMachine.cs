@@ -5,8 +5,8 @@ namespace Cogito.Supervisor.EndToEnd.Variant;
 /// <summary>
 /// The provider <c>echo-test</c> with a machine (feature 0029), when <c>Echo:Machine</c> is true: its harnesses as
 /// <see cref="EchoProvider"/> runs them, and one machine, the environment its catalogue declares, which reads as
-/// <see cref="Status"/> says, as Setup's <c>machine-status</c> would. Without it, the variant has no machines, as
-/// <c>process</c> has none.
+/// <see cref="Status"/> says, as Setup's <c>machine-status</c> would, and whose machine work reports its phase and changes
+/// nothing. Without it, the variant has no machines, as <c>process</c> has none.
 /// </summary>
 internal sealed class EchoMachine(IHarnessProvider harnesses, string environment) : IHarnessProvider, IMachineProvider
 {
@@ -43,4 +43,13 @@ internal sealed class EchoMachine(IHarnessProvider harnesses, string environment
 
     public Task<MachineStatus?> StatusAsync(Machine machine, CancellationToken cancellationToken) =>
         Task.FromResult(machine == Machine.OfEnvironment(environment) ? Status : null);
+
+    public Task ConfigureAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+        work.ReportAsync(MachinePhases.Running, $"Configuring the machine's updates: {work.Assignment.Maintenance}.", cancellationToken);
+
+    public Task UpdateAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+        work.ReportAsync(MachinePhases.Running, "Updating the machine's packages.", cancellationToken);
+
+    public Task RebootAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+        work.ReportAsync(MachinePhases.Rebooting, "Rebooting the machine.", cancellationToken);
 }

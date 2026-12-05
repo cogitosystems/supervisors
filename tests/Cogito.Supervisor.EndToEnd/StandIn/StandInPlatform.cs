@@ -32,6 +32,9 @@ public sealed record Received(string Routes, string Id, string Route, string? Ha
 public sealed record StandInAssignment(
     string Harness, int Epoch, string Action, string? Version, int Generation, string Run, string? Address, string? Sha256);
 
+/// <summary>Machine work as the stand-in holds it (machines.md): on its environment's machine, until a report ends it.</summary>
+public sealed record StandInMachineWork(string Environment, int Epoch, string Action, string Maintenance);
+
 /// <summary>
 /// The platform, standing in (ADR-0013): an ASP.NET Core server on a loopback port speaking <c>protocol/</c> to one
 /// supervisor, and to the gateways of the harnesses it assigns that supervisor through their routes (#5, D4). It verifies

@@ -9,7 +9,7 @@ namespace Cogito.Supervisor.Host.Machines;
 /// Reads the supervisor's machines and reports each to the platform (feature 0029, R6, ADR-0043): every machine at start,
 /// once the supervisor is enrolled, and then once a day (<see cref="Every"/>, fixed); and a machine again after any
 /// harness action on it ends, when <see cref="MachineReadSignal"/> asks (<c>azure</c>: the harness's VM; <c>local</c>: its
-/// one machine). A provider that isn't an <see cref="IMachineProvider"/> has no machines, and nothing is read. A machine
+/// one machine), and after each piece of machine work on it (ADR-0044), which waits for the read. A provider that isn't an <see cref="IMachineProvider"/> has no machines, and nothing is read. A machine
 /// that can't be read now (a deallocated VM), or that Setup refuses to read (one too old to know <c>machine-status</c>), is
 /// logged and skipped until its next read. A report answered <c>404</c> (a platform before protocol <c>1.5</c>, or a
 /// machine it doesn't hold as this supervisor's) is logged as a warning; any other that isn't taken is reported again at
@@ -62,7 +62,18 @@ public sealed class MachineReportService(
                 }
                 else
                 {
-                    await this.ReadAsync(nodeId, machines, asked, atStart: false, stoppingToken);
+                    try
+                    {
+                        await this.ReadAsync(nodeId, machines, asked, atStart: false, stoppingToken);
+                    }
+                    finally
+                    {
+                        // machine work waiting for its machine's read goes on, read or not
+                        foreach (var read in asked)
+                        {
+                            read.Done?.TrySetResult();
+                        }
+                    }
                 }
             }
         }
@@ -75,10 +86,15 @@ public sealed class MachineReportService(
     /// <summary>
     /// The machines a harness action's end asks to be read: the harness's own, where the provider makes a machine per
     /// harness; otherwise the environment's it was placed on, where its kind is machine-bound, or every environment's
-    /// when the assignment named none.
+    /// when the assignment named none. Machine work's end asks for the machine it named.
     /// </summary>
     internal static IEnumerable<Machine> Of(IReadOnlyList<Machine> machines, MachineRead read)
     {
+        if (read.Machine is { } named)
+        {
+            return [named];
+        }
+
         var harness = Guid.TryParse(read.Harness, out var id) ? id.ToString("N") : read.Harness;
         var its = machines.Where(machine => machine.Harness == harness).ToList();
         return its.Count > 0

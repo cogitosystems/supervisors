@@ -18,14 +18,34 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
     // The option every target but check names its harness with.
     public const string HarnessOption = "--harness";
 
-    // The launcher contract that added the machine targets, which name no harness (feature 0029).
+    // The launcher contract that added machine-status, the first target to name no harness (feature 0029).
     public const string MachineContract = "2.2";
+
+    // The launcher contract that added the machine work targets: machine-configure, machine-update, machine-reboot
+    // (feature 0029, ADR-0044).
+    public const string MachineWorkContract = "2.3";
+
+    // The levels machine-configure takes (--maintenance).
+    public static readonly IReadOnlyList<string> MaintenanceLevels = ["off", "security", "managed"];
 
     // How long a read of the machine may take.
     public static readonly TimeSpan ReadTimeout = TimeSpan.FromMinutes(1);
 
     // How long a target that changes the machine may take: staging a bundle, and connect, which enrols.
     public static readonly TimeSpan ChangeTimeout = TimeSpan.FromMinutes(15);
+
+    // How long machine-update may take: every pending package downloaded and installed.
+    public static readonly TimeSpan UpdateTimeout = TimeSpan.FromMinutes(60);
+
+    // Each machine target: the launcher contract that added it, what it is run to do (as "a Setup too old to …" ends),
+    // and what a Setup that knows it refuses (exit 2).
+    private static readonly Dictionary<string, (string Since, string Doing, string Refuses)> MachineTargets = new(StringComparer.Ordinal)
+    {
+        ["machine-status"] = (MachineContract, "report the machine", "a machine with neither apt nor dnf"),
+        ["machine-configure"] = (MachineWorkContract, "configure the machine's updates", "a machine with neither apt nor dnf"),
+        ["machine-update"] = (MachineWorkContract, "update the machine", "a machine with neither apt nor dnf, and an update that would leave a dependency below its minimum"),
+        ["machine-reboot"] = (MachineWorkContract, "reboot the machine", "a machine with neither apt nor dnf"),
+    };
 
     // The assignment's harness as Setup names it: 32 hexadecimal digits. An id that is not a GUID fails the action
     // before the launcher is run (Setup would refuse it too).
@@ -155,18 +175,47 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
     // machine with neither apt nor dnf; either way the machine isn't read, saying so.
     public async Task<MachineStatus> MachineStatusAsync(CancellationToken cancellationToken)
     {
-        var result = await this.RunMachineAsync("machine-status", [], ReadTimeout, "report the machine", cancellationToken);
+        var result = await this.RunMachineAsync("machine-status", [], ReadTimeout, cancellationToken);
         return MachineStatus.Parse(result.Lines)
             ?? throw new WorkFailedException($"Setup's machine-status said nothing this supervisor can read: {result.Lines.LastOrDefault() ?? "no output"}");
     }
 
-    // Runs one of Setup's machine targets, which act on the machine and name no harness (launcher contract 2.2); a refusal
-    // by sudo or a target that fails throws, saying why. A refusal by Setup (exit 2) is said as a Setup too old to <doing>,
-    // since a Setup before the contract that added the target refuses it as unknown, or one that knows it refusing the
-    // machine (neither apt nor dnf, say), as its last line tells.
-    // doing: What the target was run to do, as "a Setup too old to …" ends: "report the machine".
+    // configure (ADR-0044, launcher contract 2.3): the machine's updates configured to the assignment's level with
+    // machine-configure --maintenance <level>, which converges, so is safe to repeat. A level Setup doesn't take fails
+    // before anything is run.
+    public async Task MachineConfigureAsync(IMachineWorkReporter work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        var level = work.Assignment.Maintenance is { } named && MaintenanceLevels.Contains(named)
+            ? named
+            : throw new WorkFailedException($"The maintenance level '{work.Assignment.Maintenance}' is none of off, security or managed: nothing was run.");
+
+        await work.ReportAsync(MachinePhases.Running, $"Configuring the machine's updates: {level}.", cancellationToken);
+        await this.RunMachineAsync("machine-configure", ["--maintenance", level], ChangeTimeout, cancellationToken);
+        logger.LogInformation("Machine {Machine}: its updates are configured to {Level}.", work.Assignment.Named, level);
+    }
+
+    // update (ADR-0044, launcher contract 2.3): the machine's pending updates installed with machine-update, which stops
+    // no harness. Its exit 2 names a dependency an update would leave below its minimum, and fails with that line.
+    public async Task MachineUpdateAsync(IMachineWorkReporter work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        await work.ReportAsync(MachinePhases.Running, "Updating the machine's packages.", cancellationToken);
+        await this.RunMachineAsync("machine-update", [], UpdateTimeout, cancellationToken);
+        logger.LogInformation("Machine {Machine}: its packages are updated.", work.Assignment.Named);
+    }
+
+    // reboot (ADR-0044, launcher contract 2.3): machine-reboot prints the machine's status, then reboots it, exiting 0
+    // before the reboot takes this process down with the machine. The caller reports rebooting first.
+    public async Task MachineRebootAsync(CancellationToken cancellationToken) =>
+        await this.RunMachineAsync("machine-reboot", [], ReadTimeout, cancellationToken);
+
+    // Runs one of Setup's machine targets, which act on the machine and name no harness (launcher contract 2.2, 2.3); a
+    // refusal by sudo or a target that fails throws, saying why. A refusal by Setup (exit 2) is said with its last line and
+    // what it means: a Setup before the contract that added the target refuses it as unknown, and one that knows it
+    // refuses what the target refuses (a machine with neither apt nor dnf, say), as the line tells.
     public async Task<LauncherResult> RunMachineAsync(
-        string target, IReadOnlyList<string> options, TimeSpan timeout, string doing, CancellationToken cancellationToken)
+        string target, IReadOnlyList<string> options, TimeSpan timeout, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
         var result = await launcher.RunAsync([target, .. options], null, timeout, cancellationToken);
@@ -181,10 +230,13 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
         }
 
         var said = result.Lines.LastOrDefault() ?? "it said nothing";
-        throw new WorkFailedException(
-            result.ExitCode == 2
-                ? $"Setup refused {target} ({said}): a Setup before launcher contract {MachineContract} is too old to {doing}, and one that isn't refuses a machine with neither apt nor dnf."
-                : $"Setup's {target} exited with code {result.ExitCode}: {said} ({Meaning(result.ExitCode)})");
+        if (result.ExitCode == 2 && MachineTargets.TryGetValue(target, out var known))
+        {
+            throw new WorkFailedException(
+                $"Setup refused {target} ({said}): a Setup before launcher contract {known.Since} is too old to {known.Doing}, and one that isn't refuses {known.Refuses}.");
+        }
+
+        throw new WorkFailedException($"Setup's {target} exited with code {result.ExitCode}: {said} ({Meaning(result.ExitCode)})");
     }
 
     // Runs a target for the harness's gateway, naming it (--harness), every target but check acting on one harness's; a

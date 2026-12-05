@@ -5,7 +5,7 @@ gateway itself: it runs **Setup**, the program released with every harness versi
 (cogito2 ADR-0277), through the one path a sudoers rule lets it run as root (cogito2 ADR-0278). This page is what a
 supervisor expects of Setup. It is owned here, on the same terms as the platform protocol
 ([ADR-0010](../docs/architecture/0010-the-protocol-is-written-down-here.md)): Setup, which is cogito2's, checks itself
-against a copy. It is version `2.2`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
+against a copy. It is version `2.3`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
 and no target or option is removed or changes meaning within a major version. Its version, and the supervisor
 protocol's, are also in [`versions.json`](versions.json)
 ([ADR-0042](../docs/architecture/0042-the-contracts-versions-are-in-protocol-versions-json.md)).
@@ -24,6 +24,11 @@ ignores them.
 `machine-status`, which takes no `--harness` and says what the machine is, for the supervisor to report
 ([machines.md](machines.md)). It is additive: a Setup before `2.2` refuses it as an unknown target (exit `2`), and a
 supervisor then skips the read, saying Setup is too old to report the machine.
+
+`2.3` ([ADR-0044](../docs/architecture/0044-machine-work-is-carried-out-through-the-machine-provider.md)) adds the
+targets `machine-configure`, `machine-update` and `machine-reboot`, which take no `--harness` and carry out the
+platform's machine work ([machines.md](machines.md#machine-work)). It is additive: a Setup before `2.3` refuses each as
+an unknown target (exit `2`), and the supervisor fails the work, saying Setup is too old for it.
 
 ## The launcher
 
@@ -63,8 +68,9 @@ such file exists.
 ## Targets
 
 The targets a supervisor runs. Every one but `status` and `machine-status` changes the machine, and converges it to the
-end state, so each is safe to repeat. Each but `machine-status` acts on the gateway of the harness `--harness` names, and
-on nothing of another harness's; `machine-status` reads the machine, and names no harness.
+end state, so each is safe to repeat. Each but the machine's acts on the gateway of the harness `--harness` names, and on
+nothing of another harness's; the machine's (`machine-status`, `machine-configure`, `machine-update`, `machine-reboot`)
+act on the machine, under every harness on it, and name no harness.
 
 | Target | Options | What it does | Time allowed |
 |---|---|---|---|
@@ -75,6 +81,9 @@ on nothing of another harness's; `machine-status` reads the machine, and names n
 | `uninstall` | `--harness <id>` | Removes the harness's gateway, keeping its data folder and connection. | 15 minutes |
 | `purge` | `--harness <id>` | Removes the harness's gateway, its data folder and its connection. | 15 minutes |
 | `machine-status` | | Prints what the machine is (below). Changes nothing. Since `2.2`. | 1 minute |
+| `machine-configure` | `--maintenance off\|security\|managed` | Converges the machine's own updates to the level, with files of Setup's own, and records it for `machine-status`'s `maintenance` (below). Since `2.3`. | 15 minutes |
+| `machine-update` | | Installs the machine's pending updates, leaving every harness running, then prints `machine-status`'s line (below). Since `2.3`. | 60 minutes |
+| `machine-reboot` | | Prints `machine-status`'s line, then reboots the machine, exiting `0` before the reboot takes it (below). Since `2.3`. | 1 minute |
 
 Setup has other targets (`check`, which reads the machine and takes no `--harness`; `reconnect`; `windows-dev`) and
 options (`--key-source`, `--folder`) that a supervisor doesn't use; the key source is Setup's default.
@@ -85,7 +94,7 @@ waits for it to end before the next.
 ### Options
 
 - **`--harness <id>`**: the harness whose gateway the target acts on, 32 hexadecimal digits. Every target but `check`
-  and `machine-status` takes it. Setup refuses (`2`) a target without it, or with any other form, before changing anything; and an install
+  and the machine's takes it. Setup refuses (`2`) a target without it, or with any other form, before changing anything; and an install
   whose key on standard input names another harness.
 - **`--bundle <path>`**: a harness bundle (`.tar.gz`) on the machine, downloaded by the supervisor and checked against
   the assignment's `sha256` ([work.md](work.md)). Setup verifies the bundle's signature, stages it, and runs that
@@ -151,6 +160,26 @@ harness that named.
 A supervisor reads it as it reads `status`: the **last line of the output that starts with `{`**, ignoring a field it
 doesn't know; output with no such line, or one that isn't JSON, is a failed read. Exit `2` is a Setup before `2.2`, which
 doesn't know the target, or a machine with neither `apt` nor `dnf`: the line says which, and the read is skipped.
+
+## The machine's work
+
+Since `2.3`, three targets carry out the platform's machine work ([machines.md](machines.md#machine-work)). Like
+`machine-status`, each takes no `--harness`, refuses (`2`) a machine with neither `apt` nor `dnf` before changing
+anything, and runs only once any other target on the machine has ended.
+
+- **`machine-configure --maintenance <level>`**: converges the machine to the level, `off`, `security` or `managed`
+  (cogito2 ADR-0536): at `security`, the distribution's own automatic security updates, never rebooting; at `managed`,
+  nothing changes outside the platform's window; at `off`, only what Setup wrote is removed. It records the level, which
+  `machine-status` then reports as `maintenance`. A level it doesn't know is refused (`2`). Repeating it changes nothing.
+- **`machine-update`**: refreshes the package lists and runs the distribution's full upgrade with every harness left
+  running (cogito2 ADR-0537); then checks every installed version's dependencies again, refusing (`2`) when the upgrade
+  left one below its minimum, its last line naming the package, what it is, and what the version needs; then prints
+  `machine-status`'s line.
+- **`machine-reboot`**: prints `machine-status`'s line, then asks the machine to reboot and exits `0` before the reboot
+  takes it. Each harness's gateway comes back by its own service. A supervisor running on the machine goes down with it.
+
+A supervisor treats exit `2` of one of these as a Setup before `2.3`, which doesn't know the target, or the refusal the
+target names: the line says which, and the work fails with it.
 
 ## Exit codes
 

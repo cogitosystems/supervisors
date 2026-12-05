@@ -96,8 +96,36 @@ public sealed record WorkAssignment(
     public const string Remove = "remove";
 }
 
-/// <summary>A supervisor's live assignments.</summary>
-public sealed record WorkAssignments(IReadOnlyList<WorkAssignment>? Assignments);
+/// <summary>
+/// A piece of machine work the platform gives a supervisor (feature 0029, ADR-0044, protocol <c>1.6</c>): the machine,
+/// named by exactly one of <see cref="Environment"/>, the catalogue key of a machine-bound environment, or
+/// <see cref="Harness"/>, 32 hexadecimal digits; the epoch every report carries; when it expires unless a report renews
+/// it; the one action to take, <c>configure</c>, <c>update</c> or <c>reboot</c>; and the maintenance level the
+/// environment's owner chose, which <c>configure</c> configures the machine to.
+/// </summary>
+public sealed record MachineAssignment(
+    string? Environment,
+    string? Harness,
+    int Epoch,
+    DateTimeOffset ExpiresAt,
+    string Action,
+    string? Maintenance)
+{
+    public const string Configure = "configure";
+
+    public const string Update = "update";
+
+    public const string Reboot = "reboot";
+
+    /// <summary>The machine as a log line names it: <c>environment default</c>, <c>harness 0f8e…</c>.</summary>
+    public string Named => this.Harness is { } harness ? $"harness {harness}" : $"environment {this.Environment}";
+}
+
+/// <summary>
+/// A supervisor's live assignments, and its live machine work (feature 0029, protocol <c>1.6</c>), which a platform before
+/// <c>1.6</c> doesn't send.
+/// </summary>
+public sealed record WorkAssignments(IReadOnlyList<WorkAssignment>? Assignments, IReadOnlyList<MachineAssignment>? Machines = null);
 
 /// <summary>
 /// A supervisor's report on an assignment (ADR-0295, ADR-0296): its epoch, the phase it observes, a message, its
@@ -157,6 +185,20 @@ public sealed record MachineReport(
     DateTimeOffset? BootedAt,
     string? Maintenance);
 
+/// <summary>
+/// A supervisor's report on a piece of machine work (feature 0029, ADR-0044): the machine, named as the assignment names
+/// it, the other left out; its epoch; the phase it observes, <c>pending</c>, <c>running</c>, <c>rebooting</c>,
+/// <c>done</c> or <c>failed</c>; a message; and <c>done</c> or <c>failed</c> when it ends the work. The null ones are
+/// left out.
+/// </summary>
+public sealed record MachineWorkReport(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Environment,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Harness,
+    int Epoch,
+    string Phase,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Message = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Outcome = null);
+
 /// <summary>Asking for an assigned harness's connection key (ADR-0298): the epoch, and a P-256 point made for this request alone, base64url.</summary>
 public sealed record ConnectionKeyRequest(int Epoch, string EphemeralKey);
 
@@ -191,6 +233,7 @@ public sealed record ConfigurationReport(
 [JsonSerializable(typeof(PreflightReport))]
 [JsonSerializable(typeof(CatalogueBody))]
 [JsonSerializable(typeof(MachineReport))]
+[JsonSerializable(typeof(MachineWorkReport))]
 [JsonSerializable(typeof(ConfigurationResponse))]
 [JsonSerializable(typeof(ConfigurationReport))]
 public sealed partial class ConnectionJsonContext : JsonSerializerContext

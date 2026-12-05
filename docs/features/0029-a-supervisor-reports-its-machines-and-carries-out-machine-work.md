@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #29   |
 | ADRs   | ADR-0043, ADR-0044 |
 
@@ -339,7 +339,7 @@ Feature: A supervisor carries out machine work (phase 2)
 5. **`local`** — `IMachineProvider` under `acting`. **`azure`** — `ListAsync`, VM locks, `IMachineProvider`.
 6. **Tests** — below.
 
-### Phase 2: the supervisor carries out machine work (one session)
+### Phase 2: the supervisor carries out machine work (one session) — implemented
 
 1. **Contracts** — `machines.md` (machine work), `work-assignments` (`machines`), `schemas/machine-work-report`, its
    sample, `signing.md`, `launcher.md` (three targets), `versions.json` (`1.6`, `2.3`).

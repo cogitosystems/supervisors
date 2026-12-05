@@ -25,6 +25,9 @@ internal sealed class FakeAzureCloud : IAzureCloud
 
     public List<VmRequest> Created { get; } = [];
 
+    // The VMs restarted, in order.
+    public List<string> Restarted { get; } = [];
+
     public List<string> NetworksMade { get; } = [];
 
     public ConcurrentDictionary<string, int> SizesAsked { get; } = new();
@@ -45,6 +48,9 @@ internal sealed class FakeAzureCloud : IAzureCloud
 
     // Whether a VM's agent reports ready.
     public bool AgentReady { get; set; } = true;
+
+    // Whether a VM's agent reports ready once it has been restarted; null: as before.
+    public bool? AgentReadyAfterRestart { get; set; }
 
     // A call that never answers, by name, to test a check's limit.
     public string? Hang { get; set; }
@@ -94,6 +100,15 @@ internal sealed class FakeAzureCloud : IAzureCloud
     public Task StartAsync(string name, CancellationToken ct) => this.Call(nameof(this.StartAsync), ct, () => this.Power(name, VmPower.Running));
 
     public Task DeallocateAsync(string name, CancellationToken ct) => this.Call(nameof(this.DeallocateAsync), ct, () => this.Power(name, VmPower.Deallocated));
+
+    // A restart: the VM runs again, booted now (feature 0029).
+    public Task RestartAsync(string name, CancellationToken ct) =>
+        this.Call(nameof(this.RestartAsync), ct, () =>
+        {
+            this.Restarted.Add(name);
+            this.AgentReady = this.AgentReadyAfterRestart ?? this.AgentReady;
+            return this.Power(name, VmPower.Running);
+        });
 
     public Task DeleteAsync(string name, CancellationToken ct) => this.Call(nameof(this.DeleteAsync), ct, () => this.Vms.TryRemove(name, out _));
 
