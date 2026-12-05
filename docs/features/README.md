@@ -24,4 +24,5 @@ order they're refined in.
 | [0017](0017-a-fork-extends-the-supervisors-without-editing-their-files.md) | A fork extends the supervisors without editing their files | In Progress | [#17](https://github.com/cogitosystems/supervisors/issues/17) |
 | [0018](0018-a-provider-is-given-the-catalogue.md) | A provider is given the catalogue the supervisor declares | In Progress | [#18](https://github.com/cogitosystems/supervisors/issues/18) |
 | [0020](0020-a-local-supervisor-runs-several-harnesses.md) | A local supervisor runs several harnesses on its machine | Complete | [#20](https://github.com/cogitosystems/supervisors/issues/20) |
+| [0024](0024-a-supervisor-reports-how-its-store-key-is-protected.md) | A supervisor reports how its store key is protected | Ready | [#24](https://github.com/cogitosystems/supervisors/issues/24) |
 | 0013 | The supervisors repository is made public | Provisional | [#13](https://github.com/cogitosystems/supervisors/issues/13) |

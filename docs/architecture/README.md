@@ -49,3 +49,5 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0035](0035-a-supervisors-store-may-be-a-key-vault.md) | A supervisor's store may be a Key Vault, chosen by `Store` and `StoreUri`; no store key, no file | Accepted | #9 |
 | [0036](0036-a-stopped-azure-harness-vm-is-deallocated.md) | A stopped Azure harness's VM is deallocated, and started again by any action that runs it | Accepted | #9 |
 | [0037](0037-a-container-logs-to-the-console.md) | A supervisor logs to files or the console, chosen by `Log`; the image chooses the console | Accepted | #9 |
+| [0038](0038-a-supervisor-reports-its-key-source-and-what-it-means.md) | A supervisor reports its key source and what protects its store (`key_source`, `key_protection`, protocol 1.4); each source says its protection | Accepted | #24 |
+| [0039](0039-the-installer-records-how-it-sealed-the-store-key.md) | The installer runs `has-tpm2` before sealing, seals explicitly, and records `--key-protection hardware` or `disk` in the unit | Accepted | #24 |
