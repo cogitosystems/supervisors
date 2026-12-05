@@ -1,0 +1,55 @@
+using Cogito.Supervisor.Providers;
+
+namespace Cogito.Supervisor.EndToEnd.Variant;
+
+/// <summary>
+/// The provider <c>echo-test</c> with a machine (feature 0029), when <c>Echo:Machine</c> is true: its harnesses as
+/// <see cref="EchoProvider"/> runs them, and one machine, the environment its catalogue declares, which reads as
+/// <see cref="Status"/> says, as Setup's <c>machine-status</c> would, and whose machine work reports its phase and changes
+/// nothing. Without it, the variant has no machines, as <c>process</c> has none.
+/// </summary>
+internal sealed class EchoMachine(IHarnessProvider harnesses, string environment) : IHarnessProvider, IMachineProvider
+{
+    /// <summary>What the machine is said to be.</summary>
+    public static readonly MachineStatus Status = new(
+        "ubuntu 24.04",
+        12,
+        3,
+        false,
+        DateTimeOffset.Parse("2026-12-01T03:12:00Z", System.Globalization.CultureInfo.InvariantCulture),
+        DateTimeOffset.Parse("2026-11-30T08:00:00Z", System.Globalization.CultureInfo.InvariantCulture),
+        "security");
+
+    public string Kind => harnesses.Kind;
+
+    public Task DeployAsync(IWorkReporter work, CancellationToken cancellationToken) => harnesses.DeployAsync(work, cancellationToken);
+
+    public Task UpdateAsync(IWorkReporter work, CancellationToken cancellationToken) => harnesses.UpdateAsync(work, cancellationToken);
+
+    public Task RestartAsync(IWorkReporter work, CancellationToken cancellationToken) => harnesses.RestartAsync(work, cancellationToken);
+
+    public Task StopAsync(IWorkReporter work, CancellationToken cancellationToken) => harnesses.StopAsync(work, cancellationToken);
+
+    public Task StartAsync(IWorkReporter work, CancellationToken cancellationToken) => harnesses.StartAsync(work, cancellationToken);
+
+    public Task RemoveAsync(IWorkReporter work, CancellationToken cancellationToken) => harnesses.RemoveAsync(work, cancellationToken);
+
+    public Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) => harnesses.PreflightAsync(cancellationToken);
+
+    public Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken) => harnesses.TypesAsync(environment, cancellationToken);
+
+    public Task<IReadOnlyList<Machine>> MachinesAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<Machine>>([Machine.OfEnvironment(environment)]);
+
+    public Task<MachineStatus?> StatusAsync(Machine machine, CancellationToken cancellationToken) =>
+        Task.FromResult(machine == Machine.OfEnvironment(environment) ? Status : null);
+
+    public Task ConfigureAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+        work.ReportAsync(MachinePhases.Running, $"Configuring the machine's updates: {work.Assignment.Maintenance}.", cancellationToken);
+
+    public Task UpdateAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+        work.ReportAsync(MachinePhases.Running, "Updating the machine's packages.", cancellationToken);
+
+    public Task RebootAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+        work.ReportAsync(MachinePhases.Rebooting, "Rebooting the machine.", cancellationToken);
+}

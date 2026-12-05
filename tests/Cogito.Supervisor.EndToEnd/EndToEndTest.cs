@@ -70,8 +70,11 @@ public abstract class EndToEndTest
         }
     }
 
-    /// <summary>Starts the variant against the stand-in, with a new connection key unless <paramref name="withKey"/> is false.</summary>
-    protected SupervisorRun Start(bool withKey = true)
+    /// <summary>
+    /// Starts the variant against the stand-in, with a new connection key unless <paramref name="withKey"/> is false, and
+    /// <paramref name="more"/> after its own arguments.
+    /// </summary>
+    protected SupervisorRun Start(bool withKey = true, params string[] more)
     {
         List<string> arguments =
         [
@@ -85,6 +88,8 @@ public abstract class EndToEndTest
         {
             arguments.AddRange(["--key", this.Platform.IssueSupervisorKey()]);
         }
+
+        arguments.AddRange(more);
 
         return this.Run(arguments);
     }

@@ -19,5 +19,14 @@
       "environment": "default",
       "size": "default"
     }
+  ],
+  "machines": [
+    {
+      "environment": "default",
+      "epoch": 2,
+      "expires_at": "2026-12-06T03:00:00+00:00",
+      "action": "update",
+      "maintenance": "managed"
+    }
   ]
 }

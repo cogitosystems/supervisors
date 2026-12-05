@@ -1,5 +1,5 @@
 # A worked example (feature 0008 R5): one supervisor of a container variant, run unattended. Each container variant's
-# README adds what its provider needs; azure and aws are to come (#9, #10).
+# README adds what its provider needs: azure's, with a template of its own, is deploy/azure/README.md; aws is to come (#10).
 #
 #   VARIANT=<variant> VERSION=<version> docker compose up -d
 #
@@ -23,7 +23,8 @@ services:
     #   KeySource: keyvault
     #   KeySourceUri: https://<vault>.vault.azure.net/secrets/<secret>
     volumes:
-      # its secret store, identity and logs: lose it and the supervisor must be given a new key
+      # its secret store and identity: lose it and the supervisor must be given a new key; its log is the container's
+      # (docker compose logs), unless Log=file writes it here
       - supervisor:/data
 
 volumes:

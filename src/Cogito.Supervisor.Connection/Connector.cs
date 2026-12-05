@@ -22,4 +22,10 @@ public sealed record Connector(string Routes, string IdentityKeyName)
 
     /// <summary>Whether the provider is bound to its machine, reported with <see cref="Provider"/> (ADR-0012).</summary>
     public bool MachineBound { get; init; }
+
+    /// <summary>
+    /// The host it reports with enrolment and the heartbeat: by default <see cref="HostReport.Current"/>, which a host
+    /// gives the store key's source and what protects the store once its store is settled (ADR-0038).
+    /// </summary>
+    public HostReport Host { get; init; } = HostReport.Current;
 }

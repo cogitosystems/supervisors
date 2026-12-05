@@ -3,6 +3,8 @@ namespace Cogito.Supervisor.Secrets;
 /// <summary>
 /// The key source <c>systemd</c> (ADR-0263): the credential <c>store-key</c>, a file in <c>$CREDENTIALS_DIRECTORY</c>
 /// that a unit's <c>LoadCredentialEncrypted=store-key:&lt;file&gt;</c> puts there, decrypted, for that service alone.
+/// It can't tell how the credential was sealed, so its protection is what the unit says, <c>--key-protection</c>
+/// (ADR-0039).
 /// </summary>
 public sealed class SystemdCredentialStoreKey : IStoreKeySource
 {
@@ -15,15 +17,23 @@ public sealed class SystemdCredentialStoreKey : IStoreKeySource
     private readonly string? credentialsDirectory;
 
     /// <param name="credentialsDirectory">systemd's <c>$CREDENTIALS_DIRECTORY</c>, or <see langword="null"/> where there is none.</param>
-    public SystemdCredentialStoreKey(string? credentialsDirectory)
+    /// <param name="protection">
+    /// How the installer sealed the credential, <see cref="KeyProtection.Hardware"/> or <see cref="KeyProtection.Disk"/>;
+    /// <see langword="null"/> when the unit doesn't say.
+    /// </param>
+    public SystemdCredentialStoreKey(string? credentialsDirectory, string? protection = null)
     {
         this.credentialsDirectory = string.IsNullOrWhiteSpace(credentialsDirectory) ? null : credentialsDirectory;
+        this.Protection = protection;
     }
 
     /// <inheritdoc />
     public string Description => this.credentialsDirectory is null
         ? "systemd"
         : $"systemd (the credential '{CredentialName}' in {this.credentialsDirectory})";
+
+    /// <inheritdoc />
+    public string? Protection { get; }
 
     /// <inheritdoc />
     public byte[] Read(string dataDirectory)

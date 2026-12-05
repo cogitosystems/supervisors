@@ -171,6 +171,7 @@ public sealed class KeyVaultStoreKeyTests : DataFolderTest
 
         await Assert.That(source.Description).Contains("'supervisor-store-key'");
         await Assert.That(source.Description).Contains("https://cogito-test.vault.azure.net/");
+        await Assert.That(source.Protection).IsEqualTo(KeyProtection.Vault);
     }
 
     private static KeyVaultStoreKey Source(FakeVault vault) => new(Secret, vault.At);

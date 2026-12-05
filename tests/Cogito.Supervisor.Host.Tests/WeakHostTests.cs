@@ -101,6 +101,60 @@ public sealed class WeakHostTests : IDisposable
         await Assert.That(this.platform.Paths).IsEmpty();
     }
 
+    // Feature 0030, Scenario: The service reads its sealed identity from $CREDENTIALS_DIRECTORY, as its unit gives it
+    [Test]
+    public async Task ASupervisorWhoseIdentityIsSealedReadsItFromItsCredentialAndConnects()
+    {
+        var identity = this.Sealed();
+        this.platform.BeatRefusal = () => FakePlatform.Problem(HttpStatusCode.Forbidden, "urn:cogito2:supervisor:disabled");
+
+        var (exitCode, output) = this.Run("--key-source", "cogito2", "--CREDENTIALS_DIRECTORY", this.Credentials);
+
+        await Assert.That(exitCode).IsEqualTo(ExitCodes.Disabled);
+        await Assert.That(output).Contains($"Supervisor {NodeId} is connecting");
+        await Assert.That(this.platform.Enrolled).IsEqualTo(identity);
+        await Assert.That(this.platform.Enrolments).IsEqualTo(1);
+        await Assert.That(File.Exists(IdentityFile.PathIn(this.Data))).IsFalse();
+    }
+
+    // Feature 0030, Scenario: A new connection key at start is refused while the identity is sealed
+    [Test]
+    public async Task ANewConnectionKeyAtStartIsRefusedWithTwoWhileItsIdentityIsSealed()
+    {
+        this.Sealed();
+        var asked = this.platform.Paths.Count;
+        var another = new ConnectionKey(this.server.Address, NodeId, "another-token").Encode();
+
+        var (exitCode, output) = this.Run("--key-source", "cogito2", "--CREDENTIALS_DIRECTORY", this.Credentials, "--key", another);
+
+        await Assert.That(exitCode).IsEqualTo(2);
+        await Assert.That(output).Contains("reinstall it with the new key");
+        await Assert.That(this.platform.Paths.Count).IsEqualTo(asked);
+        await Assert.That(File.Exists(IdentityFile.PathIn(this.Data))).IsFalse();
+    }
+
+    private string Credentials => Path.Combine(this.folder, "credentials");
+
+    /// <summary>
+    /// Enrols an identity as <c>install</c> does and puts it where systemd decrypts the unit's credential; answers its
+    /// public key.
+    /// </summary>
+    private string Sealed()
+    {
+        Directory.CreateDirectory(this.Data);
+        Directory.CreateDirectory(this.Credentials);
+        var connection = ConnectionKey.TryParse(this.Key, out var parsed) ? parsed : throw new InvalidOperationException("Not a connection key.");
+        using var source = new ReleasedStoreKey(
+            Connector.Supervisor with { Provider = "fake" },
+            connection,
+            () => null,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
+            () => new SocketsHttpHandler(),
+            save: (accepted, identity) => File.WriteAllBytes(Path.Combine(this.Credentials, IdentityFile.CredentialName), IdentityFile.Serialize(accepted, identity)));
+        SecretStoreComposition.Open(this.Data, source).Dispose();
+        return source.Identity!.PublicKeySpki;
+    }
+
     private (int ExitCode, string Output) Run(params string[] args)
     {
         var output = new StringWriter();

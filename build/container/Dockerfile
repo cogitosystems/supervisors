@@ -2,7 +2,7 @@
 #
 # A container variant's image (feature 0008 R1; ADR-0021, ADR-0022): the variant's self-contained, single-file
 # cogito-supervisor, the one its archive would carry for the platform, run unattended as a non-root user with its data
-# folder (its secret store, identity and logs) the volume /data.
+# folder (its secret store and identity) the volume /data.
 #
 # Built by the build program, not by hand: `./build.sh image --variant <project>` for this machine, `images-push` for
 # linux/amd64 and linux/arm64. Its context is artifacts/image/<variant>/, which the build program fills from the
@@ -34,7 +34,12 @@ USER 1654
 # a deployment may name another key source. Refused, it stays up and asks again rather than exit, since its runtime
 # would start it again whatever its exit code (cogito2 ADR-0333). Its first connection key is Connection__InitialKey,
 # read only while it holds none (ADR-0023).
+#
+# Its log is its standard output, which its runtime collects (ADR-0037); a settings file mounted at /settings is read
+# when there is one, after its own and before the environment (ADR-0033).
 ENV KeySource=cogito2 \
-    OnRefusal=wait
+    OnRefusal=wait \
+    Log=console \
+    SettingsFile=/settings/appsettings.json
 
 ENTRYPOINT ["/app/cogito-supervisor", "--data", "/data"]

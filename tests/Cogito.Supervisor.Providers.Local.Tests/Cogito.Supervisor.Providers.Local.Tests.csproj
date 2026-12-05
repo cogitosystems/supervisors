@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <Compile Include="../Cogito.Supervisor.Host.Tests/Work/FakeReporter.cs" Link="Sdk/FakeReporter.cs" />
+    <Compile Include="../Cogito.Supervisor.Host.Tests/Work/FakeMachineReporter.cs" Link="Sdk/FakeMachineReporter.cs" />
     <Compile Include="../Cogito.Supervisor.Connection.Tests/FakePlatform.cs" Link="Sdk/FakePlatform.cs" />
     <Compile Include="../Cogito.Supervisor.Connection.Tests/FakePlatformServer.cs" Link="Sdk/FakePlatformServer.cs" />
   </ItemGroup>

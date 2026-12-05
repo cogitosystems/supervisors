@@ -3,5 +3,7 @@
   "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGG0KSlecFlrFw50A4XHSJuzajnbFXHOJn27Kyj/bLkz+T7InYaBsesYMHjwFd/lTRxi24m9FflJmhtz15hhzjQ==",
   "provider": "local",
   "machine_bound": true,
-  "build": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  "build": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "key_source": "systemd",
+  "key_protection": "hardware"
 }

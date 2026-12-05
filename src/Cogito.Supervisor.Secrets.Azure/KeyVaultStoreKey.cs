@@ -49,6 +49,9 @@ public sealed class KeyVaultStoreKey : IStoreKeySource
     /// <inheritdoc />
     public string Description => $"keyvault (the secret '{this.name}' in {this.vault})";
 
+    /// <inheritdoc />
+    public string? Protection => KeyProtection.Vault;
+
     /// <summary>
     /// The source for the secret <paramref name="secretUri"/> names (<c>--key-source-uri</c>), read as the workload
     /// identity: a managed identity in Azure, the developer's Azure CLI sign-in locally. Nothing interactive.

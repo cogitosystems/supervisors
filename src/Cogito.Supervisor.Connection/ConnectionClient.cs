@@ -25,6 +25,9 @@ public sealed partial class ConnectionClient
     private readonly string segment;
     private readonly Connector connector;
 
+    /// <summary>The program this client connects for, and the host it reports.</summary>
+    internal Connector Connector => this.connector;
+
     public ConnectionClient(HttpClient http, Connector connector)
     {
         ArgumentNullException.ThrowIfNull(connector);
@@ -35,7 +38,8 @@ public sealed partial class ConnectionClient
 
     /// <summary>
     /// Enrolls this node (FR1): POSTs the token, the public key and the provider the connector names, if any, with what
-    /// its kind means (ADR-0012) and the program's build digest (ADR-0018).
+    /// its kind means (ADR-0012), the program's build digest (ADR-0018), and from <see cref="Connector.Host"/> the store
+    /// key's source and what protects the store (ADR-0038).
     /// Answers <see cref="EnrollOutcome.Enrolled"/> on a 2xx, <see cref="EnrollOutcome.Refused"/> on a 403 and
     /// <see cref="EnrollOutcome.WrongKind"/> on a 409 that says the node's environment is of another kind, or is a
     /// machine it cannot join (ADR-0339); throws
@@ -48,8 +52,9 @@ public sealed partial class ConnectionClient
     /// <summary>Enrolls this node as <see cref="EnrollAsync"/> does, and says why when the platform refuses it (ADR-0334).</summary>
     public async Task<EnrollAnswer> EnrollDetailedAsync(string nodeId, string token, string publicKeySpki, CancellationToken cancellationToken)
     {
+        var host = this.connector.Host;
         var request = this.connector.Provider is { } provider
-            ? new EnrollRequest(token, publicKeySpki, provider, this.connector.MachineBound, HostReport.Current.Build)
+            ? new EnrollRequest(token, publicKeySpki, provider, this.connector.MachineBound, host.Build, host.KeySource, host.KeyProtection)
             : new EnrollRequest(token, publicKeySpki);
         using var response = await this.http.PostAsJsonAsync(
             $"{this.segment}/{nodeId}/enroll", request, ConnectionJsonContext.Default.EnrollRequest, cancellationToken);

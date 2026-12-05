@@ -42,7 +42,8 @@ public sealed class CatalogueSource(IHarnessProvider provider, CatalogueOptions 
 // Reports the supervisor's catalogue (R4, ADR-0462): once it is enrolled, at start, and again whenever what it composes
 // differs from the last it sent, which it checks at every preflight run (the signal) and on the preflight's timer. A
 // report that does not send is tried again with the preflight's backoff. A machine-bound environment held by another
-// machine, or a catalogue the platform refuses, is logged as an error and not sent again until the catalogue changes.
+// machine, an environment that holds another behaviour for the supervisor's kind (ADR-0012), or a catalogue the platform
+// refuses as invalid, is logged as an error and not sent again until the catalogue changes.
 public sealed class CatalogueService(
     CatalogueSource source,
     ConnectionClient client,
@@ -108,6 +109,9 @@ public sealed class CatalogueService(
                         break;
                     case CatalogueOutcome.MachineTaken:
                         logger.LogError("Supervisor {NodeId}'s catalogue was refused: {Detail}", nodeId, result.Detail);
+                        break;
+                    case CatalogueOutcome.WrongKind:
+                        logger.LogError("Supervisor {NodeId}'s catalogue was refused for its kind: {Detail}", nodeId, result.Detail);
                         break;
                     case CatalogueOutcome.Invalid:
                         logger.LogError("Supervisor {NodeId}'s catalogue was refused as invalid: {Detail}", nodeId, result.Detail);

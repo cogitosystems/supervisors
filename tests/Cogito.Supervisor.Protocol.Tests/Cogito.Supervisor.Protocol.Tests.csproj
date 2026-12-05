@@ -23,6 +23,7 @@
     <None Include="../../protocol/schemas/*.json" LinkBase="protocol/schemas" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../protocol/samples/*.json" LinkBase="protocol/samples" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../protocol/vectors/*.json" LinkBase="protocol/vectors" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../protocol/versions.json;../../protocol/README.md;../../protocol/launcher.md" LinkBase="protocol" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

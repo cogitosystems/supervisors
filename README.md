@@ -1,10 +1,12 @@
 # supervisors
 
 Supervisors for the Cogito² platform, used to manage harness deployments. A supervisor enrols with the platform, holds
-its signed event stream, and carries out each harness's work through its **provider**; today the one provider is
-`local`, which runs the machine's own harness under systemd. How the supervisor runs, installs and is configured is in
-[src/Cogito.Supervisor.Local/README.md](src/Cogito.Supervisor.Local/README.md). What a supervisor and the platform say
-to each other, and what it expects of the Setup it drives, is the [protocol](protocol/README.md), version 1.1.
+its signed event stream, and carries out each harness's work through its **provider**: `local`, which runs the
+machine's own harnesses under systemd, and `azure`, which runs each harness on a VM of its own in Azure. How the
+supervisor runs, installs and is configured is in [src/Cogito.Supervisor.Local/README.md](src/Cogito.Supervisor.Local/README.md);
+how an `azure` supervisor is stood up in Azure, in [deploy/azure/](deploy/azure/README.md). What a supervisor and the
+platform say to each other, and what it expects of the Setup it drives, is the [protocol](protocol/README.md), version
+1.3.
 
 The code was imported from cogito2 (#4), and is being made ready to publish under MIT: the epic is
 [#11](https://github.com/cogitosystems/supervisors/issues/11), and [docs/](docs/README.md) holds its specs and decisions.
@@ -57,12 +59,15 @@ otherwise, as a fork's or a local build's is. The label is for people: it grants
 | `src/Cogito.Supervisor.Providers` | what a provider implements and registers, and the decisions Setup is driven by |
 | `src/Cogito.Supervisor.Providers.Local` | the provider `local`, and its install as a systemd service |
 | `src/Cogito.Supervisor.Local` | `local`'s variant: its `Main`, settings and `supervisor.sh`; its program is `cogito-supervisor` |
+| `src/Cogito.Supervisor.Providers.Azure` | the provider `azure`: a VM per harness in one resource group, driven by Setup through managed Run Command |
+| `src/Cogito.Supervisor.Azure` | `azure`'s variant, a container variant: its image is `ghcr.io/cogitosystems/supervisor-azure` |
 | `src/Cogito.Supervisor.Connection`, `src/Cogito.Supervisor.Sealing` | connecting to the platform, and sealing what it sends |
-| `src/Cogito.Supervisor.Secrets`, `src/Cogito.Supervisor.Secrets.Azure` | the secret store and its key sources |
+| `src/Cogito.Supervisor.Secrets`, `src/Cogito.Supervisor.Secrets.Azure` | the secret store (a file, or a Key Vault: `Store`) and its key sources |
 | `src/Cogito.Supervisor.Bundles` | checking a harness bundle's signature and checksums, as Setup does |
 | `protocol/` | the supervisor protocol: its pages, JSON Schemas, samples and test vectors |
 | `install/` | the installer, `install.sh`, which the build writes the bundle keys and the download host into |
 | `deploy/container/` | a worked example of a container variant's supervisor, run unattended with Docker Compose |
+| `deploy/azure/` | a template that stands an `azure` supervisor up in Azure Container Apps, its store in a Key Vault of its own |
 | `tests/` | their unit tests; `Cogito.Supervisor.Protocol.Tests` checks the client against `protocol/`; `Cogito.Supervisor.EndToEnd` runs the supervisor end to end against a stand-in platform (below); `Cogito.Supervisor.Install.Tests` runs the installer in a container against a stand-in download host; `Cogito.Supervisor.Image.Tests` runs the test variant's image against the stand-in platform |
 | `build/` | the build program, and `container/Dockerfile`, every container variant's image |
 
@@ -80,9 +85,9 @@ comes from nuget.org, so restore needs no token. Then:
 |---|---|
 | `build` | builds every project in Release, writing `artifacts/variants/`: the variants the projects under `src/` declare (`SupervisorVariant`, ADR-0024) |
 | `test` | runs every test project; the reports go to `artifacts/test-results`. On Linux this includes the end-to-end suite, which downloads the published echo harness once into `artifacts/echo/`, and the image tests, for which it first builds the test variant's image |
-| `archive` | writes `artifacts/archives/supervisor-<variant>-<version>-<rid>.tar.gz` for each variant declared (`local`) on `linux-x64` and `linux-arm64`, logging each one's SHA-256 |
+| `archive` | writes `artifacts/archives/supervisor-<variant>-<version>-<rid>.tar.gz` for each variant declared (`azure`, `local`) on `linux-x64` and `linux-arm64`, logging each one's SHA-256 |
 | `inputs` | gathers what a tag publishes into `artifacts/inputs/`: the archives (each with an `inputs.json` naming its variant, version, runtime identifier and commit), `install-<version>.sh` with the bundle keys and `https://downloads.cogito2.ai` written in, `supervisor.pem` holding those keys (the releases repository signs only with one of them), and `SHA256SUMS` over them |
-| `smoke` | on Linux, runs each variant's archive for this machine with no key source, and expects it to refuse with exit code 2 |
+| `smoke` | on Linux, runs each variant's archive for this machine with no key source, and expects it to refuse, saying why, with exit code 2, or 1 when its provider refuses its options (`azure`, given none) |
 | `image` | builds a container variant's image for this machine's architecture and loads it as `supervisor-<variant>:<version>`, reporting its size: `--variant <project>`, the project folder of a container variant (`<SupervisorContainer>true</SupervisorContainer>`) or of the test variant, `tests/Cogito.Supervisor.EndToEnd.Variant` |
 | `images-push` | builds each container variant's image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/<owner>/supervisor-<variant>:<version>`, or with `--variant <project>` (repeatable) only those; with none declared, as today, it pushes nothing and says so |
 | `standalone` | fails if a project references or imports anything outside the repository, or restores a package from a source other than nuget.org |
@@ -101,8 +106,8 @@ to `https://downloads.cogito2.ai/supervisor/` with its index; releasing a versio
 pinned version (ADR-0016, ADR-0017).
 
 The same tag pushes each container variant's image, both architectures in one manifest, to
-`ghcr.io/cogitosystems/supervisor-<variant>:<version>` (CI's `images` job, `./build.sh images-push`; ADR-0021). There
-is no container variant yet (`azure` and `aws` are #9 and #10), so no image is pushed; the test variant's never is.
+`ghcr.io/cogitosystems/supervisor-<variant>:<version>` (CI's `images` job, `./build.sh images-push`; ADR-0021): today
+`azure`'s; the test variant's never is.
 
 ## Testing end to end
 

@@ -1,3 +1,5 @@
+using Cogito.Supervisor.Secrets;
+
 namespace Cogito.Supervisor.Providers.Local.Tests.Installation;
 
 /// <summary><c>uninstall</c> (R9, ADR-0264) against a fake machine: the service, its unit and credential go; the data stays unless asked.</summary>
@@ -6,7 +8,7 @@ public sealed class UninstallTests : InstallerTestBase
     [Test]
     public async Task ItStopsTheServiceAndDeletesItsUnitAndCredentialAndKeepsTheData()
     {
-        await this.InstallAsync();
+        await this.InstallAsync(keySource: StoreKeySource.Systemd);
         this.Host.Commands.Clear();
 
         var exitCode = await this.UninstallAsync();
@@ -17,6 +19,28 @@ public sealed class UninstallTests : InstallerTestBase
         await Assert.That(this.Host.DeletedDirectories).IsEmpty();
         await Assert.That(File.Exists(this.StorePath)).IsTrue();
         await Assert.That(this.Output.ToString()).Contains($"Its data folder, {this.Data}, is kept");
+    }
+
+    // Feature 0025, Scenario: Uninstalling a weak host and keeping its data; Feature 0030, Scenario: Uninstall: its sealed
+    // identity goes with its unit
+    [Test]
+    public async Task AWeakHostLosesItsUnitSealedIdentityRuleAndLauncherAndKeepsADataFolderOnlyAConnectionKeyOpens()
+    {
+        await this.InstallAsync(key: ConnectionKey(Guid.NewGuid().ToString("N")));
+        await Assert.That(this.Host.Files.ContainsKey(IdentityPath)).IsTrue();
+        this.Host.Commands.Clear();
+
+        var exitCode = await this.UninstallAsync();
+
+        await Assert.That(exitCode).IsEqualTo(0);
+        await Assert.That(string.Join('\n', this.Host.Lines)).IsEqualTo("systemctl disable --now cogito-supervisor\nsystemctl daemon-reload");
+        await Assert.That(this.Written).IsEmpty();
+        await Assert.That(this.Host.Files.ContainsKey(IdentityPath)).IsFalse();
+        await Assert.That(File.Exists(Path.Combine(this.Data, "identity.json"))).IsFalse();
+        await Assert.That(this.Output.ToString()).Contains("Removed cogito-supervisor.service and its sealed identity.");
+        await Assert.That(this.Output.ToString()).DoesNotContain("sealed store key");
+        await Assert.That(this.Output.ToString()).Contains($"Its data folder, {this.Data}, is kept. It opens again only with a connection key for the same supervisor");
+        await Assert.That(this.Output.ToString()).DoesNotContain("--store-key -");
     }
 
     [Test]
@@ -46,9 +70,9 @@ public sealed class UninstallTests : InstallerTestBase
     [Test]
     public async Task OnlyTheNamedInstallationIsRemoved()
     {
-        await this.InstallAsync();
+        await this.InstallAsync(keySource: StoreKeySource.Systemd);
         var edge = this.OtherData("edge-2");
-        await this.InstallAsync(data: edge, name: "edge-2");
+        await this.InstallAsync(data: edge, name: "edge-2", keySource: StoreKeySource.Systemd);
 
         var exitCode = await this.UninstallAsync(name: "edge-2", deleteData: true);
 

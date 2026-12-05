@@ -27,7 +27,8 @@ public sealed class WorkClientTests : IDisposable
 
         var work = await this.client.GetWorkAsync(NodeId, CancellationToken.None);
 
-        var assignment = work!.Single();
+        var assignment = work!.Assignments!.Single();
+        await Assert.That(work.Machines).IsEmpty();
         await Assert.That(assignment.Harness).IsEqualTo(Harness);
         await Assert.That(assignment.Epoch).IsEqualTo(3);
         await Assert.That(assignment.Action).IsEqualTo(WorkAssignment.Remove);

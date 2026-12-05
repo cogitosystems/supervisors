@@ -30,6 +30,10 @@ public sealed class ReleasedStoreKeyTests : IDisposable
         try
         {
             Directory.Delete(this.folder, recursive: true);
+            if (Directory.Exists(this.Credentials))
+            {
+                Directory.Delete(this.Credentials, recursive: true);
+            }
         }
         catch (IOException)
         {
@@ -55,6 +59,15 @@ public sealed class ReleasedStoreKeyTests : IDisposable
         await Assert.That(saved.Connection).IsEqualTo(Key());
         await Assert.That(saved.Identity.PublicKeySpki).IsEqualTo(source.Identity.PublicKeySpki);
         await Assert.That(source.Description).Contains("cogito2");
+    }
+
+    // Feature 0024, ADR-0038: a key released at every start is protected by the platform
+    [Test]
+    public async Task ItIsProtectedByThePlatform()
+    {
+        using var source = this.Source(Key());
+
+        await Assert.That(((IStoreKeySource)source).Protection).IsEqualTo(KeyProtection.Platform);
     }
 
     [Test]
@@ -102,6 +115,87 @@ public sealed class ReleasedStoreKeyTests : IDisposable
 
         await Assert.That(second.Identity!.PublicKeySpki).IsEqualTo(identity);
         await Assert.That(this.platform.Enrolments).IsEqualTo(1);
+    }
+
+    // Feature 0030: the installer is handed the new identity to seal, and identity.json is never written.
+    [Test]
+    public async Task ANewIdentityIsHandedToSaveInsteadOfWritten()
+    {
+        (ConnectionKey Connection, IdentityKey Identity)? saved = null;
+        using var source = new ReleasedStoreKey(
+            Connector.Gateway, Key(), () => null, this.logger, () => this.platform, save: (connection, identity) => saved = (connection, identity));
+
+        source.Read(this.folder);
+
+        await Assert.That(saved!.Value.Connection).IsEqualTo(Key());
+        await Assert.That(saved.Value.Identity.PublicKeySpki).IsEqualTo(this.platform.Enrolled);
+        await Assert.That(File.Exists(IdentityFile.PathIn(this.folder))).IsFalse();
+        await Assert.That(this.logger.Warnings.Any(warning => warning.Contains("identity.json", StringComparison.Ordinal))).IsFalse();
+    }
+
+    // Feature 0030, Scenario: The service reads its sealed identity, is released its key, and says which it read
+    [Test]
+    public async Task ASealedIdentityIsReadFromTheCredential()
+    {
+        var identity = this.Seal();
+
+        using var source = this.Source(null, credentials: this.Credentials);
+        var key = source.Read(this.folder);
+
+        await Assert.That(key).IsEquivalentTo(this.platform.StoreKey);
+        await Assert.That(source.Identity!.PublicKeySpki).IsEqualTo(identity);
+        await Assert.That(this.platform.Enrolments).IsEqualTo(1);
+        await Assert.That(this.logger.Messages).Contains(message => message.Contains("sealed credential", StringComparison.Ordinal));
+        await Assert.That(this.logger.Warnings.Any(warning => warning.Contains("identity.json", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(File.Exists(IdentityFile.PathIn(this.folder))).IsFalse();
+    }
+
+    // Feature 0030, Scenario: A new connection key at start is refused, before the platform is called (exit 2)
+    [Test]
+    public async Task ANewKeyGivenAtStartIsRefusedWhileTheIdentityIsSealed()
+    {
+        this.Seal();
+        var asked = this.platform.Paths.Count;
+
+        using var source = this.Source(Key("another-token"), credentials: this.Credentials);
+        var refusal = Refusal(() => source.Read(this.folder));
+
+        await Assert.That(refusal).IsNotTypeOf<RefusedStoreKeyException>();
+        await Assert.That(refusal.Message).IsEqualTo(
+            "This supervisor's identity is sealed to this machine, and a new connection key can't be taken at start: reinstall it with the new key ('sudo ./supervisor.sh uninstall', then install).");
+        await Assert.That(this.platform.Paths.Count).IsEqualTo(asked);
+        await Assert.That(File.Exists(IdentityFile.PathIn(this.folder))).IsFalse();
+    }
+
+    // Feature 0030, Scenario: The same connection key at start: it starts as without it
+    [Test]
+    public async Task TheSealedConnectionGivenAtStartStartsAsWithoutIt()
+    {
+        var identity = this.Seal();
+
+        using var source = this.Source(Key(), credentials: this.Credentials);
+
+        await Assert.That(source.Read(this.folder)).IsEquivalentTo(this.platform.StoreKey);
+        await Assert.That(source.Identity!.PublicKeySpki).IsEqualTo(identity);
+        await Assert.That(this.platform.Enrolments).IsEqualTo(1);
+    }
+
+    // Feature 0030, Scenario: An installed weak host from before: identity.json, and the warning about its plaintext
+    [Test]
+    public async Task WithNoCredentialIdentityJsonIsReadAndWarnedAbout()
+    {
+        string identity;
+        using (var first = this.Source(Key()))
+        {
+            first.Read(this.folder);
+            identity = first.Identity!.PublicKeySpki;
+        }
+
+        using var source = this.Source(null, credentials: this.Credentials);
+        source.Read(this.folder);
+
+        await Assert.That(source.Identity!.PublicKeySpki).IsEqualTo(identity);
+        await Assert.That(this.logger.Warnings.Any(warning => warning.Contains("identity.json", StringComparison.Ordinal) && warning.Contains("permissions", StringComparison.Ordinal))).IsTrue();
     }
 
     // A new connection key is a new identity (ADR-0260), which replaces the saved one once the platform has taken it.
@@ -431,8 +525,29 @@ public sealed class ReleasedStoreKeyTests : IDisposable
         throw new InvalidOperationException("Expected a StoreKeyException and none was thrown.");
     }
 
-    private ReleasedStoreKey Source(ConnectionKey? given, Func<ConnectionKey?>? ask = null, TimeProvider? time = null) =>
-        new(Connector.Gateway, given, ask ?? (() => null), this.logger, () => this.platform, time);
+    private ReleasedStoreKey Source(ConnectionKey? given, Func<ConnectionKey?>? ask = null, TimeProvider? time = null, string? credentials = null) =>
+        new(Connector.Gateway, given, ask ?? (() => null), this.logger, () => this.platform, time, credentialsDirectory: credentials);
+
+    /// <summary>The folder systemd decrypts a unit's credentials into, <c>$CREDENTIALS_DIRECTORY</c>, beside the data folder.</summary>
+    private string Credentials => this.folder + "-credentials";
+
+    /// <summary>
+    /// Connects as the installer does, the new identity handed over and put where the unit's credential would be
+    /// decrypted (Feature 0030); answers the identity's public key.
+    /// </summary>
+    private string Seal()
+    {
+        Directory.CreateDirectory(this.Credentials);
+        using var source = new ReleasedStoreKey(
+            Connector.Gateway,
+            Key(),
+            () => null,
+            this.logger,
+            () => this.platform,
+            save: (connection, identity) => File.WriteAllBytes(Path.Combine(this.Credentials, IdentityFile.CredentialName), IdentityFile.Serialize(connection, identity)));
+        source.Read(this.folder);
+        return source.Identity!.PublicKeySpki;
+    }
 
     private sealed class RecordingLogger : ILogger
     {

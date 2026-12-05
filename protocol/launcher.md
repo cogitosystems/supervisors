@@ -5,13 +5,30 @@ gateway itself: it runs **Setup**, the program released with every harness versi
 (cogito2 ADR-0277), through the one path a sudoers rule lets it run as root (cogito2 ADR-0278). This page is what a
 supervisor expects of Setup. It is owned here, on the same terms as the platform protocol
 ([ADR-0010](../docs/architecture/0010-the-protocol-is-written-down-here.md)): Setup, which is cogito2's, checks itself
-against a copy. It is version `2.0`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
-and no target or option is removed or changes meaning within a major version.
+against a copy. It is version `2.3`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
+and no target or option is removed or changes meaning within a major version. Its version, and the supervisor
+protocol's, are also in [`versions.json`](versions.json)
+([ADR-0042](../docs/architecture/0042-the-contracts-versions-are-in-protocol-versions-json.md)).
 
 `2.0` ([ADR-0028](../docs/architecture/0028-setup-holds-a-gateway-per-harness.md)) gives a machine a gateway per
 harness: every target but `check` names its harness with `--harness`, and `status` answers for that harness's gateway,
 without `harness`. It breaks `1.0`, which held one gateway per machine; no `local` machine was in use, and a machine
 set up by a `1.0` Setup is reinstalled. A supervisor of this version needs a Setup that speaks `2.0`.
+
+`2.1` ([ADR-0041](../docs/architecture/0041-launcher-contract-2-1-adds-the-runtime-and-the-sandbox.md)) adds
+`runtime` and `sandbox` to `status`: what the agent runtime and the sandbox a harness version may carry beside its
+gateway are. It is additive: a `2.0` Setup writes neither, which a supervisor reads as `null`, and a `2.0` supervisor
+ignores them.
+
+`2.2` ([ADR-0043](../docs/architecture/0043-a-provider-that-has-machines-reports-them-daily.md)) adds the target
+`machine-status`, which takes no `--harness` and says what the machine is, for the supervisor to report
+([machines.md](machines.md)). It is additive: a Setup before `2.2` refuses it as an unknown target (exit `2`), and a
+supervisor then skips the read, saying Setup is too old to report the machine.
+
+`2.3` ([ADR-0044](../docs/architecture/0044-machine-work-is-carried-out-through-the-machine-provider.md)) adds the
+targets `machine-configure`, `machine-update` and `machine-reboot`, which take no `--harness` and carry out the
+platform's machine work ([machines.md](machines.md#machine-work)). It is additive: a Setup before `2.3` refuses each as
+an unknown target (exit `2`), and the supervisor fails the work, saying Setup is too old for it.
 
 ## The launcher
 
@@ -50,8 +67,10 @@ such file exists.
 
 ## Targets
 
-The targets a supervisor runs. Every one but `status` changes the machine, and converges it to the end state, so each is
-safe to repeat. Each acts on the gateway of the harness `--harness` names, and on nothing of another harness's.
+The targets a supervisor runs. Every one but `status` and `machine-status` changes the machine, and converges it to the
+end state, so each is safe to repeat. Each but the machine's acts on the gateway of the harness `--harness` names, and on
+nothing of another harness's; the machine's (`machine-status`, `machine-configure`, `machine-update`, `machine-reboot`)
+act on the machine, under every harness on it, and name no harness.
 
 | Target | Options | What it does | Time allowed |
 |---|---|---|---|
@@ -61,6 +80,10 @@ safe to repeat. Each acts on the gateway of the harness `--harness` names, and o
 | `start`, `stop`, `restart` | `--harness <id>` | The harness's gateway's service. | 1 minute |
 | `uninstall` | `--harness <id>` | Removes the harness's gateway, keeping its data folder and connection. | 15 minutes |
 | `purge` | `--harness <id>` | Removes the harness's gateway, its data folder and its connection. | 15 minutes |
+| `machine-status` | | Prints what the machine is (below). Changes nothing. Since `2.2`. | 1 minute |
+| `machine-configure` | `--maintenance off\|security\|managed` | Converges the machine's own updates to the level, with files of Setup's own, and records it for `machine-status`'s `maintenance` (below). Since `2.3`. | 15 minutes |
+| `machine-update` | | Installs the machine's pending updates, leaving every harness running, then prints `machine-status`'s line (below). Since `2.3`. | 60 minutes |
+| `machine-reboot` | | Prints `machine-status`'s line, then reboots the machine, exiting `0` before the reboot takes it (below). Since `2.3`. | 1 minute |
 
 Setup has other targets (`check`, which reads the machine and takes no `--harness`; `reconnect`; `windows-dev`) and
 options (`--key-source`, `--folder`) that a supervisor doesn't use; the key source is Setup's default.
@@ -71,7 +94,7 @@ waits for it to end before the next.
 ### Options
 
 - **`--harness <id>`**: the harness whose gateway the target acts on, 32 hexadecimal digits. Every target but `check`
-  takes it. Setup refuses (`2`) a target without it, or with any other form, before changing anything; and an install
+  and the machine's takes it. Setup refuses (`2`) a target without it, or with any other form, before changing anything; and an install
   whose key on standard input names another harness.
 - **`--bundle <path>`**: a harness bundle (`.tar.gz`) on the machine, downloaded by the supervisor and checked against
   the assignment's `sha256` ([work.md](work.md)). Setup verifies the bundle's signature, stages it, and runs that
@@ -87,7 +110,7 @@ waits for it to end before the next.
 written, nulls too:
 
 ```json
-{"installed":"1.4.0","key_source":"systemd","connected":true,"active":true}
+{"installed":"1.4.0","key_source":"systemd","connected":true,"active":true,"runtime":"running","sandbox":"ready"}
 ```
 
 | Field | |
@@ -96,12 +119,67 @@ written, nulls too:
 | `key_source` | The key source it was installed with, `systemd` or `cogito2`, or `null`. |
 | `connected` | Whether the harness's data folder holds a connection: an identity, and its data. True for a gateway uninstalled with its data kept. |
 | `active` | Whether the harness's gateway's service is active. |
+| `runtime` | The agent runtime of the version installed for the harness: `running` (its service is active), `waiting` (its path unit is active and its service not: the gateway hasn't written its configuration yet), `failed` (its service failed), `stopped` (neither is active), or `null` (the version has no runtime, or none is installed). Since `2.1`. |
+| `sandbox` | The sandbox engine of the version installed for the harness: `ready` (the harness's Podman socket answers and its image is there), `unavailable` (the version has a sandbox that isn't ready), or `null` (the version has none, or none is installed). Since `2.1`. |
 
-A harness Setup holds nothing of is `{"installed":null,"key_source":null,"connected":false,"active":false}`. `1.0`'s
+A harness Setup holds nothing of is
+`{"installed":null,"key_source":null,"connected":false,"active":false,"runtime":null,"sandbox":null}`. `1.0`'s
 `harness` is gone: the caller named it.
+
+A supervisor reads an absent `runtime` or `sandbox` (a `2.0` Setup's) as `null`, and shows a value it doesn't know as
+it is. Neither fails an action: after one that leaves a harness started, a supervisor reads `status` again and its
+`started` report names them where they are not `null` (`The gateway is started at version 1.4.0; its runtime is
+waiting for its configuration.`).
 
 A supervisor reads the **last line of the output that starts with `{`**, and ignores a field it doesn't know. Output
 with no such line, or one that isn't JSON, is a failure of the action.
+
+## `machine-status`
+
+`machine-status` takes no `--harness`. It prints log lines, then one line that is a JSON object
+([`machine-status`](schemas/machine-status.schema.json)) describing the machine, compact, every field written, nulls too:
+
+```json
+{"os":"ubuntu 24.04","updates_pending":12,"security_updates_pending":3,"reboot_required":false,"last_updated_at":"2026-12-01T03:12:00Z","booted_at":"2026-11-30T08:00:00Z","maintenance":"security"}
+```
+
+| Field | |
+|---|---|
+| `os` | The operating system: `/etc/os-release`'s `ID` and `VERSION_ID`, `ubuntu 24.04`; `null` when it can't be read. |
+| `updates_pending` | How many packages have an update the package manager would install (`apt list --upgradable`, `dnf check-update`). |
+| `security_updates_pending` | How many of them are security updates, or `null` where the package manager can't say. |
+| `reboot_required` | Whether the machine needs a reboot to finish an update (`/var/run/reboot-required`, `needs-restarting -r`). |
+| `last_updated_at` | When packages were last upgraded, or `null`. |
+| `booted_at` | When the machine last booted. |
+| `maintenance` | The level Setup last configured the machine's updates to, `off`, `security` or `managed`, or `null` when it has configured none. |
+
+It refuses (`2`) a machine with neither `apt` nor `dnf`, before reading anything. It changes nothing, and so may be run
+at any time but beside another target: a supervisor runs it only once any target on the machine has ended, whichever
+harness that named.
+
+A supervisor reads it as it reads `status`: the **last line of the output that starts with `{`**, ignoring a field it
+doesn't know; output with no such line, or one that isn't JSON, is a failed read. Exit `2` is a Setup before `2.2`, which
+doesn't know the target, or a machine with neither `apt` nor `dnf`: the line says which, and the read is skipped.
+
+## The machine's work
+
+Since `2.3`, three targets carry out the platform's machine work ([machines.md](machines.md#machine-work)). Like
+`machine-status`, each takes no `--harness`, refuses (`2`) a machine with neither `apt` nor `dnf` before changing
+anything, and runs only once any other target on the machine has ended.
+
+- **`machine-configure --maintenance <level>`**: converges the machine to the level, `off`, `security` or `managed`
+  (cogito2 ADR-0536): at `security`, the distribution's own automatic security updates, never rebooting; at `managed`,
+  nothing changes outside the platform's window; at `off`, only what Setup wrote is removed. It records the level, which
+  `machine-status` then reports as `maintenance`. A level it doesn't know is refused (`2`). Repeating it changes nothing.
+- **`machine-update`**: refreshes the package lists and runs the distribution's full upgrade with every harness left
+  running (cogito2 ADR-0537); then checks every installed version's dependencies again, refusing (`2`) when the upgrade
+  left one below its minimum, its last line naming the package, what it is, and what the version needs; then prints
+  `machine-status`'s line.
+- **`machine-reboot`**: prints `machine-status`'s line, then asks the machine to reboot and exits `0` before the reboot
+  takes it. Each harness's gateway comes back by its own service. A supervisor running on the machine goes down with it.
+
+A supervisor treats exit `2` of one of these as a Setup before `2.3`, which doesn't know the target, or the refusal the
+target names: the line says which, and the work fails with it.
 
 ## Exit codes
 

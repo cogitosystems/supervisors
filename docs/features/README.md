@@ -18,8 +18,15 @@ order they're refined in.
 | [0005](0005-the-supervisors-are-tested-end-to-end-without-cogito2s-source.md) | The supervisors are tested end to end without cogito2's source | Complete | [#5](https://github.com/cogitosystems/supervisors/issues/5) |
 | [0007](0007-supervisors-take-their-bundle-from-the-assignment.md) | Supervisors take their bundle from the assignment | Complete | [#7](https://github.com/cogitosystems/supervisors/issues/7) |
 | [0008](0008-a-public-supervisor-image-runs-unattended.md) | A public supervisor image runs unattended | Complete | [#8](https://github.com/cogitosystems/supervisors/issues/8) |
+| [0009](0009-the-azure-provider.md) | The azure provider | Ready | [#9](https://github.com/cogitosystems/supervisors/issues/9) |
 | [0012](0012-official-supervisors-are-released-by-the-releases-repository.md) | Official supervisors are released by the releases repository (with #14's label) | Complete | [#12](https://github.com/cogitosystems/supervisors/issues/12), [#14](https://github.com/cogitosystems/supervisors/issues/14) |
+| [0016](0016-a-catalogue-refused-for-its-kind-is-not-retried.md) | A catalogue refused for its kind's behaviour is not retried | Complete | [#16](https://github.com/cogitosystems/supervisors/issues/16) |
 | [0017](0017-a-fork-extends-the-supervisors-without-editing-their-files.md) | A fork extends the supervisors without editing their files | In Progress | [#17](https://github.com/cogitosystems/supervisors/issues/17) |
 | [0018](0018-a-provider-is-given-the-catalogue.md) | A provider is given the catalogue the supervisor declares | In Progress | [#18](https://github.com/cogitosystems/supervisors/issues/18) |
-| [0020](0020-a-local-supervisor-runs-several-harnesses.md) | A local supervisor runs several harnesses on its machine | In Progress | [#20](https://github.com/cogitosystems/supervisors/issues/20) |
+| [0020](0020-a-local-supervisor-runs-several-harnesses.md) | A local supervisor runs several harnesses on its machine | Complete | [#20](https://github.com/cogitosystems/supervisors/issues/20) |
+| [0024](0024-a-supervisor-reports-how-its-store-key-is-protected.md) | A supervisor reports how its store key is protected | Complete | [#24](https://github.com/cogitosystems/supervisors/issues/24) |
+| [0025](0025-a-supervisor-without-a-tpm-installs-as-a-weak-host.md) | A supervisor on a machine without a TPM installs as a weak host | Complete | [#25](https://github.com/cogitosystems/supervisors/issues/25) |
+| [0027](0027-setups-status-reports-the-harnesss-runtime-and-sandbox.md) | Setup's status reports the harness's runtime and sandbox (launcher contract 2.1, `versions.json`) | Complete | [#27](https://github.com/cogitosystems/supervisors/issues/27) |
+| [0029](0029-a-supervisor-reports-its-machines-and-carries-out-machine-work.md) | A supervisor reports its machines and carries out machine work (two phases) | Complete | [#29](https://github.com/cogitosystems/supervisors/issues/29) |
+| [0030](0030-a-weak-hosts-identity-is-sealed-where-it-can-be.md) | A weak host's identity is sealed where it can be | Complete | [#30](https://github.com/cogitosystems/supervisors/issues/30) |
 | 0013 | The supervisors repository is made public | Provisional | [#13](https://github.com/cogitosystems/supervisors/issues/13) |

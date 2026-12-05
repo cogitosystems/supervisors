@@ -1,3 +1,5 @@
+using Cogito.Supervisor.Secrets;
+
 namespace Cogito.Supervisor.Providers.Local.Installation;
 
 /// <summary>What <c>install</c> was asked for.</summary>
@@ -5,11 +7,17 @@ namespace Cogito.Supervisor.Providers.Local.Installation;
 /// <param name="ConnectionKey">The connection key, <c>--key</c>, or <see langword="null"/> to be asked for it.</param>
 /// <param name="Name">The installation's name, <c>--name</c>.</param>
 /// <param name="StoreKeyFromStandardInput">Whether the person supplies the store key on standard input, <c>--store-key -</c>.</param>
+/// <param name="KeySource">
+/// The store key's source, <c>--key-source</c>: <see cref="StoreKeySource.Systemd"/> or <see cref="StoreKeySource.Cogito2"/>,
+/// or <see langword="null"/> when none is named, which is <see cref="StoreKeySource.Cogito2"/> on every machine (Feature
+/// 0030, ADR-0045).
+/// </param>
 internal sealed record InstallOptions(
     string? DataDirectory,
     string? ConnectionKey,
     string Name,
-    bool StoreKeyFromStandardInput);
+    bool StoreKeyFromStandardInput,
+    StoreKeySource? KeySource = null);
 
 /// <summary>What <c>uninstall</c> was asked for.</summary>
 internal sealed record UninstallOptions(string Name, bool DeleteData);
@@ -27,7 +35,7 @@ public static class InstallCommand
     private const string Usage =
         """
         Usage:
-          sudo ./supervisor.sh install --data <folder> --key <connection key> [--name <name>] [--store-key -]
+          sudo ./supervisor.sh install --data <folder> --key <connection key> [--name <name>] [--key-source systemd|cogito2] [--store-key -]
           sudo ./supervisor.sh uninstall [--name <name>] [--delete-data]
         """;
 
@@ -58,6 +66,7 @@ public static class InstallCommand
         string? data = null, key = null;
         var name = SystemdUnit.DefaultName;
         var storeKey = false;
+        StoreKeySource? keySource = null;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -81,12 +90,21 @@ public static class InstallCommand
 
                     storeKey = true;
                     break;
+                case "--key-source":
+                    // Only the two a Linux service can be installed with (ADR-0040): sealed to this machine, or released by Cogito².
+                    keySource = Value(args, ref i) switch
+                    {
+                        "systemd" => StoreKeySource.Systemd,
+                        "cogito2" => StoreKeySource.Cogito2,
+                        var other => throw new FormatException($"--key-source is systemd or cogito2, not '{other}'."),
+                    };
+                    break;
                 default:
                     throw new FormatException($"install does not take '{args[i]}'.");
             }
         }
 
-        return new InstallOptions(data, key, name, storeKey);
+        return new InstallOptions(data, key, name, storeKey, keySource);
     }
 
     internal static UninstallOptions ParseUninstall(ReadOnlySpan<string> args)

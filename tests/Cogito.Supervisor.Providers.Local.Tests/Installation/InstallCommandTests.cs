@@ -1,4 +1,5 @@
 using Cogito.Supervisor.Providers.Local.Installation;
+using Cogito.Supervisor.Secrets;
 
 namespace Cogito.Supervisor.Providers.Local.Tests.Installation;
 
@@ -31,6 +32,36 @@ public sealed class InstallCommandTests
         var options = InstallCommand.ParseInstall(["--data", "/var/lib/cogito/supervisor"]);
 
         await Assert.That(options).IsEqualTo(new InstallOptions("/var/lib/cogito/supervisor", null, "supervisor", false));
+    }
+
+    // Feature 0025: the machine decides unless --key-source names one of the two a service is installed with.
+    [Test]
+    [Arguments("systemd", StoreKeySource.Systemd)]
+    [Arguments("cogito2", StoreKeySource.Cogito2)]
+    public async Task InstallReadsTheKeySource(string named, StoreKeySource source)
+    {
+        var options = InstallCommand.ParseInstall(["--data", "/var/lib/cogito/supervisor", "--key-source", named]);
+
+        await Assert.That(options.KeySource).IsEqualTo(source);
+        await Assert.That(InstallCommand.ParseInstall(["--data", "/var/lib/cogito/supervisor"]).KeySource).IsNull();
+    }
+
+    // Feature 0025, Scenario: A key source the installer doesn't know
+    [Test]
+    [Arguments("dpapi")]
+    [Arguments("keyvault")]
+    [Arguments("Cogito2")]
+    public async Task AKeySourceTheInstallerDoesNotKnowIsRefusedBeforeAnythingIsMade(string named)
+    {
+        var host = new FakeHost();
+        var output = new StringWriter();
+
+        var exitCode = await InstallCommand.RunAsync(["install", "--data", "/var/lib/cogito/supervisor", "--key-source", named], host, output);
+
+        await Assert.That(exitCode).IsEqualTo(2);
+        await Assert.That(output.ToString()).Contains("--key-source is systemd or cogito2");
+        await Assert.That(output.ToString()).Contains("[--key-source systemd|cogito2]");
+        await Assert.That(host.Commands).IsEmpty();
     }
 
     [Test]

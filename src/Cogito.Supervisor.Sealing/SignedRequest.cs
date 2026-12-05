@@ -99,6 +99,13 @@ public static class Purposes
 
     // Reporting a supervisor's catalogue, the environments and sizes it deploys into: POST /supervisors/{id}/catalogue (ADR-0462).
     public const string Catalogue = "cogito2-catalogue";
+
+    // Reporting one of a supervisor's machines, as Setup's machine-status says it is: POST /supervisors/{id}/machines/report
+    // (feature 0029, ADR-0043).
+    public const string MachineReport = "cogito2-machine-report";
+
+    // Reporting a supervisor's machine work: POST /supervisors/{id}/machines/work/report (feature 0029, ADR-0044).
+    public const string MachineWorkReport = "cogito2-machine-work-report";
 }
 
 /// <summary>What a sealed value is bound to, its HPKE <c>info</c>, so that it opens for nothing else (ADR-0270, ADR-0273).</summary>

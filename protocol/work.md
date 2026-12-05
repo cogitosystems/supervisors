@@ -42,6 +42,10 @@ every live assignment of this supervisor.
 | `bundles` | The version's bundles, one per runtime identifier: `rid`, `address` to download it from, and its `sha256` (lower-case hexadecimal). `null` when no version is targeted. |
 | `environment`, `size` | The keys, of the supervisor's catalogue, of the environment and size the harness is placed on. |
 
+Since `1.6` the answer also holds `machines`: the supervisor's live machine work, a machine's `configure`, `update` or
+`reboot`, carried out beside the assignments under the same rules ([machines.md](machines.md#machine-work)). A platform
+before `1.6` sends none.
+
 A supervisor carries out each assignment it isn't already carrying out, several at once. An assignment for a harness it
 is already working on, at a newer epoch, is taken up when the current work ends. It acts on nothing it wasn't assigned.
 

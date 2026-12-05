@@ -20,6 +20,9 @@ public sealed class DpapiStoreKey : IStoreKeySource
     public string Description => $"dpapi (the protected key {KeyFileName} in the data folder)";
 
     /// <inheritdoc />
+    public string? Protection => KeyProtection.Account;
+
+    /// <inheritdoc />
     public byte[] Read(string dataDirectory)
     {
         ArgumentException.ThrowIfNullOrEmpty(dataDirectory);

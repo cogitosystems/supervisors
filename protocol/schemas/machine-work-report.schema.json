@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/machine-work-report.schema.json",
+  "title": "Machine work report",
+  "description": "POST /supervisors/{id}/machines/work/report, signed for cogito2-machine-work-report: a report on a piece of the supervisor's machine work, naming its machine by exactly one of environment and harness, as the work does. Protocol 1.6.",
+  "type": "object",
+  "required": ["epoch", "phase"],
+  "oneOf": [
+    {
+      "required": ["environment"],
+      "properties": { "environment": { "type": "string" }, "harness": { "type": "null" } }
+    },
+    {
+      "required": ["harness"],
+      "properties": { "harness": { "type": "string" }, "environment": { "type": "null" } }
+    }
+  ],
+  "properties": {
+    "environment": {
+      "description": "The machine of a machine-bound environment: the environment's key in the supervisor's catalogue.",
+      "type": ["string", "null"],
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "maxLength": 63
+    },
+    "harness": {
+      "description": "The machine of a harness, where the supervisor's kind makes a machine per harness: the harness, 32 hexadecimal digits.",
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "epoch": {
+      "description": "The work's epoch.",
+      "type": "integer"
+    },
+    "phase": {
+      "description": "The phase the supervisor observes.",
+      "enum": ["pending", "running", "rebooting", "done", "failed"]
+    },
+    "message": {
+      "description": "What is happening, for people; on a failure, why.",
+      "type": "string"
+    },
+    "outcome": {
+      "description": "Present when the report ends the work. A reboot is ended by the platform, and has none.",
+      "enum": ["done", "failed"]
+    }
+  }
+}

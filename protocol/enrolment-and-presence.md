@@ -34,6 +34,7 @@ Body: [`enroll-request`](schemas/enroll-request.schema.json). Not signed: the to
 | `provider` | The supervisor's kind: 1 to 32 lower-case letters, digits and single hyphens (`local`, `hetzner`, a fork's own). Absent, it is `local`. |
 | `machine_bound` | Whether the kind is bound to its machine (below). Optional. |
 | `build` | The build digest ([below](#the-build-build)). Optional; added in `1.1`. |
+| `key_source`, `key_protection` | The store key's source and what protects the store ([below](#the-stores-protection-key_source-and-key_protection)). Optional; added in `1.4`. |
 
 A supervisor enrols when the platform says it isn't enrolled: at its first heartbeat (`409`), and when asking for its
 store key (`409`, [store-key.md](store-key.md)). Enrolling with the key already enrolled is harmless; enrolling a new key
@@ -85,6 +86,7 @@ Body: [`signed-beat`](schemas/signed-beat.schema.json), signed in the body ([sig
 | `signature` | Over `{id}\n{timestamp}` ([signing.md](signing.md#a-beat)). |
 | `os`, `architecture`, `version` | The host report: the operating system as a person names it (`Ubuntu 24.04.3 LTS`), `x64` or `arm64`, and the supervisor program's version. Shown to its owners, never relied on, and not signed. |
 | `build` | Part of the host report: the build digest ([below](#the-build-build)). Optional; added in `1.1`. |
+| `key_source`, `key_protection` | Part of the host report: the store key's source and what protects the store ([below](#the-stores-protection-key_source-and-key_protection)). Optional; added in `1.4`. |
 
 A supervisor beats every **30 seconds**. The platform counts it connected while beats arrive within **90 seconds** of
 each other (cogito2 ADR-0216), and disconnected after. The host report goes with the first beat after the supervisor
@@ -102,6 +104,32 @@ index (`https://downloads.cogito2.ai/supervisor/index.json`, whose archives list
 identifier, and **Custom** otherwise, including when it sends no `build`. The label is shown to its owners and nothing
 depends on it: anything a program sends can be repeated by another, so it proves nothing. A platform that doesn't know
 `build` ignores it.
+
+### The store's protection: `key_source` and `key_protection`
+
+How the supervisor's secret store is protected, which differs widely from one machine to another
+([ADR-0038](../docs/architecture/0038-a-supervisor-reports-its-key-source-and-what-it-means.md)). Both go
+with enrolment and with the host report, and each is left out when the supervisor doesn't know it.
+
+- `key_source`: the name of the store key's source, as `--key-source` takes it (`systemd`, `dpapi`, `keyvault`,
+  `configuration`, `cogito2`, or a fork's own): 1 to 32 lower-case letters, digits and single hyphens. Absent when the
+  store is a Key Vault (`--store keyvault`), which has no key.
+- `key_protection`: what protects the store, one of:
+
+| Value | Meaning |
+|---|---|
+| `hardware` | Sealed with this machine's TPM: the disk alone doesn't give it away. |
+| `vault` | Held in a cloud vault, read through the workload identity (`keyvault`, or `--store keyvault`). |
+| `platform` | Released by Cogito² at every start (`cogito2`, [store-key.md](store-key.md)); disabling the supervisor stops it. |
+| `account` | Protected by the operating-system account it runs as (`dpapi`). |
+| `disk` | Sealed with a secret on the same disk: whoever has the disk has the key. |
+| `configuration` | Given in configuration, in the clear to whoever can read it (`configuration`). |
+
+`systemd` reports `hardware` or `disk` as its installer sealed the key
+([ADR-0039](../docs/architecture/0039-the-installer-records-how-it-sealed-the-store-key.md)), and nothing when its unit
+doesn't say. A later minor version may add a value: a reader treats one it doesn't know as absent. Neither field
+carries the key or anything about where it is kept. They are shown to owners and grant nothing: anything a program
+sends can be repeated by another, so they prove nothing. A platform that doesn't know them ignores them.
 
 | Answer | Meaning | What a supervisor does |
 |---|---|---|

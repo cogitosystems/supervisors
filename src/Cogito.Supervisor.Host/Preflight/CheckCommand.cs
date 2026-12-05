@@ -22,11 +22,13 @@ public static class CheckCommand
 
     internal static bool Handles(string[] args) => args.Length > 0 && args[0] == Verb;
 
-    /// <param name="source">The store key's source, already settled.</param>
+    /// <param name="open">
+    /// Opens the store the supervisor runs with: <c>secrets.dat</c> with its key source's key, or its vault (ADR-0035).
+    /// </param>
     /// <param name="released">The key source <c>cogito2</c>, whose identity and connection live beside the store, or none.</param>
     /// <param name="configuredPlatform">The platform's address as configuration gives it, ahead of the saved connection's.</param>
     internal static async Task<int> RunAsync(
-        IStoreKeySource source,
+        Func<ISecretsStore> open,
         ReleasedStoreKey? released,
         string dataDirectory,
         IHarnessProvider provider,
@@ -35,10 +37,10 @@ public static class CheckCommand
         TextWriter output,
         CatalogueOptions? catalogue = null)
     {
-        EncryptedFileSecretsStore store;
+        ISecretsStore store;
         try
         {
-            store = SecretStoreComposition.Open(dataDirectory, source);
+            store = open();
         }
         catch (StoreKeyException exception)
         {
@@ -46,7 +48,7 @@ public static class CheckCommand
             return exception is RefusedStoreKeyException refused ? refused.ExitCode : SupervisorProgram.NoStoreKey;
         }
 
-        using (store)
+        using (store as IDisposable)
         {
             var connection = released?.Connection ?? SavedConnection.LoadOrSave(null, store.Get, store.Set, SupervisorProgram.ConnectionPrefix);
             var platform = !string.IsNullOrWhiteSpace(configuredPlatform) && Uri.TryCreate(configuredPlatform, UriKind.Absolute, out var configured)

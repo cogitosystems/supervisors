@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/gateway-status.schema.json",
   "title": "Gateway status",
-  "description": "The last line of Setup's status --harness <id> output that is a JSON object: what that harness's gateway is (launcher.md). Every field is written, nulls too. Launcher contract 2.0.",
+  "description": "The last line of Setup's status --harness <id> output that is a JSON object: what that harness's gateway is (launcher.md). Every field is written, nulls too. Launcher contract 2.1.",
   "type": "object",
   "required": ["installed", "key_source", "connected", "active"],
   "properties": {
@@ -21,6 +21,14 @@
     "active": {
       "description": "Whether the harness's gateway's service is active.",
       "type": "boolean"
+    },
+    "runtime": {
+      "description": "The agent runtime of the version installed for the harness: running, waiting (for its configuration), failed or stopped; null when the version has none or none is installed. Not an enum, so that a value a later minor version adds is valid. Since 2.1; absent from a 2.0 Setup's status, which is read as null.",
+      "type": ["string", "null"]
+    },
+    "sandbox": {
+      "description": "The sandbox engine of the version installed for the harness: ready or unavailable; null when the version has none or none is installed. Not an enum, so that a value a later minor version adds is valid. Since 2.1; absent from a 2.0 Setup's status, which is read as null.",
+      "type": ["string", "null"]
     }
   }
 }

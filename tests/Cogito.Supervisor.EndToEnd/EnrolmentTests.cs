@@ -26,6 +26,12 @@ public sealed class EnrolmentTests : EndToEndTest
         await Assert.That(enrolment.GetProperty("build").GetString()).IsEqualTo(build);
         var host = this.SupervisorSent("heartbeat").First(beat => beat.Taken && beat.Body!.Value.TryGetProperty("os", out _)).Body!.Value;
         await Assert.That(host.GetProperty("build").GetString()).IsEqualTo(build);
+
+        // its store key's source and what protects the store, as the suite's key source gives them (feature 0024, ADR-0038)
+        await Assert.That(enrolment.GetProperty("key_source").GetString()).IsEqualTo("cogito2");
+        await Assert.That(enrolment.GetProperty("key_protection").GetString()).IsEqualTo("platform");
+        await Assert.That(host.GetProperty("key_source").GetString()).IsEqualTo("cogito2");
+        await Assert.That(host.GetProperty("key_protection").GetString()).IsEqualTo("platform");
     }
 
     [Test]

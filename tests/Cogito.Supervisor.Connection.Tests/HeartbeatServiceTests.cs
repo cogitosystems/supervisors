@@ -161,6 +161,33 @@ public sealed class HeartbeatServiceTests
         await Assert.That(beat.Build).IsEqualTo(HostReport.Current.Build);
     }
 
+    // Feature 0024, ADR-0038: the beat that carries the host carries the store key's source and what protects the store,
+    // from the connector, and each is left out when it is unknown
+    [Test]
+    [Arguments("systemd", "hardware")]
+    [Arguments("systemd", null)]
+    [Arguments(null, "vault")]
+    public async Task TheHostCarriesTheKeySourceAndWhatProtectsTheStore(string? source, string? protection)
+    {
+        using var identity = IdentityKey.Create();
+        var handler = new RecordingHandler(_ => HttpStatusCode.NoContent);
+        var connector = Descriptor with { Host = HostReport.Current with { KeySource = source, KeyProtection = protection } };
+        var client = new ConnectionClient(new HttpClient(handler) { BaseAddress = new Uri("http://node.test/") }, connector);
+        var service = Service(client, identity, Options(), new WatchedClock());
+
+        await service.StartAsync(CancellationToken.None);
+        await Until(() => handler.HeartbeatCount >= 1, "the first beat");
+        await service.StopAsync(CancellationToken.None);
+
+        var body = handler.Requests.First(request => request.Path.EndsWith("/heartbeat", StringComparison.Ordinal)).Body;
+        var beat = JsonSerializer.Deserialize(body, ConnectionJsonContext.Default.SignedBeat)!;
+        await Assert.That(beat.Os).IsEqualTo(HostReport.Current.Os);
+        await Assert.That(beat.KeySource).IsEqualTo(source);
+        await Assert.That(beat.KeyProtection).IsEqualTo(protection);
+        await Assert.That(body.Contains("key_source", StringComparison.Ordinal)).IsEqualTo(source is not null);
+        await Assert.That(body.Contains("key_protection", StringComparison.Ordinal)).IsEqualTo(protection is not null);
+    }
+
     // A disabled supervisor (or a revoked harness) is refused its heartbeat: it stops, rather than keep asking (ADR-0255).
     [Test]
     public async Task AForbiddenHeartbeatStopsTheHostWithTheDisabledExitCode()

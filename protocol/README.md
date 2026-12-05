@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.2
+# The supervisor protocol, version 1.6
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -13,14 +13,15 @@ served.
 
 | Page | What it covers |
 |---|---|
-| [enrolment-and-presence.md](enrolment-and-presence.md) | The connection key; `enroll`, `heartbeat`, `goodbye`; the host report; `machine_bound`; `build` |
+| [enrolment-and-presence.md](enrolment-and-presence.md) | The connection key; `enroll`, `heartbeat`, `goodbye`; the host report; `machine_bound`; `build`; `key_source`, `key_protection` |
 | [work.md](work.md) | The event stream (`ready`, `work`, `preflight`); `work`; `work/{harness}/report`; `work/{harness}/key` |
 | [catalogue-and-preflight.md](catalogue-and-preflight.md) | `catalogue`; `preflight` |
+| [machines.md](machines.md) | `machines/report`: what each of a supervisor's machines is, and when it is reported; machine work, `GET work`'s `machines` and `machines/work/report` |
 | [store-key.md](store-key.md) | `storekey`: the store key the platform holds and releases at every start |
 | [signing.md](signing.md) | The identity key; a beat's signature; a signed request's headers and purposes |
 | [sealing.md](sealing.md) | HPKE (RFC 9180): the suite, and what each `info` binds |
 | [refusals.md](refusals.md) | Every problem type, and the exit codes a supervisor ends with |
-| [launcher.md](launcher.md) | Setup's launcher: its path and sudoers rule, targets, options, `status`, exit codes |
+| [launcher.md](launcher.md) | Setup's launcher: its path and sudoers rule, targets, options, `status`, `machine-status`, the machine's work, exit codes |
 
 [`schemas/`](schemas/) holds a JSON Schema (2020-12) for every body, [`samples/`](samples/) a valid sample of each, and
 [`vectors/`](vectors/) a signature and a sealed message, made with test keys, that an implementation can check itself
@@ -32,12 +33,15 @@ against.
 | A beat | [`signed-beat`](schemas/signed-beat.schema.json) | `POST heartbeat`, `POST goodbye` |
 | Asking for a sealed key | [`release-request`](schemas/release-request.schema.json), [`connection-key-request`](schemas/connection-key-request.schema.json) | `POST storekey`, `POST work/{harness}/key` |
 | A sealed key | [`release-response`](schemas/release-response.schema.json) | their `200` |
-| Assignments | [`work-assignments`](schemas/work-assignments.schema.json) | `GET work`'s `200` |
+| Assignments and machine work | [`work-assignments`](schemas/work-assignments.schema.json) | `GET work`'s `200` |
 | A report on an assignment | [`work-report`](schemas/work-report.schema.json) | `POST work/{harness}/report` |
 | Preflight | [`preflight-report`](schemas/preflight-report.schema.json) | `POST preflight` |
 | Catalogue | [`catalogue`](schemas/catalogue.schema.json) | `POST catalogue` |
+| A machine | [`machine-report`](schemas/machine-report.schema.json) | `POST machines/report` |
+| A report on machine work | [`machine-work-report`](schemas/machine-work-report.schema.json) | `POST machines/work/report` |
 | A refusal | [`problem`](schemas/problem.schema.json) | any `4xx` that names a reason |
 | What a harness's gateway is | [`gateway-status`](schemas/gateway-status.schema.json) | Setup's `status --harness` (not the platform's) |
+| What a machine is | [`machine-status`](schemas/machine-status.schema.json) | Setup's `machine-status` (not the platform's) |
 
 ## Conventions
 
@@ -64,7 +68,23 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.2`.** Nothing in a request names a version. `1.2` removed enrolment's optional
+- **This document is version `1.6`.** Nothing in a request names a version. `1.6` added machine work: `machines` in
+  `GET work`'s answer, each a machine's `configure`, `update` or `reboot`, and the route
+  `POST /supervisors/{id}/machines/work/report`, signed for `cogito2-machine-work-report`
+  ([machines.md](machines.md#machine-work),
+  [ADR-0044](../docs/architecture/0044-machine-work-is-carried-out-through-the-machine-provider.md)); a supervisor
+  that doesn't know `machines` ignores it, and a platform before `1.6` sends none. `1.5` added the route
+  `POST /supervisors/{id}/machines/report`, signed for `cogito2-machine-report`: what each of a supervisor's machines
+  is, read with Setup's `machine-status` ([machines.md](machines.md),
+  [ADR-0043](../docs/architecture/0043-a-provider-that-has-machines-reports-them-daily.md)); a platform that doesn't
+  know the route answers `404`, which a supervisor logs, reporting the machine again at its next read. `1.4` added the optional `key_source`
+  and `key_protection` to enrolment and the host report: the store key's source and what protects the store
+  ([enrolment-and-presence.md](enrolment-and-presence.md#the-stores-protection-key_source-and-key_protection),
+  [ADR-0038](../docs/architecture/0038-a-supervisor-reports-its-key-source-and-what-it-means.md)); a platform
+  that doesn't know them ignores them. `1.3` added `urn:cogito2:supervisor:kind`
+  to a catalogue's `409` answers ([refusals.md](refusals.md)): a catalogue declaring an environment whose kind holds
+  another `machine_bound` is logged and not sent again until it changes. The platform already sent it; an older
+  supervisor reads it as any other `409`. `1.2` removed enrolment's optional
   `holds_one_harness` and the problem type `urn:cogito2:supervisor:too-many-harnesses`
   ([ADR-0029](../docs/architecture/0029-no-kind-holds-one-harness.md)): an exception to the rule below, taken outright
   because nothing had adopted them, and harmless on the wire (a platform ignores the absent field; a supervisor treats
@@ -85,9 +105,19 @@ versioned by its rules, not on the wire.
 - Version 1 is today's routes, at today's paths: no prefix.
 
 The [launcher contract](launcher.md) is versioned by the same rules: `status` only ever gains fields, a target or option
-is never removed or changed in meaning within a major version. It is version `2.0`, which broke `1.0` to give a machine
-a gateway per harness ([ADR-0028](../docs/architecture/0028-setup-holds-a-gateway-per-harness.md)); with no `local`
-machine in use, the break was taken outright, and a `1.0` machine is reinstalled.
+is never removed or changed in meaning within a major version. It is version `2.3`, which added the targets
+`machine-configure`, `machine-update` and `machine-reboot`
+([ADR-0044](../docs/architecture/0044-machine-work-is-carried-out-through-the-machine-provider.md)); `2.2` added the
+target `machine-status` ([ADR-0043](../docs/architecture/0043-a-provider-that-has-machines-reports-them-daily.md)); `2.1`
+added `runtime` and `sandbox` to `status`
+([ADR-0041](../docs/architecture/0041-launcher-contract-2-1-adds-the-runtime-and-the-sandbox.md)). `2.0`
+broke `1.0` to give a machine a gateway per harness
+([ADR-0028](../docs/architecture/0028-setup-holds-a-gateway-per-harness.md)); with no `local` machine in use, the break
+was taken outright, and a `1.0` machine is reinstalled.
+
+[`versions.json`](versions.json) holds both versions, `MAJOR.MINOR`, for a reader of a copy of `protocol/`
+([ADR-0042](../docs/architecture/0042-the-contracts-versions-are-in-protocol-versions-json.md)). A change that moves a
+version changes it and the prose together, and the protocol's tests check that they agree.
 
 ## Changing the protocol
 

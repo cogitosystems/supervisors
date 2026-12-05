@@ -20,8 +20,9 @@ public sealed class SchemaTests
     /// <summary>The bodies a supervisor sends and reads, one schema each (R2).</summary>
     private static readonly string[] Bodies =
     [
-        "catalogue", "connection-key-request", "enroll-request", "gateway-status", "preflight-report", "problem",
-        "release-request", "release-response", "signed-beat", "work-assignments", "work-report",
+        "catalogue", "connection-key-request", "enroll-request", "gateway-status", "machine-report", "machine-status",
+        "machine-work-report", "preflight-report", "problem", "release-request", "release-response", "signed-beat",
+        "work-assignments", "work-report",
     ];
 
     public static IEnumerable<string> SchemaNames() => Protocol.SchemaNames();
@@ -111,6 +112,47 @@ public sealed class SchemaTests
         }
     }
 
+    // Feature 0024, ADR-0038 (1.4): the store key's source and what protects the store, on enrolment and the host report
+    [Test]
+    public async Task TheStoresProtectionGoesWithEnrolmentAndTheHost()
+    {
+        var platform = new Capturing();
+        var host = HostReport.Current with { KeySource = "systemd", KeyProtection = "disk" };
+        var client = platform.Client(LocalRegistration.Instance.Connector with { Host = host });
+        using var identity = Identity();
+        var now = DateTimeOffset.UtcNow;
+
+        await client.EnrollAsync(NodeId, "the-token", identity.PublicKeySpki, CancellationToken.None);
+        await client.HeartbeatAsync(
+            NodeId,
+            new SignedBeat(now, identity.Sign(NodeId, now), host.Os, host.Architecture, host.Version, host.Build, host.KeySource, host.KeyProtection),
+            CancellationToken.None);
+
+        await Assert.That(Protocol.Errors("enroll-request", platform.Requests[0].Body)).IsEmpty();
+        await Assert.That(Protocol.Errors("signed-beat", platform.Requests[1].Body)).IsEmpty();
+        foreach (var request in platform.Requests)
+        {
+            using var body = JsonDocument.Parse(request.Body);
+            await Assert.That(body.RootElement.GetProperty("key_source").GetString()).IsEqualTo("systemd");
+            await Assert.That(body.RootElement.GetProperty("key_protection").GetString()).IsEqualTo("disk");
+        }
+    }
+
+    [Test]
+    [Arguments("enroll-request")]
+    [Arguments("signed-beat")]
+    public async Task AKeySourceIsASlugAndAProtectionAnyString(string name)
+    {
+        var sample = JsonNode.Parse(Protocol.Sample(name))!.AsObject();
+
+        // a protection a later minor version adds is not a schema violation: a reader treats it as absent
+        sample["key_protection"] = "enclave";
+        await Assert.That(Protocol.Errors(name, sample.ToJsonString())).IsEmpty();
+
+        sample["key_source"] = "Systemd";
+        await Assert.That(string.Join("\n", Protocol.Errors(name, sample.ToJsonString()))).Contains("key_source");
+    }
+
     [Test]
     public async Task TheStoreKeyRequestIsValid()
     {
@@ -146,6 +188,30 @@ public sealed class SchemaTests
 
         await Assert.That(platform.Requests.Single().Path).IsEqualTo($"/supervisors/{NodeId}/work/{Harness}/report");
         await Assert.That(Protocol.Errors("work-report", platform.Body)).IsEmpty();
+    }
+
+    // Feature 0029, R7: the machine work report as the machine work reporter builds it, naming its machine either way
+    [Test]
+    [Arguments("default", null, MachinePhases.Running, "Updating the machine's packages.", null)]
+    [Arguments(null, Harness, MachinePhases.Rebooting, "Restarting harness-a1b2 through Azure.", null)]
+    [Arguments("default", null, MachinePhases.Done, null, "done")]
+    [Arguments(null, Harness, MachinePhases.Failed, "Setup refused machine-update (error: podman 4.9.3 is below 5.0.)", "failed")]
+    public async Task AMachineWorkReportIsValid(string? environment, string? harness, string phase, string? message, string? outcome)
+    {
+        var platform = new Capturing();
+
+        await platform.Client(LocalRegistration.Instance.Connector).ReportMachineWorkAsync(
+            NodeId, new MachineWorkReport(environment, harness, 2, phase, message, outcome), CancellationToken.None);
+
+        await Assert.That(platform.Requests.Single().Path).IsEqualTo($"/supervisors/{NodeId}/machines/work/report");
+        await Assert.That(Protocol.Errors("machine-work-report", platform.Body)).IsEmpty();
+    }
+
+    [Test]
+    public async Task AMachineWorkReportNamingBothMachinesOrNeitherIsInvalid()
+    {
+        await Assert.That(Protocol.Errors("machine-work-report", """{"environment":"default","harness":"a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d","epoch":2,"phase":"running"}""")).IsNotEmpty();
+        await Assert.That(Protocol.Errors("machine-work-report", """{"epoch":2,"phase":"running"}""")).IsNotEmpty();
     }
 
     [Test]
@@ -189,12 +255,20 @@ public sealed class SchemaTests
         var assignments = await platform.Client(LocalRegistration.Instance.Connector).GetWorkAsync(NodeId, CancellationToken.None);
 
         await Assert.That(Protocol.Errors("work-assignments", json)).IsEmpty();
-        var assignment = assignments!.Single();
+        var assignment = assignments!.Assignments!.Single();
         await Assert.That(assignment.Harness).IsEqualTo(Harness);
         await Assert.That(assignment.Epoch).IsEqualTo(3);
         await Assert.That(assignment.Action).IsEqualTo(WorkAssignment.Deploy);
         await Assert.That(assignment.Target!.Run).IsEqualTo("running");
         await Assert.That(assignment.Bundles!.Single().Rid).IsEqualTo("linux-x64");
+
+        // and its machine work (feature 0029, R7)
+        var machine = assignments.Machines!.Single();
+        await Assert.That(machine.Environment).IsEqualTo("default");
+        await Assert.That(machine.Harness).IsNull();
+        await Assert.That(machine.Epoch).IsEqualTo(2);
+        await Assert.That(machine.Action).IsEqualTo(MachineAssignment.Update);
+        await Assert.That(machine.Maintenance).IsEqualTo("managed");
     }
 
     [Test]

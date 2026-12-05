@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/enroll-request.schema.json",
   "title": "Enrolment request",
-  "description": "POST /supervisors/{id}/enroll. Not signed: the single-use token is the proof. Protocol 1.1: `build` added.",
+  "description": "POST /supervisors/{id}/enroll. Not signed: the single-use token is the proof. Protocol 1.1: `build` added. Protocol 1.4: `key_source` and `key_protection` added.",
   "type": "object",
   "required": ["enrollment_token", "public_key"],
   "properties": {
@@ -30,6 +30,16 @@
       "description": "The build digest: the SHA-256 of the supervisor's own executable, lower-case hex (ADR-0018). Shown as Official or Custom, never relied on. Added in 1.1; absent when the executable can't be read.",
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "key_source": {
+      "description": "The name of the store key's source, as --key-source takes it: systemd, dpapi, keyvault, configuration, cogito2, or a fork's own (ADR-0038). Shown, never relied on. Added in 1.4; absent with Store=keyvault, which has no key, or when the supervisor doesn't know it.",
+      "type": ["string", "null"],
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "maxLength": 32
+    },
+    "key_protection": {
+      "description": "What protects the store: hardware, vault, platform, account, disk or configuration (ADR-0038). A reader treats a value it doesn't know as absent, so it is not an enum: a later minor version may add one. Shown, never relied on. Added in 1.4; absent when the supervisor doesn't know it.",
+      "type": ["string", "null"]
     }
   }
 }

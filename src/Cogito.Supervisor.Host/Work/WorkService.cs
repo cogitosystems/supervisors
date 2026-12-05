@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Cogito.Supervisor.Host.Machines;
 using Cogito.Supervisor.Host.Preflight;
 using Cogito.Supervisor.Connection;
 using Microsoft.Extensions.Hosting;
@@ -15,7 +16,12 @@ namespace Cogito.Supervisor.Host.Work;
 /// A stream that ends is opened again at once, and one that fails after a backoff. Its <c>preflight</c>, and an action
 /// reported failed, ask <see cref="PreflightSignal"/> for a preflight (ADR-0329). While the platform refuses the supervisor
 /// and it waits (<see cref="IRefusalState"/>, ADR-0333) it holds no stream and takes no work, and carries on once it is
-/// accepted again.
+/// accepted again. An action that ends, done or failed, asks <see cref="MachineReadSignal"/> to read its machine again
+/// (feature 0029, ADR-0043). It takes machine work beside harness work (ADR-0044), keyed apart (<c>machine:&lt;key&gt;</c>,
+/// <c>harness:&lt;id&gt;</c>) under the same rules, through the provider's <see cref="IMachineProvider"/>: a
+/// <c>configure</c> or <c>update</c> that returned has its machine read and reported, then ends done; a <c>reboot</c> that
+/// returned has its machine read and reported and sends no done, since the platform ends it once the machine is back, and
+/// is not taken again at its epoch. With a provider that has no machines, each piece of machine work fails at once.
 /// </summary>
 public sealed class WorkService(
     ConnectionClient client,
@@ -24,16 +30,25 @@ public sealed class WorkService(
     TimeProvider clock,
     ILogger<WorkService> logger,
     PreflightSignal? preflight = null,
-    IRefusalState? refusals = null) : BackgroundService
+    IRefusalState? refusals = null,
+    MachineReadSignal? machines = null) : BackgroundService
 {
+    /// <summary>How long machine work waits for its machine to be read and reported before it goes on without.</summary>
+    internal static readonly TimeSpan MachineReadLimit = TimeSpan.FromMinutes(5);
+
     private static readonly TimeSpan InitialBackoff = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
 
-    // what is being carried out, by harness: an assignment arriving again while its work runs is the same work
+    // what is being carried out, by key (harness:<id>, machine:<key>): an assignment arriving again while its work runs is
+    // the same work
     private readonly ConcurrentDictionary<string, Task> running = new(StringComparer.Ordinal);
 
-    // the epoch of an assignment seen while an earlier one's work for the same harness was still under way
+    // the epoch of an assignment seen while an earlier one's work for the same key was still under way
     private readonly ConcurrentDictionary<string, int> newer = new(StringComparer.Ordinal);
+
+    // the epoch of each machine's reboot carried out, which stays live until the platform sees the machine back: it is not
+    // carried out again
+    private readonly ConcurrentDictionary<string, int> rebooted = new(StringComparer.Ordinal);
 
     private readonly SemaphoreSlim taking = new(1, 1);
 
@@ -127,10 +142,10 @@ public sealed class WorkService(
         return true;
     }
 
-    /// <summary>Reads the assignments and starts each that is not under way.</summary>
+    /// <summary>Reads the assignments and the machine work, and starts each that is not under way.</summary>
     internal async Task TakeAsync(string nodeId, CancellationToken cancellationToken)
     {
-        if (await client.GetWorkAsync(nodeId, cancellationToken) is not { } assignments)
+        if (await client.GetWorkAsync(nodeId, cancellationToken) is not { } work)
         {
             logger.LogWarning("Supervisor {NodeId}'s work could not be read; it is read again at the next event.", nodeId);
             return;
@@ -140,19 +155,21 @@ public sealed class WorkService(
         await this.taking.WaitAsync(cancellationToken);
         try
         {
-            foreach (var assignment in assignments)
+            foreach (var assignment in work.Assignments ?? [])
             {
-                if (this.running.ContainsKey(assignment.Harness))
+                this.Start(KeyOf(assignment), assignment.Epoch, () => this.CarryOutAsync(nodeId, assignment, cancellationToken), nodeId, cancellationToken);
+            }
+
+            foreach (var assignment in work.Machines ?? [])
+            {
+                var key = KeyOf(assignment);
+                if (assignment.Action == MachineAssignment.Reboot && this.rebooted.TryGetValue(key, out var epoch) && assignment.Epoch <= epoch)
                 {
-                    // the harness was assigned again while the work of an earlier assignment runs: that work will be
-                    // refused at its next report, and the work is read again once it ends, so the newer is not lost
-                    this.newer[assignment.Harness] = assignment.Epoch;
+                    // rebooted already: the platform ends it once the machine is back
                     continue;
                 }
 
-                var work = Task.Run(() => this.CarryOutAsync(nodeId, assignment, cancellationToken), CancellationToken.None);
-                this.running[assignment.Harness] = work;
-                _ = work.ContinueWith(_ => this.EndedAsync(nodeId, assignment, work, cancellationToken), TaskScheduler.Default).Unwrap();
+                this.Start(key, assignment.Epoch, () => this.CarryOutAsync(nodeId, assignment, cancellationToken), nodeId, cancellationToken);
             }
         }
         finally
@@ -161,12 +178,32 @@ public sealed class WorkService(
         }
     }
 
-    /// <summary>A piece of work ended: it is no longer under way, and a newer assignment seen meanwhile is taken.</summary>
-    private async Task EndedAsync(string nodeId, WorkAssignment assignment, Task work, CancellationToken cancellationToken)
-    {
-        this.running.TryRemove(new KeyValuePair<string, Task>(assignment.Harness, work));
+    private static string KeyOf(WorkAssignment assignment) => $"harness:{assignment.Harness}";
 
-        if (this.newer.TryRemove(assignment.Harness, out var epoch) && epoch > assignment.Epoch && !cancellationToken.IsCancellationRequested)
+    private static string KeyOf(MachineAssignment assignment) => $"machine:{Machine.Of(assignment).Key}";
+
+    /// <summary>Starts a piece of work unless the same key's is under way, whose newer epoch is then remembered.</summary>
+    private void Start(string key, int epoch, Func<Task> carryOut, string nodeId, CancellationToken cancellationToken)
+    {
+        if (this.running.ContainsKey(key))
+        {
+            // assigned again while the work of an earlier assignment runs: that work will be refused at its next report,
+            // and the work is read again once it ends, so the newer is not lost
+            this.newer[key] = epoch;
+            return;
+        }
+
+        var work = Task.Run(carryOut, CancellationToken.None);
+        this.running[key] = work;
+        _ = work.ContinueWith(_ => this.EndedAsync(nodeId, key, epoch, work, cancellationToken), TaskScheduler.Default).Unwrap();
+    }
+
+    /// <summary>A piece of work ended: it is no longer under way, and a newer assignment seen meanwhile is taken.</summary>
+    private async Task EndedAsync(string nodeId, string key, int ended, Task work, CancellationToken cancellationToken)
+    {
+        this.running.TryRemove(new KeyValuePair<string, Task>(key, work));
+
+        if (this.newer.TryRemove(key, out var epoch) && epoch > ended && !cancellationToken.IsCancellationRequested)
         {
             try
             {
@@ -175,7 +212,7 @@ public sealed class WorkService(
             catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
             {
                 // the next event on the stream reads the work again
-                logger.LogDebug(exception, "The work was not read again after harness {Harness}'s ended.", assignment.Harness);
+                logger.LogDebug(exception, "The work was not read again after {Key}'s ended.", key);
             }
         }
     }
@@ -222,6 +259,9 @@ public sealed class WorkService(
 
         var ended = await reporter.EndAsync(outcome, message, cancellationToken);
 
+        // the action changed its machine, or tried to: it is read and reported again (R6, ADR-0043)
+        machines?.Request(assignment.Harness, assignment.Environment);
+
         // a failed action may be the supervisor's own want, which its next preflight says (ADR-0329)
         if (outcome == "failed")
         {
@@ -237,6 +277,123 @@ public sealed class WorkService(
             outcome,
             message is null ? string.Empty : $", {message}",
             ended == ReportOutcome.Taken ? "took it" : $"answered {ended}");
+    }
+
+    private async Task CarryOutAsync(string nodeId, MachineAssignment assignment, CancellationToken cancellationToken)
+    {
+        var reporter = new MachineWorkReporter(client, nodeId, assignment);
+        var machine = Machine.Of(assignment);
+        logger.LogInformation(
+            "Carrying out {Action} of machine {Machine} at epoch {Epoch} (maintenance {Maintenance}).",
+            assignment.Action,
+            assignment.Named,
+            assignment.Epoch,
+            assignment.Maintenance);
+
+        string outcome;
+        string? message = null;
+        try
+        {
+            await this.ActAsync(reporter, cancellationToken);
+            outcome = "done";
+        }
+        catch (AssignmentLostException lost)
+        {
+            logger.LogWarning("Stopped acting on machine {Machine}: {Reason}", assignment.Named, lost.Message);
+            return;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (WorkFailedException failed)
+        {
+            outcome = "failed";
+            message = failed.Message;
+        }
+        catch (Exception exception)
+        {
+            // whatever the provider met, the attempt failed: the platform decides what follows
+            logger.LogWarning(exception, "{Action} of machine {Machine} failed.", assignment.Action, assignment.Named);
+            outcome = "failed";
+            message = exception.Message;
+        }
+
+        if (outcome == "done" && assignment.Action == MachineAssignment.Reboot)
+        {
+            // no done: the platform ends a reboot once the machine reports a later boot and its harnesses beat again (R11)
+            this.rebooted[KeyOf(assignment)] = assignment.Epoch;
+            await this.ReadAsync(machine, cancellationToken);
+            logger.LogInformation(
+                "{Action} of machine {Machine} at epoch {Epoch}: rebooting (the platform ends it once the machine is back).",
+                assignment.Action,
+                assignment.Named,
+                assignment.Epoch);
+            return;
+        }
+
+        if (outcome == "done")
+        {
+            // the machine as the work left it, reported before the work ends (R10)
+            await this.ReadAsync(machine, cancellationToken);
+        }
+
+        var ended = await reporter.EndAsync(outcome, message, cancellationToken);
+
+        if (outcome == "failed")
+        {
+            // the work may have changed its machine, or tried to: it is read again, and the supervisor checks itself
+            _ = machines?.ReadAsync(machine, CancellationToken.None);
+            preflight?.Request();
+        }
+
+        logger.Log(
+            outcome == "done" ? LogLevel.Information : LogLevel.Warning,
+            "{Action} of machine {Machine} at epoch {Epoch}: {Outcome}{Message} (the platform {Ended}).",
+            assignment.Action,
+            assignment.Named,
+            assignment.Epoch,
+            outcome,
+            message is null ? string.Empty : $", {message}",
+            ended == ReportOutcome.Taken ? "took it" : $"answered {ended}");
+    }
+
+    /// <summary>Has the machine read and reported, waiting for it up to <see cref="MachineReadLimit"/>.</summary>
+    private async Task ReadAsync(Machine machine, CancellationToken cancellationToken)
+    {
+        if (machines is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await machines.ReadAsync(machine, cancellationToken).WaitAsync(MachineReadLimit, clock, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            logger.LogWarning("Machine {Machine} was not read within {Limit}: the work goes on without its report.", machine, MachineReadLimit);
+        }
+    }
+
+    private Task ActAsync(IMachineWorkReporter work, CancellationToken cancellationToken)
+    {
+        if (provider is not IMachineProvider machine)
+        {
+            // a provider without machines takes no machine work (R9)
+            return Task.FromException(new WorkFailedException(
+                $"This supervisor's provider, {provider.Kind}, has no machines: it can't {work.Assignment.Action} machine {work.Assignment.Named}."));
+        }
+
+        return work.Assignment.Action switch
+        {
+            MachineAssignment.Configure => machine.ConfigureAsync(work, cancellationToken),
+            MachineAssignment.Update => machine.UpdateAsync(work, cancellationToken),
+            MachineAssignment.Reboot => machine.RebootAsync(work, cancellationToken),
+
+            // an action this supervisor does not know is a protocol it is behind
+            _ => throw new WorkFailedException($"This supervisor does not know the machine action '{work.Assignment.Action}'."),
+        };
     }
 
     private Task ActAsync(IWorkReporter work, CancellationToken cancellationToken) =>

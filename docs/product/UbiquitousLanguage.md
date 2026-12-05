@@ -10,13 +10,16 @@ The words specs, ADRs and code use. A design that needs a word missing here adds
 | **Bundle** | A release's archive for one runtime identifier (`rid`), named in an assignment by `address` and `sha256`, and signed. |
 | **Setup** | The program in a bundle that installs and runs a harness on a machine. Cogito's, in cogito2. |
 | **Supervisor** | A long-running process that serves an environment: it takes work from the platform and carries it out through its provider. |
-| **Provider** | How a supervisor carries out work: `local` (this machine, under systemd), later `azure`, `aws`; privately `hetzner` and `debug`. Its name is the environment's **kind**, which the platform stores. |
+| **Provider** | How a supervisor carries out work: `local` (this machine, under systemd), `azure` (a VM per harness in Azure), later `aws`; privately `hetzner` and `debug`. Its name is the environment's **kind**, which the platform stores. |
 | **Host** | The supervisor's program around a provider: command line, key sources, connection, preflight, work loop, catalogue. |
 | **Environment** | Where harnesses run, of one provider kind; served by one or more supervisors. |
 | **Catalogue** | What an environment offers: its environments and sizes, reported by the supervisor. |
 | **Assignment** | A unit of work the platform gives a supervisor (deploy, update, restart, stop, start, remove), with an epoch. |
+| **Machine** | What a provider keeps up to date beneath its harnesses (feature 0029, ADR-0043): the environment's, where its kind is machine-bound (`local`), or each harness's, where its kind makes a machine per harness (`azure`'s VMs). Read with Setup's `machine-status` and reported to the platform at start, daily and after work on it. |
+| **Machine work** | A unit of work the platform gives a supervisor on one of its machines (feature 0029, ADR-0044): `configure` its updates to a level, `update` it, or `reboot` it, with an epoch, beside the harnesses' assignments. |
 | **Preflight** | The supervisor's own check of what it is short of, reported to the platform. |
 | **Connection key** | What a person copies from the web app to connect a supervisor: platform address, node id and enrolment token. |
-| **Store** | The supervisor's encrypted file, `secrets.dat`, holding its identity key and saved connection. |
+| **Store** | Where the supervisor keeps its identity key and saved connection (`Store`): an encrypted file, `secrets.dat` (`file`, the default), or a secret each in a Key Vault of its own (`keyvault`, ADR-0035), which needs no store key. |
 | **Store key / key source** | The key that opens the store, and where it comes from (`--key-source`). |
+| **Key protection** | What protects the store, as a supervisor reports it in `key_protection` (ADR-0038): `hardware` (sealed with the TPM), `vault`, `platform` (released by Cogito² at every start), `account` (DPAPI), `disk` (sealed with a secret on the same disk), `configuration`. Each key source says its own; `systemd` says what its unit's `--key-protection` says (ADR-0039). Reported, never relied on. |
 | **Protocol** | Everything between a supervisor and the platform: enrolment, heartbeat, the work stream, reports. |
