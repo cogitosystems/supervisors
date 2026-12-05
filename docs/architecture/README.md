@@ -54,3 +54,5 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0040](0040-a-supervisor-without-a-tpm-installs-as-a-weak-host.md) | A supervisor on a machine without a TPM installs as a weak host (`install --key-source` overrides), connected at install as a gateway is | Accepted | #25 |
 | [0041](0041-launcher-contract-2-1-adds-the-runtime-and-the-sandbox.md) | Launcher contract 2.1 adds `runtime` and `sandbox` to `status`; a started harness's report names them, and they fail nothing | Accepted | #27 |
 | [0042](0042-the-contracts-versions-are-in-protocol-versions-json.md) | The contracts' versions are in `protocol/versions.json`, and the prose agrees with it | Accepted | #27 |
+| [0043](0043-a-provider-that-has-machines-reports-them-daily.md) | A provider that has machines lists and reads them (`IMachineProvider`); the supervisor reports each daily, after work, and at start | Accepted | #29 |
+| [0044](0044-machine-work-is-carried-out-through-the-machine-provider.md) | Machine work is carried out through the machine provider; `local` reboots through Setup, `azure` through Azure | Accepted | #29 |

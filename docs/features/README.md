@@ -27,4 +27,5 @@ order they're refined in.
 | [0024](0024-a-supervisor-reports-how-its-store-key-is-protected.md) | A supervisor reports how its store key is protected | Ready | [#24](https://github.com/cogitosystems/supervisors/issues/24) |
 | [0025](0025-a-supervisor-without-a-tpm-installs-as-a-weak-host.md) | A supervisor on a machine without a TPM installs as a weak host | Ready | [#25](https://github.com/cogitosystems/supervisors/issues/25) |
 | [0027](0027-setups-status-reports-the-harnesss-runtime-and-sandbox.md) | Setup's status reports the harness's runtime and sandbox (launcher contract 2.1, `versions.json`) | Ready | [#27](https://github.com/cogitosystems/supervisors/issues/27) |
+| [0029](0029-a-supervisor-reports-its-machines-and-carries-out-machine-work.md) | A supervisor reports its machines and carries out machine work (two phases) | Ready | [#29](https://github.com/cogitosystems/supervisors/issues/29) |
 | 0013 | The supervisors repository is made public | Provisional | [#13](https://github.com/cogitosystems/supervisors/issues/13) |
