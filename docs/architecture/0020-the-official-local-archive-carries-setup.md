@@ -6,7 +6,7 @@
 | Date          | 2026-12-02 |
 | Issue         | #7         |
 | Supersedes    | cogito2 ADR-0340's first bullet, for this repository |
-| Superseded by | —          |
+| Superseded by | ADR-0061   |
 
 ## Context
 

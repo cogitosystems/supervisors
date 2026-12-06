@@ -88,5 +88,27 @@ public sealed class VmBundlesTests
         await Assert.That(VmBundles.Script).DoesNotContain("\r");
     }
 
+    // ADR-0063: a runner that can't write the folder is told so before anything is downloaded
+    [Test]
+    public async Task TheScriptRefusesAFolderItsRunnerCannotWriteBeforeDownloading()
+    {
+        var refusal = VmBundles.Script.IndexOf("is not writable by $(id -un)", StringComparison.Ordinal);
+
+        await Assert.That(refusal).IsGreaterThan(VmBundles.Script.IndexOf("sha256sum -c --status", StringComparison.Ordinal));
+        await Assert.That(refusal).IsLessThan(VmBundles.Script.IndexOf("chmod 0700", StringComparison.Ordinal));
+        await Assert.That(refusal).IsLessThan(VmBundles.Script.IndexOf("curl ", StringComparison.Ordinal));
+    }
+
+    [Test]
+    public async Task AFolderTheRunnerCannotWriteFailsTheActionNamingIt()
+    {
+        this.cloud.Runner = _ => new RunResult(2, "/var/lib/cogito/bundles is not writable by deploy: the provider makes it its runner's when it sets the machine up.", false);
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Bundles("linux-x64").GetAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy)), "1.2.0", CancellationToken.None));
+
+        await Assert.That(failed!.Message).IsEqualTo(
+            $"{Assignments.Vm} could not fetch the bundle for linux-x64 (exit code 2): /var/lib/cogito/bundles is not writable by deploy: the provider makes it its runner's when it sets the machine up.");
+    }
+
     private VmBundles Bundles(string rid) => new(new AzureScripts(this.cloud, Assignments.Vm), rid, this.logger);
 }
