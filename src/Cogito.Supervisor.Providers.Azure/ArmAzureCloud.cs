@@ -40,16 +40,17 @@ internal sealed class ArmAzureCloud : IAzureCloud
 
     public const string NetworkTag = "cogito-network";
 
-    // Ubuntu 24.04 LTS from Canonical (smaller choice 1), x64 or Arm64.
-    public const string ImagePublisher = "Canonical";
+    // Debian 13 from Debian's cloud team (feature 0010 R23, ADR-0057), generation 2, x64 or Arm64. The names are to be
+    // confirmed by Procedure B.
+    public const string ImagePublisher = "Debian";
 
-    public const string ImageOffer = "ubuntu-24_04-lts";
+    public const string ImageOffer = "debian-13";
 
-    public const string ImageSkuX64 = "server";
+    public const string ImageSkuX64 = "13-gen2";
 
-    public const string ImageSkuArm64 = "server-arm64";
+    public const string ImageSkuArm64 = "13-arm64";
 
-    // Key Vault Secrets User, a built-in role: what a harness's VM is granted on its key (ADR-0047).
+    // Key Vault Secrets User, a built-in role: what #31 granted a harness's VM on its key (ADR-0047), taken on removal.
     public const string SecretsUser = "4633458b-17de-408a-b874-0445c86b69e6";
 
     private static readonly string[] ManagementScope = ["https://management.azure.com/.default"];
@@ -83,11 +84,12 @@ internal sealed class ArmAzureCloud : IAzureCloud
         });
 
     // R3: Resource SKUs of the region, virtual machines not restricted for the subscription there, x64 or Arm64, booting
-    // the image's generation 2 (the Ubuntu images used are Gen2).
-    public Task<IReadOnlyList<ProviderType>> SizesAsync(string region, CancellationToken ct) =>
+    // the image's generation 2 (the Debian images used are Gen2); each with Trusted Launch unless its SKU says
+    // TrustedLaunchDisabled (feature 0010 R23).
+    public Task<IReadOnlyList<AzureSize>> SizesAsync(string region, CancellationToken ct) =>
         AskAsync($"list the VM sizes of {region}", async () =>
         {
-            var sizes = new List<ProviderType>();
+            var sizes = new List<AzureSize>();
             await foreach (var sku in this.Subscription.GetComputeResourceSkusAsync(filter: $"location eq '{region}'", cancellationToken: ct))
             {
                 if (!string.Equals(sku.ResourceType, "virtualMachines", StringComparison.OrdinalIgnoreCase) || sku.Name is null)
@@ -116,10 +118,11 @@ internal sealed class ArmAzureCloud : IAzureCloud
                     continue;
                 }
 
-                sizes.Add(new ProviderType(sku.Name, new SizeSpecification(vcpu, (int)(memory * 1024), DiskGib, null, architecture, "linux")));
+                var trustedLaunch = !string.Equals(capabilities.GetValueOrDefault("TrustedLaunchDisabled"), "True", StringComparison.OrdinalIgnoreCase);
+                sizes.Add(new AzureSize(new ProviderType(sku.Name, new SizeSpecification(vcpu, (int)(memory * 1024), DiskGib, null, architecture, "linux")), trustedLaunch));
             }
 
-            return (IReadOnlyList<ProviderType>)[.. sizes.DistinctBy(size => size.Type, StringComparer.OrdinalIgnoreCase)];
+            return (IReadOnlyList<AzureSize>)[.. sizes.DistinctBy(size => size.Type.Type, StringComparer.OrdinalIgnoreCase)];
         });
 
     public Task<bool> IsRegionAsync(string region, CancellationToken ct) =>
@@ -180,7 +183,8 @@ internal sealed class ArmAzureCloud : IAzureCloud
         });
 
     // R5: in one request, the VM with its Standard static IPv4 and NIC (both named as the VM) and its OS disk, each
-    // deleted with it; Ubuntu 24.04; the admin user's SSH key the public half of one made and discarded here; no network
+    // deleted with it; Debian 13, with Trusted Launch (a vTPM and Secure Boot) unless the size can't have it; no identity
+    // (ADR-0056); the admin user's SSH key the public half of one made and discarded here; no network
     // security group; the tags; the user data.
     public Task<HarnessVm> CreateAsync(VmRequest request, CancellationToken ct) =>
         AskAsync($"make {request.Name}", async () =>
@@ -245,10 +249,17 @@ internal sealed class ArmAzureCloud : IAzureCloud
                     },
                 },
                 UserData = Convert.ToBase64String(Encoding.UTF8.GetBytes(request.UserData)),
-
-                // feature 0031 R7: an identity of its own, which reads a harness's key once granted it
-                Identity = new ManagedServiceIdentity(ManagedServiceIdentityType.SystemAssigned),
             };
+            if (request.TrustedLaunch)
+            {
+                // feature 0010 R23, ADR-0058: a vTPM, which seals the gateway's store key, and Secure Boot
+                data.SecurityProfile = new SecurityProfile
+                {
+                    SecurityType = SecurityType.TrustedLaunch,
+                    UefiSettings = new UefiSettings { IsSecureBootEnabled = true, IsVirtualTpmEnabled = true },
+                };
+            }
+
             data.Tags[AzureProvider.HarnessTag] = request.Harness;
             data.Tags[AzureProvider.EnvironmentTag] = request.Region;
 
@@ -393,54 +404,6 @@ internal sealed class ArmAzureCloud : IAzureCloud
             return (string?)null;
         });
 
-    // R7: a VM made before it had one is given a system-assigned identity, keeping any user-assigned ones.
-    public Task<Guid> EnsureIdentityAsync(string name, CancellationToken ct) =>
-        AskAsync($"give {name} an identity", async () =>
-        {
-            var vm = await this.VmAsync(name, ct);
-            if (vm.Data.Identity is { PrincipalId: { } principal } identity && identity.ManagedServiceIdentityType.ToString().Contains("SystemAssigned", StringComparison.Ordinal))
-            {
-                return principal;
-            }
-
-            var type = vm.Data.Identity?.UserAssignedIdentities.Count > 0 ? ManagedServiceIdentityType.SystemAssignedUserAssigned : ManagedServiceIdentityType.SystemAssigned;
-            var patched = await vm.UpdateAsync(WaitUntil.Completed, new VirtualMachinePatch { Identity = new ManagedServiceIdentity(type) }, ct);
-            this.logger.LogInformation("Gave {Vm} a system-assigned identity.", name);
-            return patched.Value.Data.Identity?.PrincipalId ?? throw new WorkFailedException($"Azure gave {name} an identity, and said nothing of its principal.");
-        });
-
-    // R8: the grant, named by its scope, principal and role, so making it again is Azure's 409, which is the grant there.
-    public Task GrantSecretAsync(string vault, string secret, Guid principal, CancellationToken ct) =>
-        AskAsync($"grant {principal} {secret}", async () =>
-        {
-            var scope = SecretScope(vault, secret);
-            var assignments = this.arm.GetRoleAssignments(scope);
-            var role = new ResourceIdentifier($"/subscriptions/{scope.SubscriptionId}/providers/Microsoft.Authorization/roleDefinitions/{SecretsUser}");
-            try
-            {
-                await assignments.CreateOrUpdateAsync(
-                    WaitUntil.Completed,
-                    AssignmentName(scope, principal).ToString(),
-                    new RoleAssignmentCreateOrUpdateContent(role, principal) { PrincipalType = RoleManagementPrincipalType.ServicePrincipal },
-                    ct);
-            }
-            catch (RequestFailedException exception) when (exception.Status == 409 && exception.ErrorCode == "RoleAssignmentExists")
-            {
-                // granted already
-            }
-
-            foreach (var other in await this.SecretsUsersAsync(scope, ct))
-            {
-                if (other.Data.PrincipalId != principal)
-                {
-                    await other.DeleteAsync(WaitUntil.Completed, cancellationToken: ct);
-                    this.logger.LogInformation("Took {Secret} from {Principal}, which isn't its harness's VM's identity.", secret, other.Data.PrincipalId);
-                }
-            }
-
-            return 0;
-        });
-
     // R10: every grant on the secret; a scope Azure doesn't know (no secret) holds none.
     public Task RevokeSecretAsync(string vault, string secret, CancellationToken ct) =>
         AskAsync($"take {secret} from its grants", async () =>
@@ -578,8 +541,7 @@ internal sealed class ArmAzureCloud : IAzureCloud
             data.Location.Name,
             data.HardwareProfile?.VmSize?.ToString() ?? string.Empty,
             sku.Contains("arm64", StringComparison.OrdinalIgnoreCase) ? "arm64" : "x64",
-            power,
-            data.Identity?.PrincipalId);
+            power);
     }
 
     // What Azure refused, as the action's failure: its code and message.

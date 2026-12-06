@@ -8,7 +8,8 @@ namespace Cogito.Supervisor.Providers.Setup;
 // action is given what Setup holds of the harness (its status) and decides every step from that, so that it is safe to
 // repeat, whatever a person or an earlier attempt left. A harness's connection key is fetched only for a gateway whose
 // data folder holds no connection, since a fetch is a new key (ADR-0298), and goes to the launcher's standard input
-// alone. The launcher is sudo -n on the machine itself for local.
+// alone, or, on a launcher that can't carry it secretly, sealed to the machine (ADR-0056). A store key its supervisor
+// holds is always sealed. The launcher is sudo -n on the machine itself for local.
 // sudoRefused: What a refusal by sudo says to do, which is the provider's own.
 public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILogger logger, string sudoRefused)
 {
@@ -24,6 +25,9 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
     // The launcher contract that added the machine work targets: machine-configure, machine-update, machine-reboot
     // (feature 0029, ADR-0044).
     public const string MachineWorkContract = "2.3";
+
+    // The launcher contract that added install-key, and install's --key-sealed and --store-key-sealed (ADR-0056).
+    public const string SealingContract = "2.4";
 
     // The levels machine-configure takes (--maintenance).
     public static readonly IReadOnlyList<string> MaintenanceLevels = ["off", "security", "managed"];
@@ -78,9 +82,9 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
     // A deploy: nothing to do when the harness's gateway runs at the version; the bundle installed or upgraded when its
     // data folder holds its connection (kept from an earlier deploy, which needs no key); otherwise, the bundle installed
     // with a new connection key. No other harness's gateway is touched (ADR-0028). A target that is stopped (a disabled
-    // harness) is left stopped. A key source, for a harness whose store key its supervisor holds (feature 0031, ADR-0047),
-    // is named to every install (launcher contract 2.4), never to an upgrade, which keeps the source installed.
-    public async Task DeployAsync(IWorkReporter work, GatewayStatus status, CancellationToken cancellationToken, KeySource? keySource = null)
+    // harness) is left stopped. A store key its supervisor holds (feature 0031, ADR-0047) is sealed to the machine and
+    // given to every install (launcher contract 2.4, ADR-0056), never to an upgrade, which keeps the key installed.
+    public async Task DeployAsync(IWorkReporter work, GatewayStatus status, CancellationToken cancellationToken, HeldKey? storeKey = null)
     {
         ArgumentNullException.ThrowIfNull(status);
         var harness = HarnessOf(work);
@@ -96,25 +100,103 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
         var bundle = await this.FetchAsync(work, version, cancellationToken);
         await work.ReportAsync(WorkPhases.Provisioning, $"Installing {version}.", cancellationToken: cancellationToken);
 
-        if (status.Connected)
+        if (status.Connected && status.Installed is not null)
         {
-            // its own connection is here: no key is fetched, which would retire the identity it holds (ADR-0298)
-            if (status.Installed is null)
-            {
-                await this.InstallAsync(harness, bundle, "install", ["--bundle", bundle.Path, .. keySource?.Arguments ?? []], null, cancellationToken, keySource);
-            }
-            else
-            {
-                await this.InstallAsync(harness, bundle, "upgrade", ["--bundle", bundle.Path], null, cancellationToken);
-            }
+            await this.InstallAsync(harness, bundle, "upgrade", ["--bundle", bundle.Path], null, cancellationToken);
         }
         else
         {
-            var key = await work.GetConnectionKeyAsync(cancellationToken);
-            await this.InstallAsync(harness, bundle, "install", ["--bundle", bundle.Path, "--key", "-", .. keySource?.Arguments ?? []], key, cancellationToken, keySource);
+            // its own connection is here when it is connected: no key is fetched, which would retire the identity it holds
+            // (ADR-0298)
+            await this.InstallFreshAsync(work, harness, version, bundle, connect: !status.Connected, storeKey, cancellationToken);
         }
 
         await this.LeaveAsync(work, harness, active: true, version, cancellationToken);
+    }
+
+    // Whether a deploy from status installs (and so needs a held store key, R24), rather than leaving the gateway as it is
+    // or upgrading it: a provider reads a held key only for an install.
+    public static bool Installs(GatewayStatus status, string version)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+        return !status.Connected || status.Installed is null;
+    }
+
+    // R24: an install, with a new connection key when connect, and the held store key when there is one. Keys that must be
+    // sealed are sealed to an install key Setup makes first; the connection key is fetched only once Setup has made it,
+    // so that a Setup too old to seal to retires no key. The bundle is deleted however it ends.
+    private async Task InstallFreshAsync(
+        IWorkReporter work, string harness, string version, Bundle bundle, bool connect, HeldKey? storeKey, CancellationToken cancellationToken)
+    {
+        var sealConnection = connect && !launcher.CarriesSecretInput;
+        var options = new List<string> { "--bundle", bundle.Path };
+        string? input = null;
+        try
+        {
+            var installKey = storeKey is not null || sealConnection ? await this.InstallKeyAsync(work, harness, version, cancellationToken) : null;
+            if (connect)
+            {
+                var key = await work.GetConnectionKeyAsync(cancellationToken);
+                if (sealConnection)
+                {
+                    options.AddRange(["--key-sealed", this.Sealed(installKey!, harness, "--key-sealed", InstallKey.ConnectionInfo(harness), key)]);
+                }
+                else
+                {
+                    options.AddRange(["--key", "-"]);
+                    input = key;
+                }
+            }
+
+            if (storeKey is not null)
+            {
+                options.AddRange(["--store-key-sealed", this.Sealed(installKey!, harness, "--store-key-sealed", InstallKey.StoreInfo(harness), storeKey.Value)]);
+            }
+        }
+        catch
+        {
+            await bundles.InstalledAsync(bundle, CancellationToken.None);
+            throw;
+        }
+
+        await this.InstallAsync(harness, bundle, "install", options, input, cancellationToken);
+    }
+
+    // install-key's public key for the harness's next install (launcher contract 2.4). A Setup before 2.4 refuses the
+    // target as unknown (exit 2), and one whose answer isn't a P-256 point is not one this supervisor can seal to: either
+    // fails the work, naming the release, before anything is installed.
+    private async Task<InstallKey> InstallKeyAsync(IWorkReporter work, string harness, string version, CancellationToken cancellationToken)
+    {
+        var release = $"{work.Assignment.Runtime ?? "The release"} {version}";
+        var result = await launcher.RunAsync(["install-key", HarnessOption, harness], null, ReadTimeout, cancellationToken);
+        if (result.RefusedBySudo)
+        {
+            throw new WorkFailedException(sudoRefused);
+        }
+
+        if (result.ExitCode == 2)
+        {
+            throw new WorkFailedException(
+                $"Setup refused install-key for harness {harness} ({result.Lines.LastOrDefault() ?? "it said nothing"}): {release}'s Setup predates launcher contract {SealingContract} and can't take a sealed key, which this harness needs: make a newer release current.");
+        }
+
+        if (!result.Succeeded)
+        {
+            throw new WorkFailedException(
+                $"Setup's install-key for harness {harness} exited with code {result.ExitCode}: {result.Lines.LastOrDefault() ?? "it said nothing"} ({Meaning(result.ExitCode)})");
+        }
+
+        return InstallKey.Parse(result.Lines)
+            ?? throw new WorkFailedException(
+                $"Setup's install-key for harness {harness} answered no P-256 public key ({result.Lines.LastOrDefault() ?? "no output"}): {release}'s Setup is not one this supervisor can seal a key to, and nothing was installed.");
+    }
+
+    // A key sealed to the install key for one option, logged by its length alone.
+    private string Sealed(InstallKey installKey, string harness, string option, string info, string key)
+    {
+        var value = installKey.Seal(info, key);
+        logger.LogDebug("Sealed {Option} for harness {Harness} to its install key: {Length} characters.", option, harness, value.Length);
+        return value;
     }
 
     // An update: the harness's gateway moved to the version (a version it is at already needs no bundle), then started
@@ -250,13 +332,8 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
     // Runs a target for the harness's gateway, naming it (--harness), every target but check acting on one harness's; a
     // refusal by sudo or a target that fails fails the action, saying why.
     // harness: 32 hexadecimal digits (HarnessOf).
-    public Task<LauncherResult> RunAsync(
-        string harness, string target, IReadOnlyList<string> options, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken) =>
-        this.RunAsync(harness, target, options, standardInput, timeout, refused: null, cancellationToken);
-
-    // As above; a refusal by Setup (exit 2) adds refused, what it may mean, to why.
-    private async Task<LauncherResult> RunAsync(
-        string harness, string target, IReadOnlyList<string> options, string? standardInput, TimeSpan timeout, string? refused, CancellationToken cancellationToken)
+    public async Task<LauncherResult> RunAsync(
+        string harness, string target, IReadOnlyList<string> options, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
         var result = await launcher.RunAsync([target, .. options, HarnessOption, harness], standardInput, timeout, cancellationToken);
@@ -270,9 +347,8 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
             throw new WorkFailedException(sudoRefused);
         }
 
-        var meaning = result.ExitCode == 2 && refused is not null ? $"{Meaning(result.ExitCode)} {refused}" : Meaning(result.ExitCode);
         throw new WorkFailedException(
-            $"Setup's {target} for harness {harness} exited with code {result.ExitCode}: {result.Lines.LastOrDefault() ?? "it said nothing"} ({meaning})");
+            $"Setup's {target} for harness {harness} exited with code {result.ExitCode}: {result.Lines.LastOrDefault() ?? "it said nothing"} ({Meaning(result.ExitCode)})");
     }
 
     // What Setup's exit codes say: 2 a refusal, Setup's own or connect's, and 3 to 5 connect's.
@@ -339,17 +415,12 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
 
     // Installs or upgrades from the bundle. A download is not kept either way: once installed it is not needed, and one
     // Setup refused (a damaged or replaced asset) is fetched afresh by the next attempt rather than refused again.
-    // With a key source named, a refusal may be a Setup before launcher contract 2.4, which doesn't know it, or the secret
-    // its gateway can't read yet (a grant not yet effective, ADR-0047): the next attempt installs again.
     private async Task InstallAsync(
-        string harness, Bundle bundle, string target, IReadOnlyList<string> options, string? standardInput, CancellationToken cancellationToken, KeySource? keySource = null)
+        string harness, Bundle bundle, string target, IReadOnlyList<string> options, string? standardInput, CancellationToken cancellationToken)
     {
-        var refused = keySource is null
-            ? null
-            : $"A Setup before launcher contract 2.4 doesn't know --key-source {keySource.Kind}, which a key its supervisor holds needs: make a newer release current.";
         try
         {
-            await this.RunAsync(harness, target, options, standardInput, ChangeTimeout, refused, cancellationToken);
+            await this.RunAsync(harness, target, options, standardInput, ChangeTimeout, cancellationToken);
         }
         finally
         {

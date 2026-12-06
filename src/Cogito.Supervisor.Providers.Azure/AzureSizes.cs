@@ -8,9 +8,18 @@ internal sealed class AzureSizes(IAzureCloud cloud, TimeProvider time)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(1);
 
-    private readonly ConcurrentDictionary<string, (DateTimeOffset At, IReadOnlyList<ProviderType> Sizes)> read = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (DateTimeOffset At, IReadOnlyList<AzureSize> Sizes)> read = new(StringComparer.OrdinalIgnoreCase);
 
-    public async Task<IReadOnlyList<ProviderType>> GetAsync(string region, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<ProviderType>> GetAsync(string region, CancellationToken cancellationToken) =>
+        [.. (await this.ReadAsync(region, cancellationToken)).Select(size => size.Type)];
+
+    // feature 0010 R23: whether the region's size may be made with Trusted Launch, and so a vTPM; one Azure doesn't list
+    // may not.
+    public async Task<bool> TrustedLaunchAsync(string region, string size, CancellationToken cancellationToken) =>
+        (await this.ReadAsync(region, cancellationToken))
+            .FirstOrDefault(offered => string.Equals(offered.Type.Type, size, StringComparison.OrdinalIgnoreCase))?.TrustedLaunch ?? false;
+
+    private async Task<IReadOnlyList<AzureSize>> ReadAsync(string region, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(region);
         var now = time.GetUtcNow();

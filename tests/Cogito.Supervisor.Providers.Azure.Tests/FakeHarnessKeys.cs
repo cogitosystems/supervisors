@@ -13,6 +13,12 @@ internal sealed class FakeHarnessKeys(FakeAzureCloud cloud) : IHarnessKeys
     // The harnesses with a key in the vault.
     public HashSet<string> Keys { get; } = [];
 
+    // Each harness's key's value, made with it and kept through a deletion and recovery.
+    public Dictionary<string, string> Values { get; } = [];
+
+    // The harnesses whose keys were read, in order.
+    public List<string> Read { get; } = [];
+
     // The harnesses whose key is deleted and may be recovered.
     public HashSet<string> Deleted { get; } = [];
 
@@ -32,8 +38,18 @@ internal sealed class FakeHarnessKeys(FakeAzureCloud cloud) : IHarnessKeys
 
         var key = this.Keys.Contains(harness) ? HarnessKey.Kept : this.Deleted.Remove(harness) ? HarnessKey.Recovered : HarnessKey.Made;
         this.Keys.Add(harness);
+        this.Values.TryAdd(harness, Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)));
         this.Ensured.Add(key);
         return Task.FromResult(key);
+    }
+
+    public Task<string> ReadAsync(string harness, CancellationToken ct)
+    {
+        this.Record(nameof(this.ReadAsync));
+        this.Read.Add(harness);
+        return this.Keys.Contains(harness)
+            ? Task.FromResult(this.Values[harness])
+            : throw new WorkFailedException($"Harness {harness}'s store key is not in the vault.");
     }
 
     public Task<bool> DeleteAsync(string harness, CancellationToken ct)

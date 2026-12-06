@@ -14,8 +14,9 @@ namespace Cogito.Supervisor.Providers.Azure;
 // work (ADR-0044) takes that lock too: configure and update are Setup's targets through Run Command on a running VM, and a
 // reboot is Azure's own restart of the VM, after which its agent is waited for so that the machine can be read again. A
 // harness whose owner chose its supervisor's vault (feature 0031, ADR-0047) has its key made in the vault before its VM,
-// its VM's own identity granted that key alone, and Setup told to read it; a removal deletes the key and its grants with
-// the VM, whatever its custody.
+// read by the supervisor at each install and sealed to the VM (feature 0010 R23, ADR-0056); the VM has no identity and is
+// granted nothing. A removal deletes the key with the VM, whatever its custody, and any grant #31 made on it. VMs are
+// Debian 13 with Trusted Launch, a vTPM that seals the key, where the size allows it (ADR-0057, ADR-0058).
 internal sealed class AzureProvider(
     IAzureCloud cloud,
     ProviderContext context,
@@ -165,8 +166,8 @@ internal sealed class AzureProvider(
     }
 
     // R4, R5, R10, R11: a VM made when there is none, else found and started; then Setup's deploy; then deallocated when
-    // the target is stopped. Under supervisor custody (feature 0031 R6 to R9): the key first, then the VM, then its
-    // identity granted the key, and Setup told the key's source.
+    // the target is stopped. Under supervisor custody (feature 0031 R6, feature 0010 R23): the key first, then the VM;
+    // the key is read only for an install, and sealed to the VM there.
     private async Task DeployOnVmAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var harness = SetupActions.HarnessOf(work);
@@ -187,16 +188,11 @@ internal sealed class AzureProvider(
             vm = await this.RunningAsync(vm, cancellationToken);
         }
 
-        KeySource? source = null;
-        if (held)
-        {
-            await this.GrantKeyAsync(vm, harness, cancellationToken);
-            source = new KeySource(KeySource.KeyVault, keys.UriOf(harness));
-        }
-
         var actions = this.Actions(vm);
         await this.ReadyAsync(work, vm, actions, cancellationToken);
-        await actions.DeployAsync(work, await actions.StatusAsync(harness, cancellationToken), cancellationToken, source);
+        var status = await actions.StatusAsync(harness, cancellationToken);
+        var storeKey = held && SetupActions.Installs(status, version) ? new HeldKey(await keys.ReadAsync(harness, cancellationToken)) : null;
+        await actions.DeployAsync(work, status, cancellationToken, storeKey);
         await this.LeaveAsync(work, vm, cancellationToken);
     }
 
@@ -206,14 +202,6 @@ internal sealed class AzureProvider(
         await work.ReportAsync(WorkPhases.Provisioning, $"Keeping harness {harness}'s store key in {keys.VaultName}.", cancellationToken: cancellationToken);
         var key = await keys.EnsureAsync(harness, cancellationToken);
         logger.LogInformation("{Key} harness {Harness}'s store key, {Secret}, in {Vault}.", key, harness, IHarnessKeys.NameOf(harness), keys.VaultName);
-    }
-
-    // R7, R8: the VM's own identity granted its harness's key alone.
-    private async Task GrantKeyAsync(HarnessVm vm, string harness, CancellationToken cancellationToken)
-    {
-        var principal = vm.PrincipalId ?? await cloud.EnsureIdentityAsync(vm.Name, cancellationToken);
-        await cloud.GrantSecretAsync(await this.VaultAsync(cancellationToken), IHarnessKeys.NameOf(harness), principal, cancellationToken);
-        logger.LogInformation("Granted {Vm}'s identity {Principal} Key Vault Secrets User on {Secret}.", vm.Name, principal, IHarnessKeys.NameOf(harness));
     }
 
     // R5: the vault's resource id, found by name in the subscription once.
@@ -282,7 +270,7 @@ internal sealed class AzureProvider(
         await work.ReportAsync(WorkPhases.Gone, $"{vm.Name} is deleted, with its disk, network interface and address{key}.", cancellationToken: cancellationToken);
     }
 
-    // R10: the grants on the harness's key taken, then the key deleted; whether there was one.
+    // R10: the grants on the harness's key taken (#31's VMs had them), then the key deleted; whether there was one.
     private async Task<bool> ForgetKeyAsync(string harness, CancellationToken cancellationToken)
     {
         await cloud.RevokeSecretAsync(await this.VaultAsync(cancellationToken), IHarnessKeys.NameOf(harness), cancellationToken);
@@ -382,14 +370,15 @@ internal sealed class AzureProvider(
         var userData = CloudInit.Render(VmBundles.Choose(work, version, rid));
 
         var name = NameOf(harness);
-        var reference = $"{name} ({region}, {type})";
+        var trustedLaunch = await sizes.TrustedLaunchAsync(region, type, cancellationToken);
+        var reference = $"{name} ({region}, {type}, {(trustedLaunch ? "TPM" : "no TPM")})";
         await work.ReportAsync(WorkPhases.Provisioning, $"Making {name}, {type} in {region}.", reference, cancellationToken);
         await cloud.EnsureNetworkAsync(region, cancellationToken);
 
         HarnessVm vm;
         try
         {
-            vm = await cloud.CreateAsync(new VmRequest(name, harness, region, type, architecture, userData), cancellationToken);
+            vm = await cloud.CreateAsync(new VmRequest(name, harness, region, type, architecture, userData, trustedLaunch), cancellationToken);
         }
         catch (WorkFailedException)
         {
@@ -402,7 +391,11 @@ internal sealed class AzureProvider(
             throw;
         }
 
-        logger.LogInformation("Made {Vm} for harness {Harness}: {Size} in {Region}.", name, harness, type, region);
+        logger.LogInformation("Made {Vm} for harness {Harness}: {Size} in {Region}, {Tpm}.", name, harness, type, region, trustedLaunch ? "with a vTPM" : "with no TPM");
+        if (!trustedLaunch)
+        {
+            logger.LogWarning("{Vm} has no TPM: {Size} can't have Trusted Launch, so harness {Harness}'s machine is a weak host, whose disk alone opens its store (ADR-0058).", name, type, harness);
+        }
         await work.ReportAsync(WorkPhases.Provisioning, $"{name} is made; waiting for its agent and bootstrap.", reference, cancellationToken);
         return vm;
     }

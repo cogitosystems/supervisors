@@ -7,7 +7,8 @@ using Azure.Security.KeyVault.Secrets;
 namespace Cogito.Supervisor.Providers.Azure;
 
 // The store keys of harnesses whose owners chose their supervisor's vault (feature 0031 R6, R10, ADR-0047): each the
-// secret harness-<id> of the vault the supervisor's store is in (ADR-0046), made by the supervisor and never sent anywhere.
+// secret harness-<id> of the vault the supervisor's store is in (ADR-0046), made by the supervisor, read by it alone, and
+// sealed to the harness's machine at each install (ADR-0056).
 internal interface IHarnessKeys
 {
     // The vault: https://<vault>.vault.azure.net/.
@@ -19,11 +20,11 @@ internal interface IHarnessKeys
     // The secret a harness's key is (harness: 32 hexadecimal digits).
     static string NameOf(string harness) => $"harness-{harness}";
 
-    // Its address, as Setup's --key-source-uri takes it.
-    Uri UriOf(string harness) => new(this.Vault, $"secrets/{NameOf(harness)}");
-
     // The harness's key kept as it is when there is one, recovered when it was deleted, or made: never overwritten.
     Task<HarnessKey> EnsureAsync(string harness, CancellationToken ct);
+
+    // The harness's key's value, for one install, to be sealed and forgotten; never logged.
+    Task<string> ReadAsync(string harness, CancellationToken ct);
 
     // The harness's key deleted (the vault keeps it, soft-deleted, for its retention); false: there was none.
     Task<bool> DeleteAsync(string harness, CancellationToken ct);
@@ -41,7 +42,7 @@ internal enum HarnessKey
 // What the vault refuses is a WorkFailedException naming it, and never carries a key.
 internal sealed class KeyVaultHarnessKeys(Uri vault, SecretClient client) : IHarnessKeys
 {
-    // How many random bytes a key is (cogito2 ADR-0544): base64, as Setup's keyvault source reads it.
+    // How many random bytes a key is (cogito2 ADR-0544): base64, as Setup's --store-key-sealed opens to (ADR-0056).
     public const int KeyBytes = 32;
 
     public const string ContentType = "application/octet-stream;base64";
@@ -74,6 +75,19 @@ internal sealed class KeyVaultHarnessKeys(Uri vault, SecretClient client) : IHar
             key.Properties.Tags[AzureProvider.HarnessTag] = harness;
             await client.SetSecretAsync(key, ct);
             return HarnessKey.Made;
+        });
+
+    public Task<string> ReadAsync(string harness, CancellationToken ct) =>
+        this.AskAsync($"read harness {harness}'s store key", async () =>
+        {
+            try
+            {
+                return (await client.GetSecretAsync(IHarnessKeys.NameOf(harness), version: null, ct)).Value.Value;
+            }
+            catch (RequestFailedException exception) when (exception.Status == 404)
+            {
+                throw new WorkFailedException($"Harness {harness}'s store key, {IHarnessKeys.NameOf(harness)}, is not in the vault {vault}: the next deploy makes it again.", exception);
+            }
         });
 
     public Task<bool> DeleteAsync(string harness, CancellationToken ct) =>

@@ -14,19 +14,19 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
 
     public const string Vault = "azure-vault";
 
-    // What the provider does on the vault for its harnesses' keys (feature 0031 R11, ADR-0047): grant and take Key Vault
-    // Secrets User on a key, which the template's conditioned Role Based Access Control Administrator allows.
+    // What the provider does on the vault itself (feature 0010 R23): find it, which Reader allows. It grants nothing on
+    // it since ADR-0056, so it needs no role-assignment right.
     public static readonly IReadOnlyList<string> VaultActions =
     [
-        "Microsoft.Authorization/roleAssignments/read",
-        "Microsoft.Authorization/roleAssignments/write",
-        "Microsoft.Authorization/roleAssignments/delete",
+        "Microsoft.KeyVault/vaults/read",
     ];
 
-    // And keep, make, recover and delete the keys themselves, which Key Vault Secrets Officer allows.
+    // And keep, make, read, recover and delete its harnesses' keys, which Key Vault Secrets Officer allows: each is read
+    // at an install and sealed to the harness's VM (ADR-0056).
     public static readonly IReadOnlyList<string> VaultDataActions =
     [
         "Microsoft.KeyVault/vaults/secrets/readMetadata/action",
+        "Microsoft.KeyVault/vaults/secrets/getSecret/action",
         "Microsoft.KeyVault/vaults/secrets/setSecret/action",
         "Microsoft.KeyVault/vaults/secrets/delete",
         "Microsoft.KeyVault/vaults/secrets/recover/action",
@@ -90,10 +90,10 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
 
         var missing = await cloud.MissingVaultPermissionsAsync(vault, VaultActions, VaultDataActions, cancellationToken);
         return missing.Count == 0
-            ? PreflightCheck.Passed(Vault, $"The identity may keep its harnesses' keys in {keys.VaultName} and grant each its harness's VM alone.")
+            ? PreflightCheck.Passed(Vault, $"The identity may keep its harnesses' keys in {keys.VaultName}, and read each to seal it to its harness's VM.")
             : PreflightCheck.Failed(
                 Vault,
-                $"The identity's roles on {keys.VaultName} don't allow {string.Join(", ", missing)}: grant it Key Vault Secrets Officer, and Role Based Access Control Administrator conditioned to Key Vault Secrets User, on the vault, as deploy/azure/vault.bicep does (ADR-0047).");
+                $"The identity's roles on {keys.VaultName} don't allow {string.Join(", ", missing)}: grant it Key Vault Secrets Officer, and Reader, on the vault, as deploy/azure/vault.bicep does (ADR-0056).");
     }
 
     private async Task<PreflightCheck> IdentityAsync(CancellationToken cancellationToken)
