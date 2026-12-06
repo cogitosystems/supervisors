@@ -1,18 +1,20 @@
 using System.Text.RegularExpressions;
 using Cogito.Supervisor.Connection;
 
-namespace Cogito.Supervisor.Providers.Azure;
+namespace Cogito.Supervisor.Providers.Setup;
 
-// A harness VM's user data (R6, ADR-0030), run once by cloud-init at its first boot: the assignment's bundle for the VM's
-// runtime identifier fetched with retries, its SHA-256 checked, and its Setup placed as the launcher, root's, 0755.
-// It holds no credential: only the bundle's address and SHA-256. A bootstrap that fails leaves cloud-init in error,
-// which the provider reads (R7).
-internal static partial class CloudInit
+// A harness machine's user data in a cloud (feature 0009 R6, ADR-0030; feature 0010 R8, ADR-0057), run once by
+// cloud-init at its first boot: the provider's own steps first (aws's SSM Agent), then the assignment's bundle for the
+// machine's runtime identifier fetched with retries, its SHA-256 checked, and its Setup placed as the launcher, root's,
+// 0755. It holds no credential: only the bundle's address and SHA-256, and what the provider's steps carry. A bootstrap
+// that fails leaves cloud-init in error, which the provider reads (R7).
+public static partial class CloudInit
 {
     // The bundle's Setup, and where it is placed (ADR-0278).
     public const string SetupInBundle = "setup/Cogito2.Gateway.Setup";
 
-    public static string Render(WorkBundle bundle)
+    // before: shell lines run first, under the same set -eu, each failing the bootstrap; none for azure.
+    public static string Render(WorkBundle bundle, string? before = null)
     {
         ArgumentNullException.ThrowIfNull(bundle);
         if (!Sha256().IsMatch(bundle.Sha256))
@@ -25,11 +27,12 @@ internal static partial class CloudInit
             throw new ArgumentException($"'{bundle.Address}' is not an address to download from.", nameof(bundle));
         }
 
+        var steps = string.IsNullOrWhiteSpace(before) ? string.Empty : before.ReplaceLineEndings("\n").TrimEnd('\n') + "\n";
         return $$"""
             #!/bin/sh
             # cogito: the harness's bootstrap (ADR-0030); it holds no credential
             set -eu
-            url={{Quote(address.AbsoluteUri)}}
+            {{steps}}url={{Quote(address.AbsoluteUri)}}
             sha256={{bundle.Sha256}}
             work=$(mktemp -d)
             trap 'rm -rf "$work"' EXIT

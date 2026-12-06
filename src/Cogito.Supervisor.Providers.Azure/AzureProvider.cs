@@ -511,7 +511,7 @@ internal sealed class AzureProvider(
     private SetupActions Actions(HarnessVm vm) =>
         new(
             new RunCommandLauncher(cloud, vm.Name, logger),
-            new VmBundles(cloud, vm.Name, RidOf(vm.Architecture), logger),
+            new VmBundles(new AzureScripts(cloud, vm.Name), RidOf(vm.Architecture), logger),
             logger,
             sudoRefused: $"There is no launcher on {vm.Name} ({SetupActions.LauncherPath}): its bootstrap didn't place it. Remove the harness and deploy it again.");
 
