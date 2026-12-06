@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>The provider aws (feature 0010): an EC2 instance per harness in one account, scoped by its group's tag, bootstrapped by cloud-init and driven by Setup through SSM Run Command (ADR-0048, ADR-0050 to ADR-0053, ADR-0056 to ADR-0058).</Description>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cogito.Supervisor.Providers.Aws</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.EC2" />
+    <PackageReference Include="AWSSDK.IdentityManagement" />
+    <PackageReference Include="AWSSDK.SecretsManager" />
+    <PackageReference Include="AWSSDK.SecurityToken" />
+    <PackageReference Include="AWSSDK.SimpleSystemsManagement" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Cogito.Supervisor.Providers/Cogito.Supervisor.Providers.csproj" />
+    <ProjectReference Include="../Cogito.Supervisor.Secrets.Aws/Cogito.Supervisor.Secrets.Aws.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Cogito.Supervisor.Providers.Setup" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cogito.Supervisor.Providers.Aws.Tests" />
+  </ItemGroup>
+
+</Project>

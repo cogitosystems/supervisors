@@ -1,0 +1,157 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Cogito.Supervisor.Sealing;
+
+namespace Cogito.Supervisor.Providers.Aws.Tests;
+
+// What runs on the fake's instances, as FakeAwsCloud.Runner, read from the commands Run Command carries: cloud-init's
+// status, the bundle script with its exported environment, and Setup through exec, keeping a gateway per instance as
+// Setup's status reports it and changing it as each target would. Setup makes a real P-256 install key per install and
+// opens what is sealed to it, as Setup at launcher contract 2.4 does.
+internal sealed partial class FakeInstances
+{
+    private const string Launch = "exec /usr/local/sbin/cogito-gateway-setup ";
+
+    private const string NoInput = " < /dev/null";
+
+    private static readonly JsonSerializerOptions Snake = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+
+    public Dictionary<string, GatewayStatus> Gateways { get; } = [];
+
+    public List<string> Fetched { get; } = [];
+
+    public List<string> Deleted { get; } = [];
+
+    // cloud-init's exit code: 0 done, 1 an error.
+    public int Bootstrap { get; set; }
+
+    public bool LauncherPlaced { get; set; } = true;
+
+    public IReadOnlyList<string> Versions { get; set; } = ["1.2.0", "1.3.0"];
+
+    public MachineStatus? Machine { get; set; } = new("debian 13", 4, 1, false, DateTimeOffset.Parse("2026-12-01T03:12:00Z", System.Globalization.CultureInfo.InvariantCulture), DateTimeOffset.Parse("2026-11-30T08:00:00Z", System.Globalization.CultureInfo.InvariantCulture), "security");
+
+    public bool KnowsInstallKey { get; set; } = true;
+
+    // Each instance's install key, made by install-key and deleted when install ends.
+    public Dictionary<string, ECDiffieHellman> InstallKeys { get; } = [];
+
+    // What each instance's install opened from --key-sealed and --store-key-sealed.
+    public Dictionary<string, string> ConnectionKeys { get; } = [];
+
+    public Dictionary<string, string> StoreKeys { get; } = [];
+
+    // Setup's targets run, in order, by instance.
+    public List<(string Instance, string Target)> Targets { get; } = [];
+
+    public GatewayStatus Gateway(string instance) => this.Gateways.GetValueOrDefault(instance) ?? GatewayStatus.Nothing;
+
+    // The arguments a command passes Setup; none for a command that isn't Setup's.
+    public static string[]? ArgumentsOf(string command) =>
+        command.StartsWith(Launch, StringComparison.Ordinal) && command.EndsWith(NoInput, StringComparison.Ordinal)
+            ? command[Launch.Length..^NoInput.Length].Split(' ')
+            : null;
+
+    public RunResult Run(SentCommand sent)
+    {
+        if (sent.Commands == AwsProvider.ReadyScript)
+        {
+            return new RunResult(this.Bootstrap, this.Bootstrap == 0 ? "status: done" : "status: error", false);
+        }
+
+        if (sent.Commands.EndsWith(VmBundles.Script, StringComparison.Ordinal))
+        {
+            var environment = Export().Matches(sent.Commands).ToDictionary(match => match.Groups["name"].Value, match => match.Groups["value"].Value);
+            var sha256 = environment[VmBundles.Sha256Parameter];
+            (environment[VmBundles.ActionParameter] == "fetch" ? this.Fetched : this.Deleted).Add(sha256);
+            return new RunResult(0, $"{VmBundles.Folder}/{sha256}.tar.gz", false);
+        }
+
+        if (ArgumentsOf(sent.Commands) is not { } arguments)
+        {
+            return new RunResult(2, "unknown command", false);
+        }
+
+        if (!this.LauncherPlaced)
+        {
+            return new RunResult(127, "sh: 1: exec: /usr/local/sbin/cogito-gateway-setup: not found", false);
+        }
+
+        var instance = sent.InstanceId;
+        lock (this.Targets)
+        {
+            this.Targets.Add((instance, arguments[0]));
+        }
+
+        if (arguments[0] == "machine-status")
+        {
+            return this.Machine is { } machine
+                ? new RunResult(0, $"Reading the machine.\n{JsonSerializer.Serialize(machine, Snake)}", false)
+                : new RunResult(2, "error: unknown target 'machine-status'.", false);
+        }
+
+        var gateway = this.Gateway(instance);
+        switch (arguments[0])
+        {
+            case "install-key":
+                if (!this.KnowsInstallKey)
+                {
+                    return new RunResult(2, "error: unknown target 'install-key'. Usage: cogito-gateway-setup <target> [options]", false);
+                }
+
+                var pair = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+                this.InstallKeys[instance] = pair;
+                return new RunResult(0, $"Made an install key.\n{{\"public_key\":\"{Base64Url.EncodeToString(Hpke.PointOf(pair))}\"}}", false);
+            case "install":
+                var harness = arguments[Array.IndexOf(arguments, "--harness") + 1];
+                if (!this.InstallKeys.Remove(instance, out var installKey))
+                {
+                    return new RunResult(2, "error: a sealed key doesn't open: there is no install key.", false);
+                }
+
+                using (installKey)
+                {
+                    if (Opened(arguments, "--key-sealed", installKey, $"cogito-gateway:connection:{harness}") is { } connection)
+                    {
+                        this.ConnectionKeys[instance] = connection;
+                    }
+
+                    if (Opened(arguments, "--store-key-sealed", installKey, $"cogito-gateway:store:{harness}") is { } store)
+                    {
+                        this.StoreKeys[instance] = store;
+                    }
+                }
+
+                this.Gateways[instance] = new GatewayStatus(this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]), arguments.Contains("--store-key-sealed") ? "systemd" : "cogito2", true, true);
+                break;
+            case "status":
+                return new RunResult(0, JsonSerializer.Serialize(gateway, Snake), false);
+            case "upgrade":
+                this.Gateways[instance] = gateway with { Installed = this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]) };
+                break;
+            case "start" or "restart":
+                this.Gateways[instance] = gateway with { Active = true };
+                break;
+            case "stop":
+                this.Gateways[instance] = gateway with { Active = false };
+                break;
+        }
+
+        return new RunResult(0, "ok", false);
+    }
+
+    private static string? Opened(string[] arguments, string option, ECDiffieHellman installKey, string info) =>
+        Array.IndexOf(arguments, option) is var at and >= 0
+            ? Encoding.UTF8.GetString(Hpke.Open(installKey, Encoding.UTF8.GetBytes(info), [], Base64Url.DecodeFromChars(arguments[at + 1])))
+            : null;
+
+    private string VersionOf(string bundle) =>
+        this.Versions.First(version => bundle.Contains(Assignments.Sha256(version, "linux-x64"), StringComparison.Ordinal)
+            || bundle.Contains(Assignments.Sha256(version, "linux-arm64"), StringComparison.Ordinal));
+
+    [GeneratedRegex("^export (?<name>[A-Z_][A-Z0-9_]*)='(?<value>[^']*)'$", RegexOptions.Multiline)]
+    private static partial Regex Export();
+}

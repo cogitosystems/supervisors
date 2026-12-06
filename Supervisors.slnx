@@ -11,6 +11,7 @@
     <Project Path="src/Cogito.Supervisor.Local/Cogito.Supervisor.Local.csproj" />
     <Project Path="src/Cogito.Supervisor.Providers/Cogito.Supervisor.Providers.csproj" />
     <Project Path="src/Cogito.Supervisor.Providers.Local/Cogito.Supervisor.Providers.Local.csproj" />
+    <Project Path="src/Cogito.Supervisor.Providers.Aws/Cogito.Supervisor.Providers.Aws.csproj" />
     <Project Path="src/Cogito.Supervisor.Providers.Azure/Cogito.Supervisor.Providers.Azure.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -26,6 +27,7 @@
     <Project Path="tests/Cogito.Supervisor.Protocol.Tests/Cogito.Supervisor.Protocol.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Providers.Tests/Cogito.Supervisor.Providers.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Providers.Local.Tests/Cogito.Supervisor.Providers.Local.Tests.csproj" />
+    <Project Path="tests/Cogito.Supervisor.Providers.Aws.Tests/Cogito.Supervisor.Providers.Aws.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Providers.Azure.Tests/Cogito.Supervisor.Providers.Azure.Tests.csproj" />
   </Folder>
 </Solution>
