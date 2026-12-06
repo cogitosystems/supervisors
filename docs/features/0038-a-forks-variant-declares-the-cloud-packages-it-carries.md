@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | [#38](https://github.com/cogitosystems/supervisors/issues/38) |
 | ADRs   | ADR-0060; ADR-0024, ADR-0055 |
 
@@ -254,7 +254,7 @@ The build program has no test project of its own. Its checks are proved by runni
 
 | Task | Owner | Status |
 |------|-------|--------|
-| Run Procedure A once, before merging | Implementer | Pending |
+| Run Procedure A once, before merging | Implementer | Done 2026-12-06: every step as specified |
 
 ## Open Questions
 

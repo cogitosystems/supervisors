@@ -10,6 +10,8 @@
          supervisor-aws-<version>-<rid>.tar.gz, and its image ghcr.io/cogitosystems/supervisor-aws (ADR-0021). -->
     <SupervisorVariant>aws</SupervisorVariant>
     <SupervisorContainer>true</SupervisorContainer>
+    <!-- The cloud whose packages it carries, and the only one (ADR-0060): the build refuses any other's. -->
+    <SupervisorClouds>aws</SupervisorClouds>
     <!-- Every variant's binary is cogito-supervisor (#3, D4): the variant is told apart by its archive. -->
     <AssemblyName>cogito-supervisor</AssemblyName>
     <UserSecretsId>cogito-supervisor-host</UserSecretsId>

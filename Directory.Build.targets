@@ -8,9 +8,11 @@
   </Target>
 
   <!-- A variant declares itself in its own project (ADR-0024): <SupervisorVariant>name</SupervisorVariant>, and a container
-       variant also <SupervisorContainer>true</SupervisorContainer>. After each project under src/ builds, this checks the
-       declaration and writes artifacts/variants/<project>.json, which the build program reads instead of a list, so a
-       fork adds a variant without editing build/. Projects under tests/, the test variant's included, aren't checked. -->
+       variant also <SupervisorContainer>true</SupervisorContainer>, and one carrying a cloud's packages the clouds it
+       carries, <SupervisorClouds>azure</SupervisorClouds>, ';'-separated (ADR-0060). After each project under src/ builds,
+       this checks the declaration and writes artifacts/variants/<project>.json, which the build program reads instead of a
+       list, so a fork adds a variant without editing build/; the build program checks the clouds are ones it knows.
+       Projects under tests/, the test variant's included, aren't checked. -->
   <PropertyGroup>
     <SupervisorProjectFolder>$([MSBuild]::MakeRelative('$(MSBuildThisFileDirectory)', '$(MSBuildProjectDirectory)').Replace('\', '/'))</SupervisorProjectFolder>
     <SupervisorVariantsFolder>$(MSBuildThisFileDirectory)artifacts/variants</SupervisorVariantsFolder>
@@ -39,16 +41,33 @@
       Condition="'$(SupervisorContainer)' != '' and '$(SupervisorContainer)' != 'true' and '$(SupervisorContainer)' != 'false'"
       Text="$(SupervisorProjectFolder) declares &lt;SupervisorContainer&gt;$(SupervisorContainer)&lt;/SupervisorContainer&gt;: it is true or false (ADR-0024)." />
 
+    <!-- an item's Include splits on ';', trims each entry and drops empty ones -->
+    <ItemGroup>
+      <_SupervisorCloudDeclared Include="$(SupervisorClouds)" />
+    </ItemGroup>
+    <RemoveDuplicates Inputs="@(_SupervisorCloudDeclared)">
+      <Output TaskParameter="Filtered" ItemName="_SupervisorCloud" />
+    </RemoveDuplicates>
+    <Error
+      Code="SV0005"
+      Condition="'@(_SupervisorCloud)' != '' and '$(SupervisorVariant)' == ''"
+      Text="$(SupervisorProjectFolder) declares &lt;SupervisorClouds&gt; but no &lt;SupervisorVariant&gt;: only a variant's executable project carries a cloud's packages (ADR-0060)." />
+    <Error
+      Code="SV0005"
+      Condition="'$(SupervisorVariant)' != '' and '@(_SupervisorCloud)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('%(_SupervisorCloud.Identity)', '^[a-z0-9]+(-[a-z0-9]+)*$'))"
+      Text="$(SupervisorProjectFolder) declares the cloud '%(_SupervisorCloud.Identity)' in &lt;SupervisorClouds&gt;: a cloud's name is lower-case letters and digits, in words joined by '-' (^[a-z0-9]+(-[a-z0-9]+)*$), as the build program names it (ADR-0060)." />
+
     <PropertyGroup>
+      <SupervisorCloudsJson>@(_SupervisorCloud->'&quot;%(Identity)&quot;', ', ')</SupervisorCloudsJson>
       <SupervisorIsContainer>false</SupervisorIsContainer>
       <SupervisorIsContainer Condition="'$(SupervisorContainer)' == 'true'">true</SupervisorIsContainer>
     </PropertyGroup>
     <MakeDir Condition="'$(SupervisorVariant)' != ''" Directories="$(SupervisorVariantsFolder)" />
-    <!-- the name is checked above and a folder's name holds no quote, so the line needs no escaping -->
+    <!-- the names are checked above and a folder's name holds no quote, so the line needs no escaping -->
     <WriteLinesToFile
       Condition="'$(SupervisorVariant)' != ''"
       File="$(SupervisorVariantsFolder)/$(MSBuildProjectName).json"
-      Lines="{ &quot;name&quot;: &quot;$(SupervisorVariant)&quot;, &quot;project&quot;: &quot;$(SupervisorProjectFolder)&quot;, &quot;container&quot;: $(SupervisorIsContainer) }"
+      Lines="{ &quot;name&quot;: &quot;$(SupervisorVariant)&quot;, &quot;project&quot;: &quot;$(SupervisorProjectFolder)&quot;, &quot;container&quot;: $(SupervisorIsContainer), &quot;clouds&quot;: [$(SupervisorCloudsJson)] }"
       Overwrite="true"
       WriteOnlyWhenDifferent="true" />
   </Target>

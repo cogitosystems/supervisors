@@ -143,7 +143,14 @@ The variant's executable project declares itself (ADR-0024): `<SupervisorVariant
 its archives and image carry (lower-case letters and digits, words joined by `-`), and, for a variant run as an image,
 `<SupervisorContainer>true</SupervisorContainer>`. The build finds it there; nothing in `build/` lists variants. An
 executable under `src/` named `cogito-supervisor` that declares nothing fails the build (`SV0001`), as does a malformed
-declaration (`SV0002` to `SV0004`).
+declaration (`SV0002` to `SV0005`).
+
+A variant carries a cloud's packages only if its project declares that cloud (ADR-0060):
+`<SupervisorClouds>azure</SupervisorClouds>`, a `;`-separated list of the clouds the build knows, `azure` (`Azure.*`)
+and `aws` (`AWSSDK.*`). A variant that opens `keyvault` through `Cogito.Supervisor.Secrets.Azure`, for example,
+declares `azure`. Its name counts for nothing: `azure` and `aws` declare theirs, and `local` none. Publishing a variant
+that carries a cloud it doesn't declare fails, naming the packages and the line to add. A cloud the build doesn't know
+is refused, and a malformed entry, or the property on a project that isn't a variant, fails the build (`SV0005`).
 
 Its archive holds `supervisor.sh` only if its project writes one: a machine variant's install script, as `local`'s is;
 a container-only variant needs none. `./build.sh smoke` runs each archive with no settings and passes a supervisor

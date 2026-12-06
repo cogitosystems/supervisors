@@ -32,5 +32,5 @@ order they're refined in.
 | [0030](0030-a-weak-hosts-identity-is-sealed-where-it-can-be.md) | A weak host's identity is sealed where it can be | Complete | [#30](https://github.com/cogitosystems/supervisors/issues/30) |
 | [0031](0031-a-supervisor-with-a-vault-holds-a-harnesss-store-key.md) | A supervisor with a vault holds a harness's store key when its owner chooses (protocol 1.7, launcher contract 2.4) | Complete | [#31](https://github.com/cogitosystems/supervisors/issues/31) |
 | [0036](0036-a-supervisor-keeps-a-harnesss-key-while-its-archives-need-it.md) | A supervisor keeps a harness's key while its archives need it, and deploys a restore reading it (protocol 1.8) | Ready | [#36](https://github.com/cogitosystems/supervisors/issues/36) |
-| [0038](0038-a-forks-variant-declares-the-cloud-packages-it-carries.md) | A fork's variant declares the cloud packages it carries (`<SupervisorClouds>`) | Ready | [#38](https://github.com/cogitosystems/supervisors/issues/38) |
+| [0038](0038-a-forks-variant-declares-the-cloud-packages-it-carries.md) | A fork's variant declares the cloud packages it carries (`<SupervisorClouds>`) | Complete | [#38](https://github.com/cogitosystems/supervisors/issues/38) |
 | 0013 | The supervisors repository is made public | Provisional | [#13](https://github.com/cogitosystems/supervisors/issues/13) |
