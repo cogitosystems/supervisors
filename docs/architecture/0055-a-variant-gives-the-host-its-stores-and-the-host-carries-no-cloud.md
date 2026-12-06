@@ -6,7 +6,7 @@
 | Date          | 2026-12-05 |
 | Issue         | #10        |
 | Supersedes    | ADR-0035 in part (`keyvault` opened by the host; "`aws` adds its value the same way") |
-| Superseded by | —          |
+| Superseded by | ADR-0060 (in part): a variant carries the clouds its project declares, not its name's |
 
 ## Context
 

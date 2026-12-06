@@ -396,6 +396,25 @@ public sealed class WorkService(
         };
     }
 
+    // Why an assignment's key_of is refused (feature 0036 R2): not 32 hexadecimal digits, or under a custody other than
+    // supervisor; null when it is absent or may be acted on.
+    private static string? KeyOfRefusal(WorkAssignment assignment)
+    {
+        if (assignment.KeyOf is not { } keyOf)
+        {
+            return null;
+        }
+
+        if (!Guid.TryParseExact(keyOf, "N", out _))
+        {
+            return $"The key_of '{keyOf}' is not a harness id; nothing was done.";
+        }
+
+        return assignment.Custody == WorkAssignment.SupervisorCustody
+            ? null
+            : $"Harness {assignment.Harness}'s key_of names a key its supervisor holds, but its custody is {assignment.Custody ?? WorkAssignment.Cogito2Custody}; nothing was done.";
+    }
+
     private Task ActAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         // who holds the harness's store key (feature 0031 R2, ADR-0047): a supervisor that holds no keys can't hold its,
@@ -411,6 +430,13 @@ public sealed class WorkService(
                     $"This supervisor's provider, {provider.Kind}, holds no keys: it can't hold harness {work.Assignment.Harness}'s."));
             default:
                 return Task.FromException(new WorkFailedException($"This supervisor does not know the custody '{work.Assignment.Custody}'."));
+        }
+
+        // whose key the harness reads (feature 0036 R2, ADR-0059): a harness id, and only for a key its supervisor holds,
+        // since a removal deletes it; checked before the provider sees it, so nothing is done
+        if (KeyOfRefusal(work.Assignment) is { } refusal)
+        {
+            return Task.FromException(new WorkFailedException(refusal));
         }
 
         return work.Assignment.Action switch

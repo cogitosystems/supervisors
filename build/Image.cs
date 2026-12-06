@@ -18,7 +18,7 @@ internal static class Image
     /// The end-to-end suite's variant: its image is built and tested, and never pushed (ADR-0021). It is under
     /// <c>tests/</c> and declares nothing, so it is named here.
     /// </summary>
-    public static readonly Variant TestVariant = new("echo-test", "tests/Cogito.Supervisor.EndToEnd.Variant", Container: true);
+    public static readonly Variant TestVariant = new("echo-test", "tests/Cogito.Supervisor.EndToEnd.Variant", Container: true, Clouds: []);
 
     // the image's context, per variant: <platform>/ holding what it runs for that platform, and data/, empty, /data's owner
     private const string Executable = Archive.Program;

@@ -101,7 +101,9 @@ internal static class Assignments
         string? environment = "eu-west-1",
         string? size = "small",
         string? harness = null,
-        string? custody = null) =>
+        string? custody = null,
+        bool keepKey = false,
+        string? keyOf = null) =>
         new(
             harness ?? Harness,
             1,
@@ -114,5 +116,7 @@ internal static class Assignments
             version is null ? null : [new WorkBundle("linux-x64", Address(version, "linux-x64"), Sha256(version, "linux-x64")), new WorkBundle("linux-arm64", Address(version, "linux-arm64"), Sha256(version, "linux-arm64"))],
             environment,
             size,
-            custody);
+            custody,
+            keepKey,
+            keyOf);
 }

@@ -255,12 +255,21 @@ public sealed class SchemaTests
         var assignments = await platform.Client(LocalRegistration.Instance.Connector).GetWorkAsync(NodeId, CancellationToken.None);
 
         await Assert.That(Protocol.Errors("work-assignments", json)).IsEmpty();
-        var assignment = assignments!.Assignments!.Single();
+        await Assert.That(assignments!.Assignments!.Count).IsEqualTo(2);
+        var assignment = assignments.Assignments[0];
         await Assert.That(assignment.Harness).IsEqualTo(Harness);
         await Assert.That(assignment.Epoch).IsEqualTo(3);
         await Assert.That(assignment.Action).IsEqualTo(WorkAssignment.Deploy);
         await Assert.That(assignment.Target!.Run).IsEqualTo("running");
         await Assert.That(assignment.Bundles!.Single().Rid).IsEqualTo("linux-x64");
+        await Assert.That(assignment.KeepKey).IsFalse();
+        await Assert.That(assignment.KeyOf).IsNull();
+
+        // a restored harness's removal keeping the key it read (feature 0036, protocol 1.8)
+        var removal = assignments.Assignments[1];
+        await Assert.That(removal.Action).IsEqualTo(WorkAssignment.Remove);
+        await Assert.That(removal.KeepKey).IsTrue();
+        await Assert.That(removal.KeyOf).IsEqualTo(Harness);
 
         // and its machine work (feature 0029, R7)
         var machine = assignments.Machines!.Single();

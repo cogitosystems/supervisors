@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.7
+# The supervisor protocol, version 1.8
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -68,7 +68,11 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.7`.** Nothing in a request names a version. `1.7` added who holds a harness's
+- **This document is version `1.8`.** Nothing in a request names a version. `1.8` added keeping and sharing a
+  harness's store key: `keep_key` on an assignment, which leaves the key in the supervisor's vault on `remove`, and
+  `key_of`, the harness whose key a restored harness reads, on every assignment ([work.md](work.md), [ADR-0059](../docs/architecture/0059-a-harnesss-key-is-kept-while-the-platform-says-and-a-restore-reads-the-key-it-names.md));
+  a supervisor reporting `holds_keys` honours both, and a platform before `1.8` sends neither, which a supervisor reads
+  as `1.7` did. `1.7` added who holds a harness's
   store key: the optional `holds_keys` at enrolment, sent by a supervisor that can hold its harnesses' keys
   ([enrolment-and-presence.md](enrolment-and-presence.md#holding-harnesses-keys-holds_keys)), and `custody` on an
   assignment, `cogito2` or `supervisor` ([work.md](work.md)), with the launcher's `2.4`

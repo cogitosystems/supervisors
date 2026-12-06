@@ -109,6 +109,58 @@ public sealed class WorkServiceTests : IAsyncDisposable
         }
     }
 
+    // Feature 0036 R2. Scenario: key_of under cogito2 custody is refused, before the provider sees it
+    [Test]
+    [Arguments(null)]
+    [Arguments(WorkAssignment.Cogito2Custody)]
+    public async Task KeyOfOutsideSupervisorCustodyIsRefusedBeforeActing(string? custody)
+    {
+        var provider = new RecordingProvider();
+        await this.StartAsync(provider, client: this.ClientAs(Connector.Supervisor with { Provider = "azure", HoldsKeys = true }));
+
+        var harness = Guid.NewGuid().ToString("N");
+        this.platform.Assign(new FakeAssignment(harness, 1, WorkAssignment.Remove, Custody: custody, KeyOf: Guid.NewGuid().ToString("N")));
+
+        var end = await this.EndOfAsync(harness);
+        await Assert.That(provider.Actions).IsEmpty();
+        await Assert.That(end.GetProperty("outcome").GetString()).IsEqualTo("failed");
+        await Assert.That(end.GetProperty("message").GetString())
+            .IsEqualTo($"Harness {harness}'s key_of names a key its supervisor holds, but its custody is cogito2; nothing was done.");
+    }
+
+    // Feature 0036 R2. Scenario: A malformed key_of is refused
+    [Test]
+    [Arguments("harness-x")]
+    [Arguments("a1b2c3d4-e5f6-4a5b-9c8d-7e6f5a4b3c2d")]
+    public async Task AKeyOfThatIsNotAHarnessIdIsRefusedBeforeActing(string keyOf)
+    {
+        var provider = new RecordingProvider();
+        await this.StartAsync(provider, client: this.ClientAs(Connector.Supervisor with { Provider = "azure", HoldsKeys = true }));
+
+        var harness = Guid.NewGuid().ToString("N");
+        this.platform.Assign(new FakeAssignment(harness, 1, WorkAssignment.Deploy, Custody: WorkAssignment.SupervisorCustody, KeyOf: keyOf));
+
+        var end = await this.EndOfAsync(harness);
+        await Assert.That(provider.Actions).IsEmpty();
+        await Assert.That(end.GetProperty("message").GetString()).IsEqualTo($"The key_of '{keyOf}' is not a harness id; nothing was done.");
+    }
+
+    // Feature 0036 R2: key_of under supervisor custody, and keep_key under any, reach the provider
+    [Test]
+    public async Task KeyOfUnderSupervisorCustodyAndKeepKeyAreCarriedOut()
+    {
+        var provider = new RecordingProvider();
+        await this.StartAsync(provider, client: this.ClientAs(Connector.Supervisor with { Provider = "azure", HoldsKeys = true }));
+
+        var restored = Guid.NewGuid().ToString("N");
+        var cogito2 = Guid.NewGuid().ToString("N");
+        this.platform.Assign(new FakeAssignment(restored, 1, WorkAssignment.Deploy, Custody: WorkAssignment.SupervisorCustody, KeyOf: Guid.NewGuid().ToString("N")));
+        this.platform.Assign(new FakeAssignment(cogito2, 1, WorkAssignment.Remove, KeepKey: true));
+
+        await Assert.That((await this.EndOfAsync(restored)).GetProperty("outcome").GetString()).IsEqualTo("done");
+        await Assert.That((await this.EndOfAsync(cogito2)).GetProperty("outcome").GetString()).IsEqualTo("done");
+    }
+
     [Test]
     public async Task WorkWaitingWhenTheStreamOpensIsReadOnReady()
     {

@@ -14,6 +14,9 @@ public sealed class KeyVaultHarnessKeysTests
 
     private const string Secret = "harness-" + Harness;
 
+    // A harness restored from Harness's archive, reading its key (feature 0036).
+    private const string Restored = "5e0b9a7c3d2f41e8b6a4c2d0e8f6a4b2";
+
     private static readonly Uri Vault = new("https://cogito-vault.vault.azure.net/");
 
     [Test]
@@ -72,10 +75,62 @@ public sealed class KeyVaultHarnessKeysTests
         var vault = new FakeVault();
         vault.Secrets[Secret] = new KeyVaultSecret(Secret, "the harness's key");
 
-        var read = await new KeyVaultHarnessKeys(Vault, vault).ReadAsync(Harness, CancellationToken.None);
+        var read = await new KeyVaultHarnessKeys(Vault, vault).ReadAsync(Harness, Harness, CancellationToken.None);
 
         await Assert.That(read).IsEqualTo("the harness's key");
         await Assert.That(vault.ValuesRead).IsEqualTo(1);
+    }
+
+    // Feature 0036 R5. Scenario: A restore reads the key it names and makes none
+    [Test]
+    public async Task AnothersKeyThatIsThereIsRequiredAndNeitherMadeNorRead()
+    {
+        var vault = new FakeVault();
+        vault.Secrets[Secret] = new KeyVaultSecret(Secret, "the archived harness's key");
+
+        await new KeyVaultHarnessKeys(Vault, vault).RequireAsync(Restored, Harness, CancellationToken.None);
+
+        await Assert.That(vault.Secrets.Keys).IsEquivalentTo([Secret]);
+        await Assert.That(vault.Sets).IsEqualTo(0);
+        await Assert.That(vault.ValuesRead).IsEqualTo(0);
+    }
+
+    // Feature 0036 R5. Scenario: A restore whose key was deleted is not recovered
+    [Test]
+    public async Task AnothersDeletedKeyFailsTheWorkAndIsNotRecovered()
+    {
+        var vault = new FakeVault();
+        vault.Removed[Secret] = new KeyVaultSecret(Secret, "the archived harness's key");
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => new KeyVaultHarnessKeys(Vault, vault).RequireAsync(Restored, Harness, CancellationToken.None));
+
+        await Assert.That(failed!.Message).IsEqualTo(
+            $"Harness {Restored}'s store key, {Secret}, is deleted from the vault https://cogito-vault.vault.azure.net/: recover it to restore from it, and the platform's next attempt deploys.");
+        await Assert.That(vault.Secrets).IsEmpty();
+        await Assert.That(vault.Removed.Keys).IsEquivalentTo([Secret]);
+    }
+
+    // Feature 0036 R5. Scenario: A restore whose key is absent fails
+    [Test]
+    public async Task AnothersAbsentKeyFailsTheWorkAndIsNotMade()
+    {
+        var vault = new FakeVault();
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => new KeyVaultHarnessKeys(Vault, vault).RequireAsync(Restored, Harness, CancellationToken.None));
+
+        await Assert.That(failed!.Message).IsEqualTo(
+            $"Harness {Restored}'s store key, {Secret}, is not in the vault https://cogito-vault.vault.azure.net/: copy it there under that name, and the platform's next attempt deploys.");
+        await Assert.That(vault.Sets).IsEqualTo(0);
+    }
+
+    // Feature 0036 R6: another's key gone before the install is not promised made again
+    [Test]
+    public async Task AnothersKeyGoneAtTheInstallSaysToCopyItThere()
+    {
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => new KeyVaultHarnessKeys(Vault, new FakeVault()).ReadAsync(Restored, Harness, CancellationToken.None));
+
+        await Assert.That(failed!.Message).IsEqualTo(
+            $"Harness {Restored}'s store key, {Secret}, is not in the vault https://cogito-vault.vault.azure.net/: copy it there under that name, and the platform's next attempt deploys.");
     }
 
     [Test]
@@ -141,7 +196,9 @@ public sealed class KeyVaultHarnessKeysTests
         public override Task<Response<KeyVaultSecret>> GetSecretAsync(string name, string? version = null, CancellationToken cancellationToken = default)
         {
             this.ValuesRead++;
-            return Task.FromResult(Response.FromValue(this.Secrets[name], null!));
+            return this.Secrets.TryGetValue(name, out var secret)
+                ? Task.FromResult(Response.FromValue(secret, null!))
+                : throw new RequestFailedException(404, "Not found", "SecretNotFound", null);
         }
 
         public override Task<Response<DeletedSecret>> GetDeletedSecretAsync(string name, CancellationToken cancellationToken = default) =>

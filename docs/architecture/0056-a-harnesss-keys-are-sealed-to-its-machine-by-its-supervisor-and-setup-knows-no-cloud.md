@@ -6,7 +6,7 @@
 | Date          | 2026-12-06 |
 | Issue         | #10        |
 | Supersedes    | ADR-0049; ADR-0054; ADR-0047 in part (launcher `2.4`'s options, the VM's identity and grant, the supervisor's role-assignment right); cogito2 ADR-0544 in part, by cogitosystems/cogito2#285 |
-| Superseded by | —          |
+| Superseded by | ADR-0059 (in part) |
 
 ## Context
 

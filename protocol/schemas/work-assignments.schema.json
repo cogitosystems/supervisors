@@ -128,6 +128,15 @@
         "custody": {
           "description": "Who holds the harness's store key: cogito2, the platform, or supervisor, the supervisor's vault (ADR-0047). Absent: cogito2. Added in 1.7; a value a supervisor doesn't know fails the work.",
           "type": ["string", "null"]
+        },
+        "keep_key": {
+          "description": "On remove: whether the harness's store key stays in the supervisor's vault, whatever keep_data says (ADR-0059). Absent: false. Added in 1.8.",
+          "type": "boolean"
+        },
+        "key_of": {
+          "description": "The harness whose store key this harness reads, on every assignment of a harness restored from another's archive (ADR-0059). Absent: the harness itself. Added in 1.8; without supervisor custody it fails the work.",
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-fA-F]{32}$"
         }
       }
     }

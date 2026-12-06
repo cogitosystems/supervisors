@@ -175,10 +175,15 @@ internal sealed class AwsProvider(
     private async Task DeployOnInstanceAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var harness = SetupActions.HarnessOf(work);
+        var key = SetupActions.KeyNameOf(work);
         var version = SetupActions.RequireVersion(work);
         var region = RegionOf(work);
         var held = work.Assignment.Custody == WorkAssignment.SupervisorCustody;
-        if (held)
+        if (held && key != harness)
+        {
+            await this.UseKeyAsync(work, harness, key, cancellationToken);
+        }
+        else if (held)
         {
             await this.KeepKeyAsync(work, harness, cancellationToken);
         }
@@ -192,7 +197,7 @@ internal sealed class AwsProvider(
         var actions = this.Actions(instance);
         await this.ReadyAsync(work, instance, actions, made, cancellationToken);
         var status = await actions.StatusAsync(harness, cancellationToken);
-        var storeKey = held && SetupActions.Installs(status, version) ? new HeldKey(await keys.ReadAsync(harness, cancellationToken)) : null;
+        var storeKey = held && SetupActions.Installs(status, version) ? new HeldKey(await keys.ReadAsync(harness, key, cancellationToken)) : null;
         await actions.DeployAsync(work, status, cancellationToken, storeKey);
         await this.LeaveAsync(work, instance, cancellationToken);
     }
@@ -207,6 +212,16 @@ internal sealed class AwsProvider(
         {
             logger.LogInformation("{Key} harness {Harness}'s store key, {Secret}, in Secrets Manager in {Region}.", key, harness, name, keys.Region);
         }
+    }
+
+    // Feature 0036 R5: another harness's key, which this one reads, found in Secrets Manager; never made or restored.
+    private async Task UseKeyAsync(IWorkReporter work, string harness, string key, CancellationToken cancellationToken)
+    {
+        var name = SecretsManagerHarnessKeys.NameOf(key);
+        await keys.RequireAsync(harness, key, cancellationToken);
+        await work.ReportAsync(
+            WorkPhases.Provisioning, $"Using harness {harness}'s store key, {name}, in Secrets Manager in {keys.Region}; none is made.", cancellationToken: cancellationToken);
+        logger.LogInformation("Harness {Harness} reads the store key {Secret} in Secrets Manager in {Region}.", harness, name, keys.Region);
     }
 
     private async Task UpdateOnInstanceAsync(IWorkReporter work, CancellationToken cancellationToken)
@@ -253,13 +268,14 @@ internal sealed class AwsProvider(
     }
 
     // R15: the instance terminated, its volume and network interface with it, whatever KeepData says; the region's network
-    // and the image stay. Then the harness's key, if it has one, whatever its custody.
+    // and the image stay. Then the harness's key, if it has one, whatever its custody; by its key name, and kept when the
+    // assignment says (feature 0036 R7).
     private async Task RemoveOnInstanceAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var harness = SetupActions.HarnessOf(work);
         if (await this.LocateAsync(harness, work.Assignment.Environment, cancellationToken) is not { } instance)
         {
-            var noKey = await this.ForgetKeyAsync(harness, cancellationToken) ? ", and its store key is scheduled for deletion" : string.Empty;
+            var noKey = await this.ForgetKeyAsync(work, harness, cancellationToken);
             await work.ReportAsync(WorkPhases.Gone, $"There is no instance for harness {harness}{noKey}.", cancellationToken: cancellationToken);
             return;
         }
@@ -267,21 +283,30 @@ internal sealed class AwsProvider(
         await work.ReportAsync(
             WorkPhases.Removing, $"Terminating {NameOf(instance)} ({instance.Id}), with its volume and network interface.", await this.ReferenceAsync(instance, cancellationToken), cancellationToken);
         await this.TerminateAsync(instance, cancellationToken);
-        var key = await this.ForgetKeyAsync(harness, cancellationToken) ? ", and its store key is scheduled for deletion" : string.Empty;
+        var key = await this.ForgetKeyAsync(work, harness, cancellationToken);
         await work.ReportAsync(WorkPhases.Gone, $"{NameOf(instance)} ({instance.Id}) is terminated, with its volume and network interface{key}.", cancellationToken: cancellationToken);
     }
 
-    // R15: the harness's key scheduled for deletion (30 days' recovery); whether there was one.
-    private async Task<bool> ForgetKeyAsync(string harness, CancellationToken cancellationToken)
+    // R15: the harness's key scheduled for deletion (30 days' recovery), unless the assignment keeps it (feature 0036 R7);
+    // what the gone report adds.
+    private async Task<string> ForgetKeyAsync(IWorkReporter work, string harness, CancellationToken cancellationToken)
     {
-        if (!await keys.DeleteAsync(harness, cancellationToken))
+        var key = SetupActions.KeyNameOf(work);
+        var secret = SecretsManagerHarnessKeys.NameOf(key);
+        if (work.Assignment.KeepKey)
         {
-            return false;
+            logger.LogInformation("Kept harness {Harness}'s store key, {Secret}, in Secrets Manager in {Region}.", harness, secret, keys.Region);
+            return $", and its store key, {secret}, is kept";
+        }
+
+        if (!await keys.DeleteAsync(key, cancellationToken))
+        {
+            return string.Empty;
         }
 
         logger.LogInformation(
-            "Deleted harness {Harness}'s store key, {Secret}, from Secrets Manager in {Region}, recoverable for 30 days.", harness, SecretsManagerHarnessKeys.NameOf(harness), keys.Region);
-        return true;
+            "Deleted harness {Harness}'s store key, {Secret}, from Secrets Manager in {Region}, recoverable for 30 days.", harness, secret, keys.Region);
+        return $", and its store key, {secret}, is scheduled for deletion";
     }
 
     // An action, under its harness's instance's lock.

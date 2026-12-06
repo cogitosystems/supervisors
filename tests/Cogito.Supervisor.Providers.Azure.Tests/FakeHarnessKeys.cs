@@ -10,16 +10,16 @@ internal sealed class FakeHarnessKeys(FakeAzureCloud cloud) : IHarnessKeys
 
     public Uri Vault { get; } = new($"https://{VaultName}.vault.azure.net/");
 
-    // The harnesses with a key in the vault.
+    // The key names with a key in the vault.
     public HashSet<string> Keys { get; } = [];
 
     // Each harness's key's value, made with it and kept through a deletion and recovery.
     public Dictionary<string, string> Values { get; } = [];
 
-    // The harnesses whose keys were read, in order.
+    // The key names read, in order.
     public List<string> Read { get; } = [];
 
-    // The harnesses whose key is deleted and may be recovered.
+    // The key names deleted that may be recovered.
     public HashSet<string> Deleted { get; } = [];
 
     // What each EnsureAsync found, in order.
@@ -43,24 +43,32 @@ internal sealed class FakeHarnessKeys(FakeAzureCloud cloud) : IHarnessKeys
         return Task.FromResult(key);
     }
 
-    public Task<string> ReadAsync(string harness, CancellationToken ct)
+    public Task RequireAsync(string harness, string key, CancellationToken ct)
+    {
+        this.Record(nameof(this.RequireAsync));
+        return this.Keys.Contains(key) ? Task.CompletedTask
+            : this.Deleted.Contains(key) ? throw new WorkFailedException($"Harness {harness}'s store key, harness-{key}, is deleted from the vault.")
+            : throw new WorkFailedException($"Harness {harness}'s store key, harness-{key}, is not in the vault.");
+    }
+
+    public Task<string> ReadAsync(string harness, string key, CancellationToken ct)
     {
         this.Record(nameof(this.ReadAsync));
-        this.Read.Add(harness);
-        return this.Keys.Contains(harness)
-            ? Task.FromResult(this.Values[harness])
+        this.Read.Add(key);
+        return this.Keys.Contains(key)
+            ? Task.FromResult(this.Values[key])
             : throw new WorkFailedException($"Harness {harness}'s store key is not in the vault.");
     }
 
-    public Task<bool> DeleteAsync(string harness, CancellationToken ct)
+    public Task<bool> DeleteAsync(string key, CancellationToken ct)
     {
         this.Record(nameof(this.DeleteAsync));
-        if (!this.Keys.Remove(harness))
+        if (!this.Keys.Remove(key))
         {
             return Task.FromResult(false);
         }
 
-        this.Deleted.Add(harness);
+        this.Deleted.Add(key);
         return Task.FromResult(true);
     }
 

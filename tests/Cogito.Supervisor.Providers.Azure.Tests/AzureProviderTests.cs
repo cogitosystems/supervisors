@@ -51,6 +51,9 @@ public sealed class AzureProviderTests
 
     private static string Vm => Assignments.Vm;
 
+    // A removed harness whose archive a restore reads the key of (feature 0036).
+    private const string Archived = "5e0b9a7c3d2f41e8b6a4c2d0e8f6a4b2";
+
     // Scenario: A first deploy makes the harness's VM and installs its gateway
     [Test]
     public async Task AFirstDeployMakesTheVmAndInstallsItsGateway()
@@ -620,7 +623,7 @@ public sealed class AzureProviderTests
         await Assert.That(this.keys.Deleted).IsEquivalentTo([Assignments.Harness]);
         await Assert.That(this.cloud.Grants).IsEmpty();
         await Assert.That(this.cloud.Calls.IndexOf(nameof(IAzureCloud.DeleteAsync))).IsLessThan(this.cloud.Calls.IndexOf(nameof(IAzureCloud.RevokeSecretAsync)));
-        await Assert.That(work.Reports[^1].Message).IsEqualTo($"{Vm} is deleted, with its disk, network interface and address, and its store key.");
+        await Assert.That(work.Reports[^1].Message).IsEqualTo($"{Vm} is deleted, with its disk, network interface and address, and its store key, harness-{Assignments.Harness}, is deleted.");
     }
 
     [Test]
@@ -632,7 +635,108 @@ public sealed class AzureProviderTests
         await this.Provider().RemoveAsync(work, CancellationToken.None);
 
         await Assert.That(this.keys.Keys).IsEmpty();
-        await Assert.That(work.Reports.Single().Message).IsEqualTo($"There is no VM for harness {Assignments.Harness} in harnesses, and its store key is deleted.");
+        await Assert.That(work.Reports.Single().Message).IsEqualTo($"There is no VM for harness {Assignments.Harness} in harnesses, and its store key, harness-{Assignments.Harness}, is deleted.");
+    }
+
+    // Feature 0036 R7. Scenario: A removal told to keep the key keeps it, whatever keep_data says
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ARemovalToldToKeepTheKeyKeepsIt(bool keepData)
+    {
+        this.cloud.Add(Assignments.Harness);
+        this.keys.Keys.Add(Assignments.Harness);
+        this.cloud.Grants[$"harness-{Assignments.Harness}"] = [FakeAzureCloud.PrincipalOf(Vm)];
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Remove, keepData: keepData, custody: WorkAssignment.SupervisorCustody, keepKey: true));
+
+        await this.Provider().RemoveAsync(work, CancellationToken.None);
+
+        await Assert.That(this.cloud.Vms).IsEmpty();
+        await Assert.That(this.keys.Keys).IsEquivalentTo([Assignments.Harness]);
+        await Assert.That(this.cloud.Calls).DoesNotContain("Keys.DeleteAsync");
+        await Assert.That(this.cloud.Grants).IsEmpty();
+        await Assert.That(work.Reports[^1].Message).IsEqualTo($"{Vm} is deleted, with its disk, network interface and address, and its store key, harness-{Assignments.Harness}, is kept.");
+    }
+
+    // Feature 0036 R7. Scenario: Removing a restored harness deletes the key it read
+    [Test]
+    public async Task RemovingARestoredHarnessDeletesTheKeyItRead()
+    {
+        this.cloud.Add(Assignments.Harness);
+        this.keys.Keys.Add(Archived);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Remove, custody: WorkAssignment.SupervisorCustody, keyOf: Archived));
+
+        await this.Provider().RemoveAsync(work, CancellationToken.None);
+
+        await Assert.That(this.keys.Keys).IsEmpty();
+        await Assert.That(this.keys.Deleted).IsEquivalentTo([Archived]);
+        await Assert.That(work.Reports[^1].Message).EndsWith($", and its store key, harness-{Archived}, is deleted.");
+    }
+
+    // Feature 0036 R7. Scenario: Removing a restored harness whose key is still needed
+    [Test]
+    public async Task RemovingARestoredHarnessWhoseKeyIsNeededKeepsIt()
+    {
+        this.keys.Keys.Add(Archived);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Remove, custody: WorkAssignment.SupervisorCustody, keyOf: Archived, keepKey: true));
+
+        await this.Provider().RemoveAsync(work, CancellationToken.None);
+
+        await Assert.That(this.keys.Keys).IsEquivalentTo([Archived]);
+        await Assert.That(work.Reports.Single().Message).IsEqualTo($"There is no VM for harness {Assignments.Harness} in harnesses, and its store key, harness-{Archived}, is kept.");
+    }
+
+    // Feature 0036 R5, R6. Scenario: A restore reads the key it names and makes none
+    [Test]
+    public async Task ARestoreReadsTheKeyItNamesAndMakesNone()
+    {
+        this.keys.Keys.Add(Archived);
+        this.keys.Values[Archived] = Convert.ToBase64String(new byte[32]);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody, keyOf: Archived));
+
+        await this.Provider().DeployAsync(work, CancellationToken.None);
+
+        await Assert.That(this.keys.Ensured).IsEmpty();
+        await Assert.That(this.keys.Keys).IsEquivalentTo([Archived]);
+        await Assert.That(this.cloud.Calls.IndexOf("Keys.RequireAsync")).IsLessThan(this.cloud.Calls.IndexOf(nameof(IAzureCloud.CreateAsync)));
+        await Assert.That(this.keys.Read).IsEquivalentTo([Archived]);
+        await Assert.That(this.vms.StoreKeys[Vm]).IsEqualTo(Convert.ToBase64String(new byte[32]));
+        await Assert.That(work.Reports.Any(report => report.Phase == WorkPhases.Provisioning
+            && report.Message == $"Using harness {Assignments.Harness}'s store key, harness-{Archived}, in {FakeHarnessKeys.VaultName}; none is made.")).IsTrue();
+        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
+    }
+
+    // Feature 0036 R5. Scenarios: A restore whose key is absent, or deleted, fails before a VM is made
+    [Test]
+    [Arguments(false, "is not in the vault")]
+    [Arguments(true, "is deleted from the vault")]
+    public async Task ARestoreWhoseKeyIsNotThereFailsBeforeAVmIsMade(bool deleted, string why)
+    {
+        if (deleted)
+        {
+            this.keys.Deleted.Add(Archived);
+        }
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody, keyOf: Archived)), CancellationToken.None));
+
+        await Assert.That(failed!.Message).IsEqualTo($"Harness {Assignments.Harness}'s store key, harness-{Archived}, {why}.");
+        await Assert.That(this.keys.Keys).IsEmpty();
+        await Assert.That(this.keys.Deleted.Contains(Archived)).IsEqualTo(deleted);
+        await Assert.That(this.cloud.Created).IsEmpty();
+        await Assert.That(this.cloud.NetworksMade).IsEmpty();
+    }
+
+    // Feature 0036 R3. Scenario: key_of naming the harness itself is its own key
+    [Test]
+    public async Task KeyOfNamingTheHarnessItselfKeepsRecoversOrMakesItsKey()
+    {
+        this.keys.Deleted.Add(Assignments.Harness);
+
+        await this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody, keyOf: Assignments.Harness)), CancellationToken.None);
+
+        await Assert.That(this.keys.Ensured).IsEquivalentTo([HarnessKey.Recovered]);
+        await Assert.That(this.cloud.Calls).DoesNotContain("Keys.RequireAsync");
     }
 
     // Scenario: An action on a harness with no VM fails

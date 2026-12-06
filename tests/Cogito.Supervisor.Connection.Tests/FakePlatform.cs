@@ -285,6 +285,8 @@ public sealed class FakePlatform : HttpMessageHandler
             version = assignment.Version,
             target = new { generation = assignment.Generation, run = assignment.Run },
             custody = assignment.Custody,
+            keep_key = assignment.KeepKey,
+            key_of = assignment.KeyOf,
         });
 
         var machines = this.MachineAssignments.Values.Select(assignment => new
@@ -531,7 +533,9 @@ public sealed record FakeAssignment(
     int Generation = 1,
     string Run = "running",
     string? Version = null,
-    string? Custody = null);
+    string? Custody = null,
+    bool KeepKey = false,
+    string? KeyOf = null);
 
 /// <summary>A piece of a supervisor's machine work, as the fake platform holds it: exactly one of its environment and harness.</summary>
 public sealed record FakeMachineAssignment(string? Environment, string? Harness, int Epoch, string Action, string? Maintenance = "managed")

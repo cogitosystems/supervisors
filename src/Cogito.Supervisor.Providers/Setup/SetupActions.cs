@@ -61,6 +61,18 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
             : throw new WorkFailedException($"The harness '{work.Assignment.Harness}' is not a GUID, so Setup cannot name its gateway; nothing was run.");
     }
 
+    // The harness whose store key this one reads (feature 0036 R3, ADR-0059): key_of, 32 hexadecimal digits, for a
+    // harness restored from another's archive; otherwise, or when it names the harness itself, the harness. The key is
+    // the secret harness-<key name> for every action. The host has refused a key_of that isn't a harness id.
+    public static string KeyNameOf(IWorkReporter work)
+    {
+        var harness = HarnessOf(work);
+        return work.Assignment.KeyOf is { } keyOf && Guid.TryParse(keyOf, out var id) ? id.ToString("N") : harness;
+    }
+
+    // Whether the harness reads another's store key: a restore (feature 0036 R5).
+    public static bool ReadsAnothersKey(IWorkReporter work) => KeyNameOf(work) != HarnessOf(work);
+
     // The version the assignment names, which a deploy or update needs.
     public static string RequireVersion(IWorkReporter work)
     {

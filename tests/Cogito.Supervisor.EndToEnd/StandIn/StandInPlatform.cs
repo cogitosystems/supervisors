@@ -28,9 +28,13 @@ public sealed record Received(string Routes, string Id, string Route, string? Ha
     }
 }
 
-/// <summary>An assignment as the stand-in holds it: what <c>work</c> answers, until a report ends it; its custody none unless given.</summary>
+/// <summary>
+/// An assignment as the stand-in holds it: what <c>work</c> answers, until a report ends it; its custody none unless given;
+/// its keep_key and key_of (protocol 1.8) false and none unless given.
+/// </summary>
 public sealed record StandInAssignment(
-    string Harness, int Epoch, string Action, string? Version, int Generation, string Run, string? Address, string? Sha256, string? Custody = null);
+    string Harness, int Epoch, string Action, string? Version, int Generation, string Run, string? Address, string? Sha256, string? Custody = null,
+    bool KeepKey = false, string? KeyOf = null);
 
 /// <summary>Machine work as the stand-in holds it (machines.md): on its environment's machine, until a report ends it.</summary>
 public sealed record StandInMachineWork(string Environment, int Epoch, string Action, string Maintenance);

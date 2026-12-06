@@ -72,7 +72,9 @@ public sealed record WorkBundle(string Rid, string Address, string Sha256);
 /// (none: the supervisor's own build), and the target it reaches; then the runtime the harness runs and its release's
 /// bundles (ADR-0454), which a platform before feature 0184 sends neither of; and who holds the harness's store key,
 /// <c>cogito2</c> or <c>supervisor</c> (<see cref="Custody"/>, protocol <c>1.7</c>, ADR-0047), absent read as
-/// <c>cogito2</c>.
+/// <c>cogito2</c>; then, since protocol <c>1.8</c> (ADR-0059), whether a removal keeps the harness's key in the
+/// supervisor's vault (<see cref="KeepKey"/>), and the harness whose key it reads (<see cref="KeyOf"/>), absent read
+/// as the harness itself.
 /// </summary>
 public sealed record WorkAssignment(
     string Harness,
@@ -86,7 +88,9 @@ public sealed record WorkAssignment(
     IReadOnlyList<WorkBundle>? Bundles = null,
     string? Environment = null,
     string? Size = null,
-    string? Custody = null)
+    string? Custody = null,
+    bool KeepKey = false,
+    string? KeyOf = null)
 {
     /// <summary>The platform holds the harness's store key (cogito2 ADR-0543): the default, and what an absent custody is.</summary>
     public const string Cogito2Custody = "cogito2";
