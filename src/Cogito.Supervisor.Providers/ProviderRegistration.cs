@@ -19,8 +19,14 @@ public abstract class ProviderRegistration
     /// <summary>Whether it is bound to this machine, which is then its catalogue's one environment (ADR-0459).</summary>
     public virtual bool MachineBound => false;
 
-    /// <summary>How its supervisor connects: as a supervisor, reporting its kind and what the kind means (ADR-0254, ADR-0012).</summary>
-    public Connector Connector => Connector.Supervisor with { Provider = this.Kind, MachineBound = this.MachineBound };
+    /// <summary>
+    /// Whether it holds its harnesses' store keys when their owners choose (feature 0031, cogito2 ADR-0543): makes each in
+    /// a vault of its own, gives the harness's machine access to it alone, and names it to Setup.
+    /// </summary>
+    public virtual bool HoldsKeys => false;
+
+    /// <summary>How its supervisor connects: as a supervisor, reporting its kind and what the kind means (ADR-0254, ADR-0012, ADR-0047).</summary>
+    public Connector Connector => Connector.Supervisor with { Provider = this.Kind, MachineBound = this.MachineBound, HoldsKeys = this.HoldsKeys };
 
     /// <summary>Checks its options before any store opens.</summary>
     /// <exception cref="ProviderOptionsException">They are not ones it can run with; the message says why, to a person.</exception>

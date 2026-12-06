@@ -1,0 +1,142 @@
+using System.Security.Cryptography;
+using Azure;
+using Azure.Core;
+using Azure.Identity;
+using Azure.Security.KeyVault.Secrets;
+
+namespace Cogito.Supervisor.Providers.Azure;
+
+// The store keys of harnesses whose owners chose their supervisor's vault (feature 0031 R6, R10, ADR-0047): each the
+// secret harness-<id> of the vault the supervisor's store is in (ADR-0046), made by the supervisor and never sent anywhere.
+internal interface IHarnessKeys
+{
+    // The vault: https://<vault>.vault.azure.net/.
+    Uri Vault { get; }
+
+    // The vault's name, the first label of its address.
+    string VaultName => this.Vault.Host.Split('.')[0];
+
+    // The secret a harness's key is (harness: 32 hexadecimal digits).
+    static string NameOf(string harness) => $"harness-{harness}";
+
+    // Its address, as Setup's --key-source-uri takes it.
+    Uri UriOf(string harness) => new(this.Vault, $"secrets/{NameOf(harness)}");
+
+    // The harness's key kept as it is when there is one, recovered when it was deleted, or made: never overwritten.
+    Task<HarnessKey> EnsureAsync(string harness, CancellationToken ct);
+
+    // The harness's key deleted (the vault keeps it, soft-deleted, for its retention); false: there was none.
+    Task<bool> DeleteAsync(string harness, CancellationToken ct);
+}
+
+// What EnsureAsync found.
+internal enum HarnessKey
+{
+    Kept,
+    Recovered,
+    Made,
+}
+
+// IHarnessKeys over Key Vault, as the supervisor's workload identity (Key Vault Secrets Officer on the vault, ADR-0046).
+// What the vault refuses is a WorkFailedException naming it, and never carries a key.
+internal sealed class KeyVaultHarnessKeys(Uri vault, SecretClient client) : IHarnessKeys
+{
+    // How many random bytes a key is (cogito2 ADR-0544): base64, as Setup's keyvault source reads it.
+    public const int KeyBytes = 32;
+
+    public const string ContentType = "application/octet-stream;base64";
+
+    public KeyVaultHarnessKeys(Uri vault, TokenCredential credential)
+        : this(vault, new SecretClient(vault, credential))
+    {
+    }
+
+    public Uri Vault => vault;
+
+    public Task<HarnessKey> EnsureAsync(string harness, CancellationToken ct) =>
+        this.AskAsync($"keep harness {harness}'s store key", async () =>
+        {
+            var name = IHarnessKeys.NameOf(harness);
+            if (await this.HasAsync(name, ct))
+            {
+                return HarnessKey.Kept;
+            }
+
+            if (await this.DeletedAsync(name, ct))
+            {
+                var recovery = await client.StartRecoverDeletedSecretAsync(name, ct);
+                await recovery.WaitForCompletionAsync(ct);
+                return HarnessKey.Recovered;
+            }
+
+            var key = new KeyVaultSecret(name, Convert.ToBase64String(RandomNumberGenerator.GetBytes(KeyBytes)));
+            key.Properties.ContentType = ContentType;
+            key.Properties.Tags[AzureProvider.HarnessTag] = harness;
+            await client.SetSecretAsync(key, ct);
+            return HarnessKey.Made;
+        });
+
+    public Task<bool> DeleteAsync(string harness, CancellationToken ct) =>
+        this.AskAsync($"delete harness {harness}'s store key", async () =>
+        {
+            try
+            {
+                // started and not waited for: the secret is gone from reads at once
+                await client.StartDeleteSecretAsync(IHarnessKeys.NameOf(harness), ct);
+                return true;
+            }
+            catch (RequestFailedException exception) when (exception.Status == 404)
+            {
+                return false;
+            }
+        });
+
+    // Whether the secret has a version, enabled or not; its value is never read.
+    private async Task<bool> HasAsync(string name, CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var _ in client.GetPropertiesOfSecretVersionsAsync(name, ct))
+            {
+                return true;
+            }
+
+            return false;
+        }
+        catch (RequestFailedException exception) when (exception.Status == 404)
+        {
+            return false;
+        }
+    }
+
+    private async Task<bool> DeletedAsync(string name, CancellationToken ct)
+    {
+        try
+        {
+            await client.GetDeletedSecretAsync(name, ct);
+            return true;
+        }
+        catch (RequestFailedException exception) when (exception.Status == 404)
+        {
+            return false;
+        }
+    }
+
+    // What the vault refused, as the action's failure: its status and code, never its content.
+    private async Task<T> AskAsync<T>(string doing, Func<Task<T>> call)
+    {
+        try
+        {
+            return await call();
+        }
+        catch (RequestFailedException exception)
+        {
+            var grant = exception.Status is 401 or 403 ? ": grant the supervisor's identity Key Vault Secrets Officer on it (ADR-0046)" : string.Empty;
+            throw new WorkFailedException($"The vault {vault} refused to {doing}: {exception.Status} {exception.ErrorCode}".TrimEnd() + grant + ".", exception);
+        }
+        catch (AuthenticationFailedException exception)
+        {
+            throw new WorkFailedException($"The identity could not {doing} in the vault {vault}: {exception.Message.Split('\n', 2)[0].Trim()}", exception);
+        }
+    }
+}

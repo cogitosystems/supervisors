@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Cogito.Supervisor.Connection;
 using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Providers.Azure;
@@ -11,12 +12,16 @@ namespace Cogito.Supervisor.Providers.Azure;
 // time. Each VM is a machine to report (feature 0029, ADR-0043): read with Setup's machine-status through Run Command when
 // it runs, under the same lock its harness's actions take, and not read when it doesn't (a stopped harness's). Its machine
 // work (ADR-0044) takes that lock too: configure and update are Setup's targets through Run Command on a running VM, and a
-// reboot is Azure's own restart of the VM, after which its agent is waited for so that the machine can be read again.
+// reboot is Azure's own restart of the VM, after which its agent is waited for so that the machine can be read again. A
+// harness whose owner chose its supervisor's vault (feature 0031, ADR-0047) has its key made in the vault before its VM,
+// its VM's own identity granted that key alone, and Setup told to read it; a removal deletes the key and its grants with
+// the VM, whatever its custody.
 internal sealed class AzureProvider(
     IAzureCloud cloud,
     ProviderContext context,
     AzureOptions options,
     AzureSizes sizes,
+    IHarnessKeys keys,
     ILogger<AzureProvider> logger,
     TimeProvider? time = null) : IHarnessProvider, IMachineProvider
 {
@@ -42,6 +47,9 @@ internal sealed class AzureProvider(
     // one target at a time on it (launcher contract 2.2).
     private readonly ConcurrentDictionary<string, SemaphoreSlim> locks = new(StringComparer.Ordinal);
 
+    // The vault's resource id, once found (R5).
+    private string? vault;
+
     public string Kind => AzureRegistration.Name;
 
     public static string NameOf(string harness) => $"harness-{harness}";
@@ -49,7 +57,7 @@ internal sealed class AzureProvider(
     public Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken) => sizes.GetAsync(environment, cancellationToken);
 
     public Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) =>
-        new AzurePreflight(cloud, options, context.Catalogue, sizes, this.time).RunAsync(cancellationToken);
+        new AzurePreflight(cloud, options, context.Catalogue, sizes, keys, this.time).RunAsync(cancellationToken);
 
     // Each action holds its harness's VM's lock (R5): an id Setup couldn't name fails before anything waits.
     public Task DeployAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, this.DeployOnVmAsync, cancellationToken);
@@ -157,11 +165,18 @@ internal sealed class AzureProvider(
     }
 
     // R4, R5, R10, R11: a VM made when there is none, else found and started; then Setup's deploy; then deallocated when
-    // the target is stopped.
+    // the target is stopped. Under supervisor custody (feature 0031 R6 to R9): the key first, then the VM, then its
+    // identity granted the key, and Setup told the key's source.
     private async Task DeployOnVmAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var harness = SetupActions.HarnessOf(work);
         var version = SetupActions.RequireVersion(work);
+        var held = work.Assignment.Custody == WorkAssignment.SupervisorCustody;
+        if (held)
+        {
+            await this.KeepKeyAsync(work, harness, cancellationToken);
+        }
+
         var vm = await this.FindAsync(harness, cancellationToken);
         if (vm is null)
         {
@@ -172,11 +187,40 @@ internal sealed class AzureProvider(
             vm = await this.RunningAsync(vm, cancellationToken);
         }
 
+        KeySource? source = null;
+        if (held)
+        {
+            await this.GrantKeyAsync(vm, harness, cancellationToken);
+            source = new KeySource(KeySource.KeyVault, keys.UriOf(harness));
+        }
+
         var actions = this.Actions(vm);
         await this.ReadyAsync(work, vm, actions, cancellationToken);
-        await actions.DeployAsync(work, await actions.StatusAsync(harness, cancellationToken), cancellationToken);
+        await actions.DeployAsync(work, await actions.StatusAsync(harness, cancellationToken), cancellationToken, source);
         await this.LeaveAsync(work, vm, cancellationToken);
     }
+
+    // R6: the harness's key in the vault, kept, recovered or made; its value is never seen here.
+    private async Task KeepKeyAsync(IWorkReporter work, string harness, CancellationToken cancellationToken)
+    {
+        await work.ReportAsync(WorkPhases.Provisioning, $"Keeping harness {harness}'s store key in {keys.VaultName}.", cancellationToken: cancellationToken);
+        var key = await keys.EnsureAsync(harness, cancellationToken);
+        logger.LogInformation("{Key} harness {Harness}'s store key, {Secret}, in {Vault}.", key, harness, IHarnessKeys.NameOf(harness), keys.VaultName);
+    }
+
+    // R7, R8: the VM's own identity granted its harness's key alone.
+    private async Task GrantKeyAsync(HarnessVm vm, string harness, CancellationToken cancellationToken)
+    {
+        var principal = vm.PrincipalId ?? await cloud.EnsureIdentityAsync(vm.Name, cancellationToken);
+        await cloud.GrantSecretAsync(await this.VaultAsync(cancellationToken), IHarnessKeys.NameOf(harness), principal, cancellationToken);
+        logger.LogInformation("Granted {Vm}'s identity {Principal} Key Vault Secrets User on {Secret}.", vm.Name, principal, IHarnessKeys.NameOf(harness));
+    }
+
+    // R5: the vault's resource id, found by name in the subscription once.
+    private async Task<string> VaultAsync(CancellationToken cancellationToken) =>
+        this.vault ??= await cloud.FindVaultAsync(keys.VaultName, cancellationToken)
+            ?? throw new WorkFailedException(
+                $"The vault {keys.VaultName} is not one of subscription {options.Subscription} the supervisor's identity can read: grant it Reader on the vault, which must be in that subscription (ADR-0047).");
 
     private async Task UpdateOnVmAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
@@ -220,19 +264,35 @@ internal sealed class AzureProvider(
         await this.DeallocateAsync(vm, cancellationToken);
     }
 
-    // R12: the VM deleted, its disk, NIC and address with it, whatever KeepData says; the region's network stays.
+    // R12: the VM deleted, its disk, NIC and address with it, whatever KeepData says; the region's network stays. Then the
+    // harness's key, if it has one, and its grants (feature 0031 R10), whatever its custody.
     private async Task RemoveOnVmAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var harness = SetupActions.HarnessOf(work);
         if (await this.FindAsync(harness, cancellationToken) is not { } vm)
         {
-            await work.ReportAsync(WorkPhases.Gone, $"There is no VM for harness {harness} in {options.ResourceGroup}.", cancellationToken: cancellationToken);
+            var noKey = await this.ForgetKeyAsync(harness, cancellationToken) ? ", and its store key is deleted" : string.Empty;
+            await work.ReportAsync(WorkPhases.Gone, $"There is no VM for harness {harness} in {options.ResourceGroup}{noKey}.", cancellationToken: cancellationToken);
             return;
         }
 
         await work.ReportAsync(WorkPhases.Removing, $"Deleting {vm.Name}, with its disk, network interface and address.", Reference(vm), cancellationToken);
         await this.DeleteAsync(vm, cancellationToken);
-        await work.ReportAsync(WorkPhases.Gone, $"{vm.Name} is deleted, with its disk, network interface and address.", cancellationToken: cancellationToken);
+        var key = await this.ForgetKeyAsync(harness, cancellationToken) ? ", and its store key" : string.Empty;
+        await work.ReportAsync(WorkPhases.Gone, $"{vm.Name} is deleted, with its disk, network interface and address{key}.", cancellationToken: cancellationToken);
+    }
+
+    // R10: the grants on the harness's key taken, then the key deleted; whether there was one.
+    private async Task<bool> ForgetKeyAsync(string harness, CancellationToken cancellationToken)
+    {
+        await cloud.RevokeSecretAsync(await this.VaultAsync(cancellationToken), IHarnessKeys.NameOf(harness), cancellationToken);
+        if (!await keys.DeleteAsync(harness, cancellationToken))
+        {
+            return false;
+        }
+
+        logger.LogInformation("Deleted harness {Harness}'s store key, {Secret}, from {Vault}.", harness, IHarnessKeys.NameOf(harness), keys.VaultName);
+        return true;
     }
 
     // An action, under its harness's VM's lock.

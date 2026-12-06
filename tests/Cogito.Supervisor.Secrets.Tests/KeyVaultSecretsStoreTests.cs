@@ -6,18 +6,21 @@ using Cogito.Supervisor.Secrets.Azure;
 namespace Cogito.Supervisor.Secrets.Tests;
 
 /// <summary>
-/// The store <c>keyvault</c> (feature 0009 R14, ADR-0035): each entry a secret of the supervisor's own vault, read whole
-/// when it opens and written through; a vault the identity can't use stops it, naming the vault.
+/// The store <c>keyvault</c> (feature 0009 R14, ADR-0035, feature 0031 R3, ADR-0046): each entry the secret
+/// <c>&lt;StoreName&gt;-&lt;entry&gt;</c> of a vault its organization's supervisors share, its own read when it opens and
+/// written through; a vault the identity can't use stops it, naming the vault.
 /// </summary>
 public sealed class KeyVaultSecretsStoreTests
 {
-    private static readonly Uri Vault = new("https://cogito-test.vault.azure.net/");
+    private static readonly Uri Address = new("https://cogito-test.vault.azure.net/");
+
+    private static readonly VaultStore Vault = new(Address, "eu-1");
 
     private static readonly string[] Entries =
         ["supervisor-private-key", "supervisor-platform-url", "supervisor-node-id", "supervisor-enrollment-token"];
 
     [Test]
-    public async Task TheVaultHoldsEachEntryAsASecretOfItsName()
+    public async Task TheVaultHoldsEachEntryAsASecretOfItsNameUnderTheStoresName()
     {
         var vault = new FakeVault();
         var store = new KeyVaultSecretsStore(Vault, vault.At);
@@ -27,9 +30,9 @@ public sealed class KeyVaultSecretsStoreTests
             store.Set(name, "value of " + name);
         }
 
-        await Assert.That(vault.Address).IsEqualTo(Vault);
-        await Assert.That(vault.Secrets.Keys).IsEquivalentTo(Entries);
-        await Assert.That(vault.Secrets["supervisor-node-id"].Value).IsEqualTo("value of supervisor-node-id");
+        await Assert.That(vault.Address).IsEqualTo(Address);
+        await Assert.That(vault.Secrets.Keys).IsEquivalentTo(Entries.Select(entry => "eu-1-" + entry));
+        await Assert.That(vault.Secrets["eu-1-supervisor-node-id"].Value).IsEqualTo("value of supervisor-node-id");
         await Assert.That(store.Names).IsEquivalentTo(Entries);
         await Assert.That(store.Get("supervisor-node-id")).IsEqualTo("value of supervisor-node-id");
     }
@@ -60,7 +63,7 @@ public sealed class KeyVaultSecretsStoreTests
     public async Task ItIsReadOnceWhenItOpens()
     {
         var vault = new FakeVault();
-        vault.Secrets["supervisor-node-id"] = (true, "node");
+        vault.Secrets["eu-1-supervisor-node-id"] = (true, "node");
         var store = new KeyVaultSecretsStore(Vault, vault.At);
         var reads = vault.Got.Count;
 
@@ -76,14 +79,32 @@ public sealed class KeyVaultSecretsStoreTests
     public async Task ADisabledSecretIsNotRead()
     {
         var vault = new FakeVault();
-        vault.Secrets["supervisor-node-id"] = (true, "node");
-        vault.Secrets["something-retired"] = (false, "old");
+        vault.Secrets["eu-1-supervisor-node-id"] = (true, "node");
+        vault.Secrets["eu-1-something-retired"] = (false, "old");
 
         var store = new KeyVaultSecretsStore(Vault, vault.At);
 
         await Assert.That(store.Names).IsEquivalentTo(["supervisor-node-id"]);
         await Assert.That(store.Get("something-retired")).IsNull();
-        await Assert.That(vault.Got).DoesNotContain("something-retired");
+        await Assert.That(vault.Got).DoesNotContain("eu-1-something-retired");
+    }
+
+    // Scenario: Two supervisors share a vault
+    [Test]
+    public async Task AnotherSupervisorsEntriesAndHarnessKeysAreNotRead()
+    {
+        var vault = new FakeVault();
+        vault.Secrets["eu-1-supervisor-private-key"] = (true, "first's");
+        vault.Secrets["harness-0f8e3c1d2b4a59687766554433221100"] = (true, "a harness's key");
+        vault.Secrets["eu-10-supervisor-private-key"] = (true, "a longer name's");
+
+        var store = new KeyVaultSecretsStore(new VaultStore(Address, "eu-2"), vault.At);
+        store.Set("supervisor-private-key", "second's");
+
+        await Assert.That(store.Names).IsEquivalentTo(["supervisor-private-key"]);
+        await Assert.That(vault.Got).IsEmpty();
+        await Assert.That(vault.Secrets["eu-1-supervisor-private-key"].Value).IsEqualTo("first's");
+        await Assert.That(vault.Secrets["eu-2-supervisor-private-key"].Value).IsEqualTo("second's");
     }
 
     [Test]
@@ -96,7 +117,7 @@ public sealed class KeyVaultSecretsStoreTests
         store.Set("supervisor-enrollment-token", "second");
 
         await Assert.That(vault.Sets).IsEqualTo(2);
-        await Assert.That(vault.Secrets["supervisor-enrollment-token"].Value).IsEqualTo("second");
+        await Assert.That(vault.Secrets["eu-1-supervisor-enrollment-token"].Value).IsEqualTo("second");
         await Assert.That(store.Get("supervisor-enrollment-token")).IsEqualTo("second");
     }
 
@@ -104,7 +125,7 @@ public sealed class KeyVaultSecretsStoreTests
     public async Task ARemoveDeletesTheSecret()
     {
         var vault = new FakeVault();
-        vault.Secrets["supervisor-node-id"] = (true, "node");
+        vault.Secrets["eu-1-supervisor-node-id"] = (true, "node");
         var store = new KeyVaultSecretsStore(Vault, vault.At);
 
         var removed = store.Remove("supervisor-node-id");
@@ -112,7 +133,7 @@ public sealed class KeyVaultSecretsStoreTests
 
         await Assert.That(removed).IsTrue();
         await Assert.That(again).IsFalse();
-        await Assert.That(vault.Deleted).IsEquivalentTo(["supervisor-node-id"]);
+        await Assert.That(vault.Deleted).IsEquivalentTo(["eu-1-supervisor-node-id"]);
         await Assert.That(store.Get("supervisor-node-id")).IsNull();
         await Assert.That(store.Names).IsEmpty();
     }

@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #31   |
 | ADRs   | ADR-0046, ADR-0047 |
 
@@ -411,10 +411,10 @@ One session, three steps in order; each builds and passes alone.
 | R1, R2 | Unit (`Connector`, `WorkService`); End to end (`EnrolmentTests`, `WorkTests` against the stand-in platform, `local`) | Yes |
 | R3 | Unit (`StoreOptions`, `KeyVaultSecretsStore` over a fake `SecretClient`) | Yes |
 | R4 | Unit (`AzureRegistrationTests`) | Yes |
-| R5–R10 | Unit (`AzureProviderTests`, `FakeAzureCloud`, `FakeHarnessKeys`; `ArmAzureCloudTests` for request shapes) | Yes |
-| R9 | Unit (`SetupActionsTests`: the arguments, `upgrade` without them, the `2.4` message) | Yes |
+| R5–R10 | Unit (`AzureProviderTests`, `FakeAzureCloud`, `FakeHarnessKeys`; `KeyVaultHarnessKeysTests` over a fake `SecretClient`; `ArmAzureCloudTests` for the grant's scope and name). `ArmAzureCloud`'s requests themselves: Procedure A | Partly |
+| R9 | Unit (`AzureProviderTests` through `SetupActions`: the arguments, `upgrade` without them, the `2.4` message; `KeySourceTests`) | Yes |
 | R11 | Unit (`AzurePreflightTests`) | Yes |
-| R12 | `az bicep build` in the build (as today); manual (Procedure A) | Partly |
+| R12 | `az bicep build`, run by hand: the build doesn't build the templates; manual (Procedure A) | No |
 | R13 | Unit (`Cogito.Supervisor.Protocol.Tests`) | Yes |
 | The whole, in Azure | Manual (Procedure A) | No |
 
@@ -434,9 +434,9 @@ One session, three steps in order; each builds and passes alone.
 
 | Task | Owner | Status |
 |------|-------|--------|
-| Comment D1 and D5 on cogitosystems/cogito2#281 | Refinement | To do, with this spec's commit |
+| Comment D1 and D5 on cogitosystems/cogito2#281 | Refinement | Done |
 | Procedure A in an Azure subscription | Developer | After cogito2#281 phase 1 and 2 are deployed |
-| Note on #10 (the `aws` provider) that it reports `holds_keys` and makes keys through this seam | Refinement | To do, with this spec's commit |
+| Note on #10 (the `aws` provider) that it reports `holds_keys` and makes keys through this seam | Refinement | Done |
 
 ## Open Questions
 

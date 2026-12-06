@@ -2,7 +2,7 @@ namespace Cogito.Supervisor.Providers.Azure;
 
 // The azure provider's own checks (R13, ADR-0329), beside the ones every provider shares: each reads, lists or asks,
 // changes nothing, and is given 10 seconds.
-internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, CatalogueOptions catalogue, AzureSizes sizes, TimeProvider time)
+internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, CatalogueOptions catalogue, AzureSizes sizes, IHarnessKeys keys, TimeProvider time)
 {
     public const string Identity = "azure-identity";
 
@@ -11,6 +11,26 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
     public const string Regions = "azure-regions";
 
     public const string Sizes = "azure-sizes";
+
+    public const string Vault = "azure-vault";
+
+    // What the provider does on the vault for its harnesses' keys (feature 0031 R11, ADR-0047): grant and take Key Vault
+    // Secrets User on a key, which the template's conditioned Role Based Access Control Administrator allows.
+    public static readonly IReadOnlyList<string> VaultActions =
+    [
+        "Microsoft.Authorization/roleAssignments/read",
+        "Microsoft.Authorization/roleAssignments/write",
+        "Microsoft.Authorization/roleAssignments/delete",
+    ];
+
+    // And keep, make, recover and delete the keys themselves, which Key Vault Secrets Officer allows.
+    public static readonly IReadOnlyList<string> VaultDataActions =
+    [
+        "Microsoft.KeyVault/vaults/secrets/readMetadata/action",
+        "Microsoft.KeyVault/vaults/secrets/setSecret/action",
+        "Microsoft.KeyVault/vaults/secrets/delete",
+        "Microsoft.KeyVault/vaults/secrets/recover/action",
+    ];
 
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
@@ -38,7 +58,14 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
         {
             // every other check asks Azure as the identity, which has no token
             var notChecked = $"Not checked: the identity has no token ({Identity}).";
-            return [identity, PreflightCheck.Failed(Group, notChecked), PreflightCheck.Failed(Regions, notChecked), PreflightCheck.Failed(Sizes, notChecked)];
+            return
+            [
+                identity,
+                PreflightCheck.Failed(Group, notChecked),
+                PreflightCheck.Failed(Regions, notChecked),
+                PreflightCheck.Failed(Sizes, notChecked),
+                PreflightCheck.Failed(Vault, notChecked),
+            ];
         }
 
         return
@@ -47,7 +74,26 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
             await this.CheckAsync(Group, this.GroupAsync, cancellationToken),
             await this.CheckAsync(Regions, this.RegionsAsync, cancellationToken),
             await this.CheckAsync(Sizes, this.SizesAsync, cancellationToken),
+            await this.CheckAsync(Vault, this.VaultAsync, cancellationToken),
         ];
+    }
+
+    // R11: the store's vault found in the subscription, and the identity's roles on it.
+    private async Task<PreflightCheck> VaultAsync(CancellationToken cancellationToken)
+    {
+        if (await cloud.FindVaultAsync(keys.VaultName, cancellationToken) is not { } vault)
+        {
+            return PreflightCheck.Failed(
+                Vault,
+                $"The vault {keys.VaultName} (StoreUri) is not one of subscription {options.Subscription} the identity can read: it must be in that subscription, and the identity Reader on it (ADR-0047).");
+        }
+
+        var missing = await cloud.MissingVaultPermissionsAsync(vault, VaultActions, VaultDataActions, cancellationToken);
+        return missing.Count == 0
+            ? PreflightCheck.Passed(Vault, $"The identity may keep its harnesses' keys in {keys.VaultName} and grant each its harness's VM alone.")
+            : PreflightCheck.Failed(
+                Vault,
+                $"The identity's roles on {keys.VaultName} don't allow {string.Join(", ", missing)}: grant it Key Vault Secrets Officer, and Role Based Access Control Administrator conditioned to Key Vault Secrets User, on the vault, as deploy/azure/vault.bicep does (ADR-0047).");
     }
 
     private async Task<PreflightCheck> IdentityAsync(CancellationToken cancellationToken)

@@ -40,13 +40,14 @@ public sealed partial class StandInPlatform
 
     /// <summary>
     /// Assigns <paramref name="harness"/> to its supervisor at a new epoch, replacing any live assignment of it, and says
-    /// <c>work</c> on its stream. The bundle is the one released for <paramref name="version"/>, if any.
+    /// <c>work</c> on its stream. The bundle is the one released for <paramref name="version"/>, if any; the custody, if
+    /// given, who holds the harness's store key (protocol 1.7).
     /// </summary>
-    public StandInAssignment Assign(string harness, string action, string? version, int generation = 1, string run = "running")
+    public StandInAssignment Assign(string harness, string action, string? version, int generation = 1, string run = "running", string? custody = null)
     {
         var bundle = version is null ? null : this.ReleaseOf(version);
         var assignment = new StandInAssignment(
-            harness, Interlocked.Increment(ref this.epochs), action, version, generation, run, bundle?.Address, bundle?.Sha256);
+            harness, Interlocked.Increment(ref this.epochs), action, version, generation, run, bundle?.Address, bundle?.Sha256, custody);
         this.assignments[harness] = assignment;
         this.Supervisor.Raise(EventNames.Work);
         return assignment;
@@ -114,6 +115,7 @@ public sealed partial class StandInPlatform
                     : new JsonArray(new JsonObject { ["rid"] = EchoBundle.Rid, ["address"] = assignment.Address, ["sha256"] = assignment.Sha256 }),
                 ["environment"] = Environment,
                 ["size"] = Environment,
+                ["custody"] = assignment.Custody,
             });
         }
 

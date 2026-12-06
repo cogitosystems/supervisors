@@ -1,6 +1,9 @@
 namespace Cogito.Supervisor.Secrets.Tests;
 
-/// <summary><c>Store</c> and <c>StoreUri</c> (feature 0009 R14, ADR-0035): the file store unless <c>keyvault</c> names a vault.</summary>
+/// <summary>
+/// <c>Store</c>, <c>StoreUri</c> and <c>StoreName</c> (feature 0009 R14, ADR-0035, feature 0031 R3, ADR-0046): the file
+/// store unless <c>keyvault</c> names a vault and the name the supervisor's entries are kept under.
+/// </summary>
 public sealed class StoreOptionsTests : DataFolderTest
 {
     [Test]
@@ -18,9 +21,37 @@ public sealed class StoreOptionsTests : DataFolderTest
     [Test]
     public async Task KeyVaultIsTheVaultStoreUriNames()
     {
-        var vault = StoreOptions.Resolve(Configuration(("Store", "keyvault"), ("StoreUri", "https://cogito-test.vault.azure.net/")));
+        var vault = StoreOptions.Resolve(Configuration(("Store", "keyvault"), ("StoreUri", "https://cogito-test.vault.azure.net/"), ("StoreName", " eu-1 ")));
 
-        await Assert.That(vault).IsEqualTo(new Uri("https://cogito-test.vault.azure.net/"));
+        await Assert.That(vault).IsEqualTo(new VaultStore(new Uri("https://cogito-test.vault.azure.net/"), "eu-1"));
+        await Assert.That(vault!.Prefix).IsEqualTo("eu-1-");
+    }
+
+    // Scenario: A vault store needs a StoreName
+    [Test]
+    [Arguments(null)]
+    [Arguments(" ")]
+    public async Task KeyVaultWithoutStoreNameAsksForIt(string? name)
+    {
+        var refusal = Refusal(() => StoreOptions.Resolve(Configuration(("Store", "keyvault"), ("StoreUri", "https://cogito-test.vault.azure.net/"), ("StoreName", name))));
+
+        await Assert.That(refusal.Message).Contains("needs --store-name");
+    }
+
+    // Scenario: harness is not a StoreName
+    [Test]
+    [Arguments("harness")]
+    [Arguments("EU-1")]
+    [Arguments("eu--1")]
+    [Arguments("-eu")]
+    [Arguments("eu-")]
+    [Arguments("eu_1")]
+    [Arguments("a-name-of-twenty-five-chr")]
+    public async Task AStoreNameThatIsNotANameIsRefused(string name)
+    {
+        var refusal = Refusal(() => StoreOptions.Resolve(Configuration(("Store", "keyvault"), ("StoreUri", "https://cogito-test.vault.azure.net/"), ("StoreName", name))));
+
+        await Assert.That(refusal.Message).Contains($"--store-name is '{name}'");
     }
 
     [Test]

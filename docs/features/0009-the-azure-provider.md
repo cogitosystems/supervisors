@@ -318,6 +318,10 @@ reused, and the platform's archive before removal (cogito2 ADR-0486) is how a ha
 `hetzner`. Whether the platform offers *Archive first* rather than *Keep data* for `azure` is cogito2's (Cross-Repository
 Work).
 
+Since feature 0031 (ADR-0047), a removal also takes every grant on the harness's key in the supervisor's vault
+(`harness-<id>`) and deletes the key, after the VM and whatever `KeepData` or the harness's custody says; a key or grant
+already gone is not an error.
+
 ## Acceptance Signals
 
 - An operator runs one `az deployment group create` with `deploy/azure/main.bicep`, a settings file and a connection

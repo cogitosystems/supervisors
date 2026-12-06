@@ -124,6 +124,10 @@
         "size": {
           "description": "The key of the size, of that environment, the harness is placed on.",
           "type": ["string", "null"]
+        },
+        "custody": {
+          "description": "Who holds the harness's store key: cogito2, the platform, or supervisor, the supervisor's vault (ADR-0047). Absent: cogito2. Added in 1.7; a value a supervisor doesn't know fails the work.",
+          "type": ["string", "null"]
         }
       }
     }
