@@ -63,9 +63,10 @@ action reads the machine's `status` first and decides every step from it, so tha
 Since `1.7` ([ADR-0047](../docs/architecture/0047-a-supervisor-held-key-is-made-before-provisioning-and-read-by-the-vms-own-identity.md)), `custody` says who holds the harness's store key, fixed at its creation (cogito2
 ADR-0543). With `cogito2`, or none, the platform holds it and Setup chooses the source, as before. With `supervisor`, a
 supervisor that reports `holds_keys` ([enrolment-and-presence.md](enrolment-and-presence.md#holding-harnesses-keys-holds_keys))
-makes the key before provisioning (32 random bytes, base64, kept if it is there already, never sent anywhere), gives the
-harness's machine an identity that reads it alone, and names it to every `install` (`--key-source …
---key-source-uri …`, [launcher.md](launcher.md)); a `remove` deletes it. A supervisor that doesn't hold keys, given
+makes the key before provisioning (32 random bytes, base64, kept if it is there already, never sent anywhere), keeps it
+in its vault, and seals it to the machine at every `install` (`--store-key-sealed`, [launcher.md](launcher.md#install-key),
+[ADR-0056](../docs/architecture/0056-a-harnesss-keys-are-sealed-to-its-machine-by-its-supervisor-and-setup-knows-no-cloud.md));
+a `remove` deletes it. A supervisor that doesn't hold keys, given
 `supervisor`, or one given a `custody` it doesn't know, fails the work, saying why, and does nothing.
 
 Any answer but `200` (or a body that doesn't parse) means the platform wouldn't say: read again at the next event.

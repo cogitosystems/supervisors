@@ -30,10 +30,13 @@ targets `machine-configure`, `machine-update` and `machine-reboot`, which take n
 platform's machine work ([machines.md](machines.md#machine-work)). It is additive: a Setup before `2.3` refuses each as
 an unknown target (exit `2`), and the supervisor fails the work, saying Setup is too old for it.
 
-`2.4` ([ADR-0047](../docs/architecture/0047-a-supervisor-held-key-is-made-before-provisioning-and-read-by-the-vms-own-identity.md)) adds `install`'s `--key-source keyvault|secretsmanager`, `--key-source-uri` and
-`--key-source-identity`, for a harness whose store key its supervisor holds, and `status`'s `key_source` may name them.
-It is additive: only such a harness's `install` names them, and a Setup before `2.4` refuses them (exit `2`), which fails
-the work saying Setup is too old for it.
+`2.4` ([ADR-0056](../docs/architecture/0056-a-harnesss-keys-are-sealed-to-its-machine-by-its-supervisor-and-setup-knows-no-cloud.md)) lets a supervisor hand Setup keys sealed to the machine: the target `install-key`, and
+`install`'s `--key-sealed` and `--store-key-sealed`, for a harness whose store key its supervisor holds, or whose
+launcher can't carry standard input secretly. It is additive: only such an `install` uses them, and a Setup before
+`2.4` refuses `install-key` as an unknown target (exit `2`), which fails the work saying Setup is too old for it. It
+was first written ([ADR-0047](../docs/architecture/0047-a-supervisor-held-key-is-made-before-provisioning-and-read-by-the-vms-own-identity.md))
+as `install`'s `--key-source keyvault|secretsmanager`, which neither side released; ADR-0056 rewrote it in place, and
+Setup and the gateway read no cloud.
 
 ## The launcher
 
@@ -80,7 +83,8 @@ act on the machine, under every harness on it, and name no harness.
 | Target | Options | What it does | Time allowed |
 |---|---|---|---|
 | `status` | `--harness <id>` | Prints what the harness's gateway is (below). Changes nothing; stages nothing. | 1 minute |
-| `install` | `--harness <id>` `--bundle <path>` `[--key -]` `[--key-source keyvault\|secretsmanager --key-source-uri <secret> [--key-source-identity <client id>]]` | Installs the bundle's version for the harness. With `--key -`, connects its gateway as the harness with the key on standard input; without, keeps the connection its data folder holds. With `--key-source`, its gateway's store key is the secret named, read as the machine's own identity (since `2.4`). Starts the gateway. | 15 minutes |
+| `install-key` | `--harness <id>` | Makes a key pair for the harness's next `install`, keeps its private half sealed on the machine, and prints its public half (below). Since `2.4`. | 1 minute |
+| `install` | `--harness <id>` `--bundle <path>` `[--key -\|--key-sealed <value>]` `[--store-key-sealed <value>]` | Installs the bundle's version for the harness. With `--key -` or `--key-sealed`, connects its gateway as the harness with that connection key; without either, keeps the connection its data folder holds. With `--store-key-sealed`, its gateway's store key is the one given, kept sealed on the machine (since `2.4`). Starts the gateway. | 15 minutes |
 | `upgrade` | `--harness <id>` `--bundle <path>` | Moves the harness's installed gateway to the bundle's version, keeping its connection and data. | 15 minutes |
 | `start`, `stop`, `restart` | `--harness <id>` | The harness's gateway's service. | 1 minute |
 | `uninstall` | `--harness <id>` | Removes the harness's gateway, keeping its data folder and connection. | 15 minutes |
@@ -91,8 +95,8 @@ act on the machine, under every harness on it, and name no harness.
 | `machine-reboot` | | Prints `machine-status`'s line, then reboots the machine, exiting `0` before the reboot takes it (below). Since `2.3`. | 1 minute |
 
 Setup has other targets (`check`, which reads the machine and takes no `--harness`; `reconnect`; `windows-dev`) and
-options (`--folder`) that a supervisor doesn't use. The key source is Setup's default, unless the supervisor holds the
-harness's key: then it names it (since `2.4`).
+options (`--key-source`, `--folder`) that a supervisor doesn't use. The key source is Setup's default, unless the
+supervisor gives the store key (`--store-key-sealed`, since `2.4`): then it is `systemd`.
 
 Setup may assume that one target runs at a time on a machine: a supervisor runs one, whichever harness it names, and
 waits for it to end before the next.
@@ -105,15 +109,50 @@ waits for it to end before the next.
 - **`--bundle <path>`**: a harness bundle (`.tar.gz`) on the machine, downloaded by the supervisor and checked against
   the assignment's `sha256` ([work.md](work.md)). Setup verifies the bundle's signature, stages it, and runs that
   version's Setup with the target.
-- **`--key-source keyvault|secretsmanager`**, **`--key-source-uri <secret>`**, **`--key-source-identity <client id>`**
-  (since `2.4`): the harness's store key is the secret at `<secret>`, which its supervisor made and gave the machine's
-  identity access to alone (ADR-0047): `https://<vault>.vault.azure.net/secrets/harness-<id>` or
-  `https://secretsmanager.<region>.amazonaws.com/harness-<id>`. The gateway reads it as the machine's identity, the
-  managed identity `--key-source-identity` names where the machine has several, and never creates it. A supervisor
-  names them only to `install`; `upgrade` keeps the source installed.
 - **`--key -`**: a connection key is on standard input, and nothing else is: the key alone, which the supervisor fetched
   for this install ([work.md](work.md#post-supervisorsidworkharnesskey)). `--key` takes nothing but `-`: a key is never
   an argument, a file or a log line. Setup refuses (`2`) anything else.
+- **`--key-sealed <value>`** (since `2.4`): the connection key, sealed to the harness's install key ([below](#install-key)),
+  in place of `--key -` and exclusive with it. The value opens to what `--key -` would carry.
+- **`--store-key-sealed <value>`** (since `2.4`): the harness's store key, the base64 of 32 bytes that its supervisor
+  made and keeps, sealed to the same install key. Setup keeps it sealed with `systemd-creds` (by the TPM where there is
+  one), as its `systemd` key source does, and the gateway reads it from there: the source is `systemd`, whether or not
+  the machine has a TPM, and never `cogito2`, whose key the platform would hold. A supervisor gives it only to
+  `install`; `upgrade` keeps the key installed.
+- A sealed value that doesn't open (sealed to another machine's key, or to one already used or never made) is refused
+  (`2`), naming the option, before anything changes. `install` deletes the install key's private half when it ends,
+  whatever its outcome; the next `install` that needs one runs `install-key` again.
+
+## `install-key`
+
+`install-key --harness <id>` makes a P-256 key pair for the harness's next `install`, replacing any it made before for
+that harness. It keeps the private half sealed with `systemd-creds` (by the TPM where there is one), readable by root
+alone, and never writes it in the clear. It prints log lines, then one line that is a JSON object
+([`install-key`](schemas/install-key.schema.json)), compact:
+
+```json
+{"public_key":"BHq1yAIKVuPCKxOM7St9wjlMlEVJRsQ7CJ3m_PTU23b7pBNYafxJG1MGUJGAiCUAT0soMI20sVEmLxcpnUePgmo"}
+```
+
+`public_key` is the uncompressed point (65 bytes, `0x04`, then X and Y) in base64url without padding.
+
+A supervisor seals each key it gives `install` to it with **HPKE** (RFC 9180) in base mode, the suite of
+[sealing.md](sealing.md) (its vector: [`vectors/sealing.json`](vectors/sealing.json)):
+
+| | |
+|---|---|
+| KEM | DHKEM(P-256, HKDF-SHA256), `0x0010` |
+| KDF | HKDF-SHA256, `0x0001` |
+| AEAD | AES-256-GCM, `0x0002` |
+| `info` | `cogito-gateway:connection:<id>` for `--key-sealed`, `cogito-gateway:store:<id>` for `--store-key-sealed`, `<id>` the 32 hexadecimal digits `--harness` names |
+| AAD | empty |
+| Plaintext | the key, as `--key -` would carry it, in UTF-8 |
+| Value | `enc` (65 bytes) followed by the ciphertext, in base64url without padding |
+
+A value sealed for one harness or one option doesn't open for another. Only the install key's private half opens it,
+and only until the `install` that uses it ends, so a value kept in a command's history opens nothing after. A
+supervisor reads the last line of the output that starts with `{`. One without `public_key`, or whose `public_key`
+isn't a P-256 point, fails the action, naming the release.
 
 ## `status`
 
@@ -128,7 +167,7 @@ written, nulls too:
 | Field | |
 |---|---|
 | `installed` | The gateway version installed for the harness, or `null`. |
-| `key_source` | The key source it was installed with, `systemd` or `cogito2`, or since `2.4` `keyvault` or `secretsmanager`, or `null`. |
+| `key_source` | The key source it was installed with, `systemd` or `cogito2`, or `null`. A store key given sealed is `systemd`. |
 | `connected` | Whether the harness's data folder holds a connection: an identity, and its data. True for a gateway uninstalled with its data kept. |
 | `active` | Whether the harness's gateway's service is active. |
 | `runtime` | The agent runtime of the version installed for the harness: `running` (its service is active), `waiting` (its path unit is active and its service not: the gateway hasn't written its configuration yet), `failed` (its service failed), `stopped` (neither is active), or `null` (the version has no runtime, or none is installed). Since `2.1`. |

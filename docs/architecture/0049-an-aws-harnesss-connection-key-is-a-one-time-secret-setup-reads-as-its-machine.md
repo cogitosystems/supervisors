@@ -2,11 +2,11 @@
 
 | Field         | Value      |
 |---------------|------------|
-| Status        | Accepted   |
+| Status        | Superseded |
 | Date          | 2026-12-05 |
 | Issue         | #10        |
 | Supersedes    | —          |
-| Superseded by | —          |
+| Superseded by | ADR-0056   |
 
 ## Context
 

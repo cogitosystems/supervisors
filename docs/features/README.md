@@ -19,7 +19,7 @@ order they're refined in.
 | [0007](0007-supervisors-take-their-bundle-from-the-assignment.md) | Supervisors take their bundle from the assignment | Complete | [#7](https://github.com/cogitosystems/supervisors/issues/7) |
 | [0008](0008-a-public-supervisor-image-runs-unattended.md) | A public supervisor image runs unattended | Complete | [#8](https://github.com/cogitosystems/supervisors/issues/8) |
 | [0009](0009-the-azure-provider.md) | The azure provider | Ready | [#9](https://github.com/cogitosystems/supervisors/issues/9) |
-| [0010](0010-the-aws-provider.md) | The aws provider (launcher contract 2.5; the store seam, `KeySource=keyvault` removed) | Ready | [#10](https://github.com/cogitosystems/supervisors/issues/10) |
+| [0010](0010-the-aws-provider.md) | The aws provider (keys sealed to the machine, launcher contract 2.4 rewritten; Debian 13 with a TPM; the store seam; `azure` to the same state) | Ready | [#10](https://github.com/cogitosystems/supervisors/issues/10) |
 | [0012](0012-official-supervisors-are-released-by-the-releases-repository.md) | Official supervisors are released by the releases repository (with #14's label) | Complete | [#12](https://github.com/cogitosystems/supervisors/issues/12), [#14](https://github.com/cogitosystems/supervisors/issues/14) |
 | [0016](0016-a-catalogue-refused-for-its-kind-is-not-retried.md) | A catalogue refused for its kind's behaviour is not retried | Complete | [#16](https://github.com/cogitosystems/supervisors/issues/16) |
 | [0017](0017-a-fork-extends-the-supervisors-without-editing-their-files.md) | A fork extends the supervisors without editing their files | In Progress | [#17](https://github.com/cogitosystems/supervisors/issues/17) |

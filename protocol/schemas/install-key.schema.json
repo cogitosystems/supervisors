@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/install-key.schema.json",
+  "title": "Install key",
+  "description": "The last line of Setup's install-key --harness <id> output that is a JSON object: the public half of the key pair the harness's next install opens sealed keys with (launcher.md, ADR-0056). Launcher contract 2.4.",
+  "type": "object",
+  "required": ["public_key"],
+  "properties": {
+    "public_key": {
+      "description": "The P-256 public key, uncompressed (65 bytes: 0x04, X, Y), in base64url without padding: 87 characters, the first B.",
+      "type": "string",
+      "pattern": "^B[A-Za-z0-9_-]{86}$"
+    }
+  }
+}

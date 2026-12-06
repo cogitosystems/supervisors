@@ -2,9 +2,9 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Ready (re-refined 2026-12-06: cogito2 carries no cloud, D13) |
 | Issue  | [#10](https://github.com/cogitosystems/supervisors/issues/10) |
-| ADRs   | ADR-0048 to ADR-0055; ADR-0009, ADR-0021, ADR-0024, ADR-0027, ADR-0034, ADR-0036, ADR-0043 to ADR-0047 |
+| ADRs   | ADR-0048, ADR-0050 to ADR-0053, ADR-0055 to ADR-0058 (ADR-0049, ADR-0054 superseded by ADR-0056); ADR-0009, ADR-0021, ADR-0024, ADR-0027, ADR-0034, ADR-0036, ADR-0043 to ADR-0047 |
 
 ## Narrative
 
@@ -36,6 +36,9 @@ It's wanted both for bring-your-own-cloud and as a Cogito-served target. Nothing
   contract `2.4` (`install --key-source secretsmanager --key-source-uri …`) already allow `aws`; #31's comment on this
   issue says `aws` reports `holds_keys` and keeps `harness-<id:N>` in Secrets Manager, read by the instance's role alone.
   **#31 is Ready, not yet implemented** (its work is uncommitted on `wip`); this spec assumes it lands first.
+  *Reopened 2026-12-06:* #31 is delivered (`8f54353`, merged to `main`, unreleased): `KeySource`, `KeyVaultHarnessKeys`,
+  the VM's identity and grant (`EnsureIdentityAsync`, `GrantSecretAsync`, `RevokeSecretAsync`), `azure-vault`'s
+  role-assignment actions and `vault.bicep`'s conditioned role. R23 takes them to ADR-0056's state.
 - **No AWS code exists anywhere.** cogitosystems/cogito2#177 (a store key from Secrets Manager) is closed with no code;
   cogito2's only mentions are its custody docs (cogito2 ADR-0544, feature 0281).
 - **AWS facts that shape it** (AWS documentation, 2026-12-05):
@@ -53,17 +56,25 @@ It's wanted both for bring-your-own-cloud and as a Cogito-served target. Nothing
 | # | Question | Decided | ADR |
 |---|---|---|---|
 | D1 | What a harness runs on in AWS, and how the supervisor reaches it | (a) An EC2 instance per harness, driven by SSM Run Command (2026-12-05) | ADR-0048 |
-| D2 | How the connection key reaches Setup on the instance | (b) Setup reads it from a one-time Secrets Manager secret, as its machine (launcher contract `2.5`, cogito2) (2026-12-05) | ADR-0049 |
+| D2 | How the connection key reaches Setup on the instance | ~~(b) Setup reads it from a one-time Secrets Manager secret (2026-12-05)~~ Superseded by D13, D20 (2026-12-06) | ~~ADR-0049~~ ADR-0056 |
 | D3 | What the supervisor may touch in AWS | (a) One account, scoped by the tag `cogito-group`, enforced by IAM (2026-12-05) | ADR-0050 |
 | D4 | How a harness's instance is networked | (a) A VPC per region made by the supervisor; a public IPv4 per instance, no inbound; an operator's subnet later, provisional (2026-12-05) | ADR-0051 |
 | D5 | What #10 delivers | (a) All of it: provider, variant, image, store, keys and a deployment template; two sessions (2026-12-05) | — |
 | D6 | Where an AWS supervisor runs, in the template | (a) ECS on Fargate, one task at a time (2026-12-05) | ADR-0052 |
 | D7 | Where an AWS supervisor keeps its identity and connection | (a) `Store=secretsmanager`, `keyvault`'s twin, beside the harness keys (2026-12-05) | ADR-0053 |
-| D8 | How a harness's instance alone reads its secrets | (a) One instance role per group; a resource policy on each secret naming the instance (2026-12-05) | ADR-0054 |
+| D8 | How a harness's instance alone reads its secrets | ~~(a) One instance role per group; a resource policy on each secret~~ Superseded by D13: no instance reads a secret (2026-12-06) | ~~ADR-0054~~ ADR-0056 |
 | D9 | What the template is written in | (a) CloudFormation, one YAML file (2026-12-05) | ADR-0052 |
 | D10 | How an AWS supervisor is given its `appsettings.json` | (a) An SSM parameter, written to `/settings` by an init container (2026-12-05) | ADR-0052 |
 | D11 | Which executables carry the Secrets Manager store | (b) Each variant gives the host the stores it opens; the host references no cloud SDK (owner, 2026-12-05) | ADR-0055 |
 | D12 | Whether `local` keeps the key source `keyvault` | (b) It is removed: a stated breaking change (owner, 2026-12-05) | ADR-0055 |
+| D13 | Where the code that gets a harness's keys lives | (d) In the supervisor alone: it seals each key to the machine once; Setup decrypts and seals it locally; nothing on the machine reads a cloud (owner, 2026-12-06). Supersedes D2 (b) | ADR-0056 |
+| D14 | How the key agent reaches a harness's machine | *Withdrawn*: no agent under D13 (d) | — |
+| D15 | How the launcher contract changes | (a) `2.4` rewritten in place, `--key-credential <path>` for `--key-source …`; no harness release carries cogito2#281's `2.4` before cogito2#285 (owner, 2026-12-06) | ADR-0056 |
+| D16 | What the key agent is built as | *Withdrawn*: no agent under D13 (d) | — |
+| D17 | A `supervisor`-custody harness on a machine without a TPM | (b) The provider asks for a TPM where it can; without one the machine installs as a weak host, reported so, and the owner is told at creation (owner, 2026-12-06) | ADR-0056, ADR-0058 |
+| D18 | Whether `aws` makes an image with NitroTPM | (a) The provider registers its own TPM image per region and architecture from the chosen distribution's current AMI (owner, 2026-12-06) | ADR-0058 |
+| D19 | Which distribution a harness's machine runs, on `aws` and `azure` | (b) Debian 13 on both; cloud-init installs the SSM Agent on `aws`; `azure`'s VMs made from now on (owner, 2026-12-06) | ADR-0057 |
+| D20 | How a key is sealed to a machine: the launcher's shape | (a) A key pair per install (`install-key`), HPKE base mode, `install --key-sealed` / `--store-key-sealed` (owner, 2026-12-06) | ADR-0056 |
 
 ### D1 — What a harness runs on, and how the supervisor reaches it
 
@@ -81,7 +92,7 @@ It's wanted both for bring-your-own-cloud and as a Cogito-served target. Nothing
 Recommendation: (a). It is `azure`'s design, so the provider can follow `azure`'s code closely; it needs no network
 reach and no SSH key. The connection key is its one real gap, and D2 closes it. **Decided (a)**, ADR-0048.
 
-### D2 — How the connection key reaches Setup
+### D2 — How the connection key reaches Setup (superseded by D13 and D20)
 
 `install` (and a re-key) gives Setup the harness's connection key on standard input (`--key -`). It is the harness's
 whole credential until it enrols: whoever enrols with it becomes the harness (cogito2 ADR-0260, ADR-0297). On `azure`
@@ -201,7 +212,7 @@ named `<StoreName>-<entry>`, beside the harness keys `harness-<id:N>` (ADR-0035,
 Recommendation: (a). It is ADR-0046 with AWS's names, and one place for the store and the harness keys. **Decided
 (a)**, ADR-0053.
 
-### D8 — How a harness's instance, alone, reads its secrets
+### D8 — How a harness's instance, alone, reads its secrets (superseded by D13)
 
 Two secrets are read by a harness's instance: its connection key, once (ADR-0049), and under `supervisor` custody its
 store key, at every gateway start (ADR-0047's `aws` half). Each must be readable by that instance and no other. `azure`
@@ -262,9 +273,8 @@ recorded in ADR-0052.
    `TypesAsync(region)` answers the instance types offered in the region (`DescribeInstanceTypeOfferings`, then
    `DescribeInstanceTypes` for vCPUs, memory and `x86_64`/`arm64`), read at most once a day per region; preflight
    `aws-sizes` fails a listed type the region doesn't offer.
-2. **Image**: Ubuntu 24.04 LTS from Canonical, x64 or Arm64 by the type's architecture, its AMI read from Canonical's
-   public SSM parameter (`/aws/service/canonical/ubuntu/server/24.04/stable/current/<amd64|arm64>/hvm/ebs-gp3/ami-id`);
-   no setting.
+2. **Image**: ~~Ubuntu 24.04 LTS from Canonical~~ Debian 13, from Debian's public SSM parameter, through the group's
+   NitroTPM image where the type allows (D18, D19; ADR-0057, ADR-0058); no setting.
 3. **Root volume**: gp3, 64 GiB, encrypted (the account's default EBS key), deleted on termination; the catalogue
    reports `disk_gib` 64.
 4. **IMDSv2 only** (`HttpTokens=required`, hop limit 1); the user data holds no credential.
@@ -283,7 +293,7 @@ recorded in ADR-0052.
    harness tag, read only when running; a lock per instance shared with its harness's actions. A reboot is EC2's
    `RebootInstances`, then waiting for the agent to come back `Online` before reading the machine.
 10. **Removal** (cogito2 ADR-0489): terminate the instance whatever `keep_data` says, wait for `terminated`, then delete
-    the harness's secrets (ADR-0054). The region's network stays.
+    the harness's key (ADR-0056). The region's network and the group's image stay.
 11. **Provider settings**: `Aws:Group` alone, required (ADR-0050). The account is the credentials'; regions are the
     environments.
 12. **Preflight**, each within 10 s and changing nothing: `aws-identity` (`sts:GetCallerIdentity`), `aws-permissions`
@@ -330,37 +340,256 @@ Moving Azure out of the host takes `KeySource=keyvault` (the file store's key fr
 Recommendation: (a). It costs `local` the SDK it already carries, and breaks no one. **Decided (b)** (owner), ADR-0055:
 the stores move behind `ProviderRegistration.Stores`, and `KeySource=keyvault` is removed, in the release notes.
 
+### Reopened (2026-12-06)
+
+The owner's rule, as ADR-0055's for the supervisor's own executables: **the platform, cogito2, knows nothing of the
+infrastructure**. That includes what it ships to a harness's machine, Setup and the gateway. D2 (b) and #31's launcher
+`2.4` put Azure Key Vault and AWS Secrets Manager into Setup and the gateway (cogito2 ADR-0544,
+`Cogito2.Gateway.Secrets.Aws`). Neither has been released on either side: this repository's last tag, `0.1.1`,
+predates #31, and cogitosystems/cogito2#281 is being merged unreleased. So nothing installed depends on them. #31 is
+delivered (`8f54353`), so #10 brings `azure` to the target state as well. cogitosystems/cogito2#285 is rewritten to
+bring cogito2 there.
+
+### D13 — Where the code that reads a harness's keys from a cloud lives
+
+A harness's machine reads two keys from its supervisor's vault: the connection key, once per `install`, and under
+`supervisor` custody the store key, at every gateway start and at `connect`. The gateway's `systemd` key source
+already reads `$CREDENTIALS_DIRECTORY/store-key`, which systemd fills from the unit's `LoadCredential*=` line (cogito2
+ADR-0262, ADR-0263). Since systemd 247, `LoadCredential=<id>:<path>` may name an `AF_UNIX` stream socket: systemd
+connects to it at unit start and reads the credential from the connection. The connecting socket's address names the
+unit and the credential (`…/unit/<unit>/<id>`).
+
+- **(a) Setup and the gateway read each cloud's vault** (D2 (b), launcher `2.4` as delivered): no code on the machine
+  of ours, but cogito2 carries each cloud's SDK and its identity rules, and each new cloud is a cogito2 release.
+- **(b) A key agent per cloud, from this repository, on the machine.** `cogito-key-agent`, built per provider
+  (`azure`'s reads Key Vault as the VM's managed identity, `aws`'s reads Secrets Manager as the instance profile),
+  serves a root-only socket. Setup is given a credential path: the unit says `LoadCredential=store-key:<path>`, and
+  `connect` reads the same path once. The gateway is unchanged: it is its `systemd` source. The connection key is
+  piped by the run script from the agent to `install --key -`. cogito2 knows "a credential at a path" and nothing more.
+- **(c) The run script and a unit drop-in fetch with each cloud's CLI** (`aws`, `az`): no binary of ours, but the
+  key lands on `tmpfs` in plain text before each start, and Canonical's Ubuntu ships neither CLI.
+
+*Decided (b)* (owner, 2026-12-06), then **reopened** (owner, 2026-12-06) on the question "why can't the code that gets
+the key live in the supervisor?". The supervisor can't be what reads the store key at a gateway start: a start follows a
+reboot, a crash or an instance started again, the supervisor isn't on that path, and it has no network path to the
+machine nor the machine to it. The code can live in the supervisor only if the machine never fetches anything:
+
+- **(d) The supervisor seals each key to the machine, once.** Setup gains a target that prints a public key whose
+  private half it makes on the machine and seals with `systemd-creds` (the TPM where there is one). The supervisor
+  encrypts the connection key, and under `supervisor` custody the store key, to it, and passes the ciphertext as an
+  ordinary argument: harmless in `ListCommands`, so `aws` needs no one-time secret and no protected parameter. Setup
+  decrypts and seals the store key as the `systemd` source does (cogito2 ADR-0263); the gateway is unchanged. The
+  vault's copy is the supervisor's, for an `install` again. No agent, and nothing on the machine reads a cloud: cogito2
+  learns "print a public key" and "take a key encrypted to it", and nothing of any cloud.
+  - *At rest*, the key is as safe as the machine's sealing: a TPM's (Azure's Trusted Launch vTPM; AWS's NitroTPM, which
+    needs an AMI registered for it and UEFI boot, and isn't on every instance type), or, without one, the host key on
+    the disk: a weak host (ADR-0040), where the disk alone opens the store. Under (b), the disk alone never does: the
+    vault also needs the machine's identity.
+  - *Revocation*: under (b), deleting the secret or its policy stops the next start; under (d), a sealed key stays on
+    the machine until it is removed.
+
+Recommendation: (d). It is the simpler design, needs no code of ours on the machine, and is the `systemd` source
+cogito2 already has. Its cost is the at-rest guarantee where a machine has no TPM.
+
+**Decided (d)** (owner, 2026-12-06), ADR-0056. D14 and D16 are withdrawn: there is no agent. D15's choice, `2.4`
+rewritten in place, stands for (d)'s options. What a machine without a TPM does is D17.
+
+### D14 — How the key agent reaches a harness's machine
+
+The agent is versioned with the supervisor, not the harness. A machine lives through many supervisor releases.
+
+- **(a) cloud-init installs it** at first boot (`CloudInit.Render`, beside Setup): simplest, but user data runs once.
+  A newer agent needs a second path anyway, and `azure`'s VMs made before this have none until they are made again.
+- **(b) An "ensure the agent" step through the launcher's Run Command before every `install` and `upgrade`**, as
+  `VmBundles` brings bundles: the machine compares the installed agent's SHA-256 with the one the supervisor carries,
+  fetches the provider's agent from this repository's release when it differs, checks it, places it at
+  `/usr/local/libexec/cogito/cogito-key-agent`, and enables `cogito-key-agent.socket`. One path for first install and
+  every update, and existing VMs get it at their next action.
+- **(c) Both**: cloud-init for a fast first boot, (b) for updates; two paths to test for one file.
+
+Recommendation: (b). **Decided (b)** (owner, 2026-12-06), ADR-0056.
+
+### D15 — How the launcher contract changes
+
+`2.4` names `--key-source keyvault|secretsmanager`. Removing an option within a major version breaks the contract's own
+rule, but `2.4` has been released by neither side.
+
+- **(a) Rewrite `2.4` in place**: `--key-credential <path>` in place of `--key-source …`; no version is spent on
+  options nobody ever ran. cogitosystems/cogito2#281's merge and #285 change Setup together before any release.
+- **(b) `2.5` adds `--key-credential`, and `3.0` removes `--key-source`**: by the book, but a major version for
+  options no one has run, and a supervisor that must speak both meanwhile.
+- **(c) `3.0` at once**: honest about the removal, but every supervisor then needs a `3.0` Setup for anything.
+
+Recommendation: (a). **Decided (a)** (owner, 2026-12-06), ADR-0056, on the condition that no harness release carries
+cogitosystems/cogito2#281's `2.4` before cogitosystems/cogito2#285 rewrites it.
+
+### D16 — What the key agent is built as
+
+It runs on every harness machine for as long as the machine runs, as an unprivileged user of its own (below), and is fetched there by D14's step before
+each `install` and `upgrade`. The supervisors are self-contained single-file .NET executables (ADR-0009, about 70 MB),
+published per tag as unsigned inputs and signed by the releases repository (ADR-0014, ADR-0015).
+
+- **(a) Native AOT .NET, one executable per cloud, with that cloud's SDK** (`AWSSDK.SecretsManager`; `Azure.Identity`
+  and `Azure.Security.KeyVault.Secrets`): a few MB per architecture, starts in milliseconds, the SDKs sign and fetch
+  credentials. Both SDKs are trimmable and AOT-compatible, which the build proves by publishing with warnings as
+  errors.
+- **(b) Self-contained single-file .NET, as the supervisors are**: no AOT risk, but about 70 MB fetched to every
+  machine and slower to start at every gateway start.
+- **(c) .NET without the SDKs**: `HttpClient` against IMDS or the managed identity endpoint and each vault's REST API,
+  with AWS's SigV4 written here. The smallest, but signing and credential refresh are ours to own and test.
+
+Recommendation: (a). It is the smallest thing that keeps signing in the SDKs.
+
+*Asked (2026-12-06): why would the agent run as root?* It needn't. Nothing it does needs root: any local user
+reaches IMDS or the managed identity endpoint, and its socket is made by systemd. So the socket units are
+root-owned, `0600` (only root connects: systemd, which loads the credential, and Setup's `connect`), and the agent runs
+as `DynamicUser=yes` with `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, no
+capabilities, and nothing writable.
+
+### D17 — A `supervisor`-custody harness on a machine without a TPM
+
+Under D13 (d) a machine keeps its store key sealed by `systemd-creds`: by its TPM where it has one, otherwise by a host
+key on its own disk, where a copied disk is the key (cogito2 ADR-0541's table). `supervisor` custody's vault copy stays,
+because a harness's backups are restored with the key its owner reads there (cogito2 ADR-0543), but it no longer guards
+the machine. Azure: Trusted Launch gives a vTPM at no charge, but `ArmAzureCloud` doesn't ask for it today. AWS:
+NitroTPM is free, but needs an AMI registered with `TpmSupport=v2.0` and UEFI boot, on an instance type that supports
+it; whether Canonical's Ubuntu 24.04 AMIs are registered so is not yet known.
+
+- **(a) The provider makes every machine with a TPM where it can** (Trusted Launch; NitroTPM where the AMI and type
+  allow), and a `supervisor`-custody install on a machine without one fails, before anything is installed, naming the
+  size: the owner chooses a size that has one.
+- **(b) The same, but a machine without a TPM installs as a weak host** (ADR-0040's word), reported so (`key_protection`),
+  and the owner is told at creation.
+- **(c) Without a TPM, `supervisor` custody isn't offered** for that size: the catalogue marks a size's TPM, and the
+  platform refuses the custody at creation. Earliest, but a protocol and platform change.
+
+Recommendation: (a). It keeps (d)'s promise, that a copied disk opens nothing, without new protocol. **Decided (b)**
+(owner, 2026-12-06), ADR-0056.
+
+### D18 — Whether `aws` makes an image with NitroTPM
+
+Canonical's Ubuntu AMIs are not registered with `TpmSupport=v2.0`; no Linux AMI is by default. Canonical's own guide
+copies its AMI and registers the copy with `--boot-mode uefi --tpm-support v2.0` (and, for Secure Boot, its variable
+store). NitroTPM is free, but only on some instance types, and not in Local Zones, Outposts or Wavelength. Under D17
+(b), an `aws` machine without it is a weak host: a copied volume opens its store, which `cogito2` custody's revocable
+release (cogito2 ADR-0541) would not allow.
+
+- **(a) The provider registers its own TPM image per region**, from Canonical's current AMI for each architecture:
+  `CopyImage`, then `RegisterImage` from the copy's snapshot with UEFI and `TpmSupport=v2.0`, named
+  `cogito-<group>-ubuntu-24.04-<arch>-<canonical ami>` and tagged with the group; made when Canonical's parameter moves
+  on; the old one deregistered and its snapshot deleted once no instance uses it. Used for a type that supports
+  NitroTPM; Canonical's AMI as is for one that doesn't. About $0.40 a month per region and architecture for the
+  snapshot; `ec2:CopyImage`, `RegisterImage`, `DeregisterImage`, `DeleteSnapshot`, scoped by the group's tag.
+- **(b) The operator names an AMI per architecture** (`Aws:Images`), made by the template or by hand; the provider uses
+  it as given. No image code here, but every operator keeps their images current themselves.
+- **(c) No TPM on `aws` for now**: every `aws` machine is a weak host, said in the README; (a) as a provisional issue.
+
+Recommendation: (a). Without it, `supervisor` custody on `aws` is weaker than the default custody it is meant to
+improve on. **Decided (a)** (owner, 2026-12-06), ADR-0058; from whichever distribution D19 chooses.
+
+### D19 — Which distribution a harness's machine runs
+
+Asked by the owner (2026-12-06): why Ubuntu, and could it be Debian or another? No machine needs a desktop. What a
+harness's machine needs: systemd 250 or later with `systemd-creds` (cogito2 ADR-0263); a package manager Setup's
+machine targets know, `apt` or `dnf` (cogito2 feature 0267: `-security` origins, `unattended-upgrades`, `dnf
+--security`); Podman for a version with a sandbox; and the cloud's agent that Run Command needs (SSM Agent; Azure's
+VM agent). `azure` runs Canonical's Ubuntu 24.04 today (feature 0009), proven by its procedure; cogito2 proved its
+runtime on Ubuntu 24.04 (feature 0246) and its `local` supervisor on Debian 13 (features 0166, 0171).
+
+| | Ubuntu 24.04 LTS | Debian 13 | Amazon Linux 2023 |
+|---|---|---|---|
+| Clouds | Both, from Canonical | Both, from Debian's cloud team | AWS only |
+| systemd / Podman | 255 / 4.9 | 257 / 5.4 | 252 / not in its repositories |
+| SSM Agent | In the AMI (a snap) | Not in the AMI: cloud-init installs AWS's signed package | In the AMI |
+| Azure VM agent | In the image | In the image | — |
+| Setup's machine targets | `apt`, proven | `apt`, `-security` origin as Ubuntu's | `dnf` |
+| Security support | 2029 (2034 with Ubuntu Pro) | about 2028, LTS to about 2030 | 2029 |
+| Extra | `snapd` running on every machine | Smallest; no snap | — |
+
+- **(a) Ubuntu 24.04 on both**, as today: nothing new to bootstrap; `snapd` on every machine.
+- **(b) Debian 13 on both**: leaner, newer systemd and Podman, no snap; cloud-init installs the SSM Agent on `aws`
+  before the provider can reach the instance, and `azure`'s new VMs change distribution (existing ones keep Ubuntu,
+  which Setup handles alike).
+- **(c) Amazon Linux 2023 on `aws`, Ubuntu on `azure`**: AWS's own, agent built in; but no Podman, and two
+  distributions to keep working.
+
+Recommendation: (a), narrowly. It is what both providers and cogito2's runtime are proven on, and needs no agent
+installed by us; (b) is a sound choice if the owner prefers it, at the cost of the SSM Agent's install in the user
+data and a fresh proof on both clouds. **Decided (b)** (owner, 2026-12-06), ADR-0057. It is this repository's choice for
+the machines its providers make (`aws`, `azure`); what Cogito's own machines run elsewhere is cogito2's.
+
+### D20 — How a key is sealed to a machine: the launcher's shape
+
+D13 (d) needs, from Setup, a public key, and an `install` that takes keys encrypted to it as arguments (R7's launcher
+allows only letters, digits, `-`, `.`, `/`, `:` and `_`, so base64url). Two keys may travel: the connection key, and
+under `supervisor` custody the store key.
+
+- **(a) One key pair per install.** A new target, `install-key --harness <id>`, makes a key pair, keeps the private
+  half sealed by `systemd-creds` under the harness's state, and prints the public half as its last JSON line. The
+  supervisor seals with HPKE (RFC 9180, base mode, DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM, the harness's
+  id as `info`); `install` takes `--key-sealed <base64url>` in place of `--key -`, and `--store-key-sealed <base64url>`;
+  it deletes the private half once used. A ciphertext opens once, on one machine, for one harness. Two calls per
+  install.
+- **(b) One key pair per machine**, its public half in `machine-status`: one call fewer, but the private half lives as
+  long as the machine, and an old ciphertext in `ListCommands` opens again until the machine is gone.
+- **(c) (a)'s pair, but the supervisor's own ECIES** (ECDH P-256, HKDF, AES-GCM) in place of HPKE: the same primitives,
+  fewer pages to read, but a scheme of our own in a contract cogito2 implements against.
+
+Every provider seals the store key. `azure` keeps the connection key as a protected parameter on standard input
+(`--key -`); `local` too; `aws` seals it.
+
+Recommendation: (a). The ciphertext in the command history is useless once used, and HPKE is a standard both sides can
+test against its published vectors. **Decided (a)** (owner, 2026-12-06), ADR-0056.
+
+*Asked (2026-12-06): a supervisor's install exchanges a single-use key for its identity and seals its store key on the
+machine; can a gateway's not do the same?* It already does, but for one key. The connection key is the single-use key: the
+gateway enrols with it, and it is spent (cogito2 ADR-0260). Under `cogito2` custody, and on a machine sealing for itself,
+the store key is made on the machine, as a supervisor's is. Only a `supervisor`-custody store key has to cross from the
+supervisor, because a copy must live outside the machine for its owner to restore backups with (cogito2 ADR-0543). The
+machine could make it and send it back sealed to the supervisor instead, but Run Command's output is kept in its history
+as its parameters are, so that is the same sealing the other way round, with nothing gained. The connection key is
+sealed on `aws`, not merely trusted to be spent, because an install that fails before enrolling leaves it unspent in the
+command history.
+
 ## Acceptance Signals
 
 - An operator writes `appsettings.json` to an SSM parameter and runs one `aws cloudformation deploy` with
   `deploy/aws/supervisor.yaml`, a group name and a connection key; within minutes the supervisor shows present in the
   web app, its catalogue the regions and sizes the settings list, each with AWS's vCPUs, memory and architecture.
-- Deploying a harness to that environment makes `harness-<id>` in the region, tagged with the group and the harness,
-  and the harness connects and runs; the web app shows the instance as the work's reference. Nothing untagged in the
-  account changes.
+- Deploying a harness to that environment makes `harness-<id>` in the region, Debian 13, tagged with the group and the
+  harness, with a TPM where its type has one; the harness connects and runs; the web app shows the instance as the
+  work's reference. Nothing untagged in the account changes.
 - Disabling the harness leaves its instance stopped; enabling it starts it again and the harness reconnects.
-- With `supervisor` custody, the harness's store key is `harness-<id>` in Secrets Manager, and only its instance can
-  read it; the platform holds no key for it.
-- Removing it leaves no instance, volume or address behind, and no secret of the harness live; the region's network
-  stays.
+- With `supervisor` custody, the harness's store key is `harness-<id>` in Secrets Manager, readable by the supervisor
+  alone; the instance holds it sealed by its TPM; the platform holds no key for it.
+- No command in the account's Run Command history holds a key that opens: only ciphertext for an install that has run.
+- Removing it leaves no instance, volume or address behind, and no secret of the harness live; the region's network and
+  the group's image stay.
 - Replacing the task (a new deployment, a crash) needs nothing: the supervisor comes back as itself, from Secrets
   Manager.
 - Its log is in CloudWatch Logs.
-- `local` and `azure` behave as before, except that `KeySource=keyvault` is gone (ADR-0055); no executable carries
-  another cloud's SDK.
+- `azure` makes its new VMs Debian 13 with Trusted Launch, gives them no identity and grants them nothing, and seals a
+  held key to the VM; its supervisor's identity needs no role-assignment right.
+- `local` behaves as before, except that `KeySource=keyvault` is gone (ADR-0055); no executable carries another cloud's
+  SDK; Setup and the gateway carry none (ADR-0056).
 
 ## Architectural Fit
 
 - **A provider and its variant** (ADR-0009, ADR-0024): `Cogito.Supervisor.Providers.Aws` and `Cogito.Supervisor.Aws`,
-  a container variant, pushed to GHCR per tag (ADR-0021). The provider is `SetupActions` (unchanged) over a Run Command
-  launcher and an instance-side bundle source (ADR-0048), wrapped by what is `aws`'s own: the instance, its network,
-  its power, its group's tag (ADR-0050, ADR-0051). Its sizes are the catalogue's (ADR-0027, ADR-0034). It is an
-  `IMachineProvider` (ADR-0043, ADR-0044), and it holds keys (ADR-0046, ADR-0047, through ADR-0053 and ADR-0054).
+  a container variant, pushed to GHCR per tag (ADR-0021). The provider is `SetupActions` over a Run Command launcher and
+  an instance-side bundle source (ADR-0048), wrapped by what is `aws`'s own: the instance, its image, its network, its
+  power, its group's tag (ADR-0050, ADR-0051, ADR-0057, ADR-0058). Its sizes are the catalogue's (ADR-0027, ADR-0034).
+  It is an `IMachineProvider` (ADR-0043, ADR-0044), and it holds keys (ADR-0046, ADR-0047 step 1, ADR-0053).
+- **Sealing, shared** (ADR-0056): `SetupActions` asks Setup for an install key and seals with HPKE, for every provider.
+  A launcher says whether it carries standard input secretly (`ILauncher.CarriesSecretInput`); one that doesn't gets
+  the connection key sealed too. `KeySource` is gone.
 - **The store seam** (ADR-0055): `ProviderRegistration.Stores`; the host opens `file` itself and anything else through
   the registration. `KeyVaultSecretsStore` moves behind `azure`'s registration; `SecretsManagerSecretsStore` is new in
   `Cogito.Supervisor.Secrets.Aws`, behind `aws`'s.
-- **The launcher contract `2.5`** (ADR-0049): `install --key-uri <secret>`, written in `protocol/launcher.md` here and
-  implemented by Setup in cogito2.
+- **The launcher contract `2.4`, rewritten** (ADR-0056): `install-key`, `install --key-sealed`, `--store-key-sealed`,
+  written in `protocol/launcher.md` here and implemented by Setup in cogito2.
+- **`azure` to the same state** (ADR-0056, ADR-0057, ADR-0058): #31's identity, grant and key source go; Debian 13 and
+  Trusted Launch come.
 - **`deploy/aws/`**: the CloudFormation template, an example settings file and a README (ADR-0052).
 
 ## Compatibility
@@ -368,17 +597,26 @@ the stores move behind `ProviderRegistration.Stores`, and `KeySource=keyvault` i
 - **Provider kinds:** a new kind, `aws`, `machine_bound: false`, `holds_keys: true`. The platform takes any slug and
   treats it as a cloud kind.
 - **The protocol:** unchanged (`1.7`, from #31).
-- **The launcher contract:** `2.5`, additive: `install`'s `--key-uri`. Only `aws` uses it; a Setup before `2.5` refuses
-  it (exit 2) and the work fails saying so.
+- **The launcher contract:** `2.4` is **rewritten in place**, as it was released by neither side (this repository's last
+  tag `0.1.1` predates #31; cogitosystems/cogito2#281 is unreleased): `install-key` added; `install`'s `--key-sealed`
+  and `--store-key-sealed` in place of `--key-source`, `--key-source-uri` and `--key-source-identity`; `status`'s
+  `key_source` back to `systemd`, `cogito2` or `null`. A Setup without `install-key` refuses it (exit 2) and the work
+  fails saying the release's Setup predates launcher `2.4`. **Condition:** no harness release carries
+  cogitosystems/cogito2#281's `2.4` before cogitosystems/cogito2#285 rewrites it.
 - **The store and its key names:** a new value of `Store`, `secretsmanager`, with the secret names
-  `<StoreName>-<entry>`, `harness-<id:N>` and `harness-<id:N>-connection`: a stored surface from here on. `file` and
-  `keyvault` are unchanged.
+  `<StoreName>-<entry>` and `harness-<id:N>`: a stored surface from here on. `file` and `keyvault` are unchanged.
 - **Breaking: the key source `keyvault` is removed** (ADR-0055). A supervisor with `KeySource=keyvault` stops at start,
   exit 2, saying it is no longer supported and to reinstall with another key source and a new connection key. Stated in
   the release notes; `local`'s README section on it goes.
+- **`azure`'s deployment:** `deploy/azure/vault.bicep` no longer grants *Role Based Access Control Administrator*. A
+  vault deployed with #31's template keeps that assignment until the operator removes it (the README says how), and
+  nothing uses it. #31 is unreleased, so no supervisor in use has it.
+- **`azure`'s VMs:** made from now on Debian 13 with Trusted Launch. VMs already made keep Ubuntu, and keep a
+  system-assigned identity if #31 gave them one, granted nothing once their key's grants are taken (R23).
 - **The command line and settings:** `aws`'s `Aws:Group` (exit 1 when missing or malformed, as any provider option). A
   `Store` the variant has no store for exits 2, naming the stores it has.
-- **The registration seam:** `ProviderRegistration.Stores`, defaulting to none: a fork's registration builds unchanged.
+- **The registration and launcher seams:** `ProviderRegistration.Stores`, defaulting to none;
+  `ILauncher.CarriesSecretInput`, defaulting to `true`: a fork's registration and launcher build unchanged.
 - **Images:** a new image, `ghcr.io/cogitosystems/supervisor-aws`. No other image changes.
 
 ## Requirements
@@ -394,21 +632,21 @@ the stores move behind `ProviderRegistration.Stores`, and `KeySource=keyvault` i
   environment and what to write: exit 1. `MachineBound` is false; `HoldsKeys` is true.
 - **R3 — Sizes.** `TypesAsync(region)` answers each instance type offered in the region
   (`DescribeInstanceTypeOfferings`, then `DescribeInstanceTypes`) whose architecture is `x86_64` or `arm64` and that
-  supports HVM and EBS, as `ProviderType(name, SizeSpecification(vcpu, memoryMib, 64, null, "x64"|"arm64", "linux"))`.
-  Read at most once a day per region; a region AWS doesn't know, or the account hasn't enabled, answers none.
+  supports HVM and EBS, as `ProviderType(name, SizeSpecification(vcpu, memoryMib, 64, null, "x64"|"arm64", "linux"))`,
+  and keeps for each whether it supports NitroTPM `2.0` and UEFI boot (R25). Read at most once a day per region; a
+  region AWS doesn't know, or the account hasn't enabled, answers none.
 - **R4 — The instance.** A harness's instance is found by the tags `cogito-group=<group>` and `cogito-harness=<id:N>`
   in the assignment's region, among instances not `terminated`; it is named `harness-<id:N>` (`Name`). An instance
   named `harness-<id:N>` without both tags is refused, the action failing with *"harness-<id> in <region> is not this
   harness's instance: nothing was done."* Its region is the assignment's `Environment`; its type
   `CatalogueComposer.TypeOf(context.Catalogue, environment, size, types)`; an environment or size the catalogue doesn't
   declare fails the action, saying which.
-- **R5 — Making it** (ADR-0051). A deploy that finds no instance ensures the region's network (R6), then runs one
-  instance: Canonical's Ubuntu 24.04 AMI for the type's architecture (its public SSM parameter); the type; R6's subnet
-  and security group; a public IPv4; the instance profile `cogito-<group>-harness`; a gp3 root volume of 64 GiB,
-  encrypted, deleted on termination; IMDSv2 required, hop limit 1; no key pair; the tags `Name`, `cogito-group`,
-  `cogito-harness` and `cogito-environment=<region>` on the instance, its volume and its network interface; and the
-  user data `CloudInit.Render` gives (R8). It reports `provisioning` with the reference
-  `harness-<id:N> (<region>, <type>, <instance id>)`.
+- **R5 — Making it** (ADR-0051, ADR-0057, ADR-0058). A deploy that finds no instance ensures the region's network (R6)
+  and its image (R25), then runs one instance: R25's image; the type; R6's subnet and security group; a public IPv4; the
+  instance profile `cogito-<group>-harness`; a gp3 root volume of 64 GiB, encrypted, deleted on termination; IMDSv2
+  required, hop limit 1; no key pair; the tags `Name`, `cogito-group`, `cogito-harness` and
+  `cogito-environment=<region>` on the instance, its volume and its network interface; and the user data R8 gives. It
+  reports `provisioning` with the reference `harness-<id:N> (<region>, <type>, <instance id>, TPM|no TPM)`.
 - **R6 — The network** (ADR-0051). `cogito-<group>-<region>`: a VPC `10.0.0.0/16`, an internet gateway attached, a
   route table with `0.0.0.0/0` to it, a subnet `10.0.0.0/20` in the region's first available zone associated with it,
   and a security group `cogito-harnesses` with no inbound rule; each tagged `cogito-group` and `cogito-network=<region>`,
@@ -416,21 +654,22 @@ the stores move behind `ProviderRegistration.Stores`, and `KeySource=keyvault` i
 - **R7 — The launcher** (`RunCommandLauncher : ILauncher`, ADR-0048). Each call sends `AWS-RunShellScript` to the one
   instance with `commands` = `exec /usr/local/sbin/cogito-gateway-setup <arguments>` and `executionTimeout` the call's;
   an argument holding anything but letters, digits, `-`, `.`, `/`, `:` and `_` is refused before sending. It polls
-  `GetCommandInvocation` (every 2 s) until a final status, and answers its exit code and output. It sends no standard
-  input: a connection key is R10's. A command that times out fails the action.
-- **R8 — Bootstrap.** `azure`'s user data (`CloudInit.Render`, moved to `Cogito.Supervisor.Providers/Setup` and shared):
-  the bundle for the instance's runtime identifier fetched with retries, its SHA-256 checked, Setup placed as the
-  launcher. It holds no credential.
+  `GetCommandInvocation` (every 2 s) until a final status, and answers its exit code and output.
+  `CarriesSecretInput` is `false`: a call given standard input is refused before sending (R24 seals instead). A command
+  that times out fails the action.
+- **R8 — Bootstrap** (ADR-0057). `CloudInit.Render`, moved to `Cogito.Supervisor.Providers/Setup` and shared, takes
+  steps to run before the bundle's. `aws`'s: the SSM Agent's regional package for the architecture fetched with
+  retries, its `.deb.sig` checked with `gpg` against AWS's signing key (carried in `AwsCloudInit`), installed with
+  `dpkg -i`, enabled and started; a failed check installs nothing and fails the bootstrap. Then, as `azure`'s, the
+  bundle for the instance's runtime identifier fetched with retries, its SHA-256 checked, Setup placed as the launcher.
+  It holds no credential.
 - **R9 — Ready.** After making or starting an instance, the provider waits up to 10 minutes for its SSM agent to be
   `Online` (`DescribeInstanceInformation`), then runs `cloud-init status --wait` (up to 15 minutes; exit `2` counts as
-  done). A bootstrap that failed where Setup's `status` holds nothing of the harness terminates the instance and fails
-  the action, saying the next attempt makes it again; one that failed where something is installed is logged at
-  Warning and the action goes on.
-- **R10 — The connection key** (ADR-0049). Where `SetupActions` would pass `--key -` and a key, the provider puts the
-  key in `harness-<id:N>-connection` (made, or its value replaced), tagged `cogito-harness` and `cogito-group`, with
-  ADR-0054's resource policy naming the instance, and calls Setup with `--key-uri
-  https://secretsmanager.<store region>.amazonaws.com/harness-<id:N>-connection` instead. After the call, whatever its
-  outcome, it deletes the secret with no recovery window. Every action on a harness first deletes one left behind.
+  done). An agent never online on an instance just made, or a bootstrap that failed where Setup's `status` holds
+  nothing of the harness, terminates the instance and fails the action, saying the next attempt makes it again. A
+  bootstrap that failed where something is installed is logged at Warning, and the action goes on.
+- **R10 — The connection key** (ADR-0056). As R7's launcher carries no secret input, R24 seals the connection key:
+  `install` is given `--key-sealed`, never `--key -`. No secret is made for it.
 - **R11 — Bundles.** `VmBundles`, moved beside `CloudInit` and shared with `azure`, over R7's launcher.
 - **R12 — Acting.** Deploy, update, restart, stop and start run `SetupActions` over R7 and R11 for the harness's
   instance, wrapped by R13. An action other than deploy that finds no instance fails, saying there is none for the
@@ -439,22 +678,22 @@ the stores move behind `ProviderRegistration.Stores`, and `KeySource=keyvault` i
   stopped the gateway, and waits for `stopped`. Any other action starts an instance it finds `stopped` (waiting out
   `stopping` first), and waits (R9), before Setup. A `stop` that finds the instance `stopped` reports `stopped` and is
   done.
-- **R14 — Keys** (ADR-0054). Under `custody: supervisor`, a deploy makes or keeps `harness-<id:N>` (kept, never
-  overwritten; restored when scheduled for deletion; otherwise 32 random bytes, base64, tagged), sets its resource
-  policy for the instance, and installs with `--key-source secretsmanager --key-source-uri
-  https://secretsmanager.<store region>.amazonaws.com/harness-<id:N>`. A deploy that finds the policy naming another
-  instance sets it again. `upgrade` names no source.
+- **R14 — Keys** (ADR-0047 step 1, ADR-0053, ADR-0056). Under `custody: supervisor`, a deploy, before the instance,
+  makes or keeps `harness-<id:N>` in the store's region (`SecretsManagerHarnessKeys`: kept, never overwritten; restored
+  when scheduled for deletion; otherwise 32 random bytes, base64, tagged `cogito-harness=<id:N>` and `cogito-group`),
+  with no resource policy. At `install` it reads the value and hands it to R24 as the store key. `upgrade` carries no
+  key. The key is in memory only between being read and sealed, and is never logged.
 - **R15 — Removing.** With no instance and no secret: `gone`. Otherwise it reports `removing`, terminates the instance
-  whatever `KeepData` says, waits for `terminated`, deletes `harness-<id:N>` (30 days' recovery) and
-  `harness-<id:N>-connection` (none), and reports `gone`. A secret already gone is not an error. The network stays.
+  whatever `KeepData` says, waits for `terminated`, deletes `harness-<id:N>` (30 days' recovery), and reports `gone`. A
+  secret already gone is not an error. The network and the image stay.
 - **R16 — Machines** (ADR-0043, ADR-0044). `AwsProvider` is an `IMachineProvider`: its machines are the group's
   instances with a harness tag, in every region of the catalogue, read (`machine-status`) only when `running`.
   `configure` and `update` run Setup's targets; `reboot` calls `RebootInstances`, waits for the agent to be `Online`
   again after it (up to 10 minutes), then reads and reports the machine.
 - **R17 — Preflight**, beside the shared checks, each within 10 s and changing nothing: `aws-identity`
   (`sts:GetCallerIdentity`), `aws-permissions` (`iam:SimulatePrincipalPolicy` for the caller's role over Design's
-  actions, naming those denied), `aws-regions` (each environment is a region enabled for the account), `aws-sizes`
-  (each listed type is offered in its region, R3).
+  actions, R25's included, naming those denied), `aws-regions` (each environment is a region enabled for the account),
+  `aws-sizes` (each listed type is offered in its region, R3; one without NitroTPM passes, named as a weak host).
 - **R18 — The store seam** (ADR-0055). `ProviderRegistration.Stores` (`IReadOnlyList<SecretsStoreKind>`, default
   empty). `StoreOptions.Resolve` answers `file`, or the store's name with `StoreUri` and `StoreName`; the host opens it
   through the registration's kind of that name, or exits 2 naming the stores it has. `azure`'s registration names
@@ -468,51 +707,97 @@ the stores move behind `ProviderRegistration.Stores`, and `KeySource=keyvault` i
 - **R20 — No `keyvault` key source** (ADR-0055). `KeySource=keyvault` stops the supervisor, exit 2: *"The key source
   keyvault is no longer supported (ADR-0055). Reinstall with --key-source cogito2 or systemd and a new connection
   key."* `KeyVaultStoreKey` and `StoreKeySource.KeyVault` are deleted.
-- **R21 — The launcher contract `2.5`.** `protocol/launcher.md` documents `install`'s `--key-uri <secret>`: the
-  connection key is the value of the Secrets Manager secret at that address, read with the machine's own credentials,
-  in place of `--key -` and exclusive with it; a secret that can't be read is exit 2 naming it, before anything
-  changes. `protocol/versions.json` is `2.5`. A Setup that answers `--key-uri` with exit 2 and its usage fails the
-  work, saying the release's Setup predates launcher `2.5` and nothing was installed.
+- **R21 — The launcher contract `2.4`, rewritten** (ADR-0056). `protocol/launcher.md`:
+  - `2.4`'s paragraph and the `install` row say what ADR-0056 says.
+  - A new section, `install-key`: its last line is `{"public_key":"<base64url>"}`, schema
+    `schemas/install-key.schema.json`.
+  - The options `--key-sealed` and `--store-key-sealed`, the HPKE suite, the `info` strings and the value's encoding.
+  - `status`'s `key_source` without `keyvault` and `secretsmanager`, and `gateway-status.schema.json` likewise.
+  - `versions.json` stays `2.4`. Protocol tests check the schema, a sample, and the suite's identifiers against RFC 9180.
 - **R22 — The template** (ADR-0052). `deploy/aws/supervisor.yaml`, with parameters `Group`, `Version`, `ConnectionKey`
   (`NoEcho`), `SettingsParameter` (the SSM parameter's name), `StoreName` (default the stack's name) and optional
-  `Image`. It makes: the supervisor's task role with Design's policy; the group's harness instance role and profile
-  (ADR-0054); an execution role (pull, logs, the settings parameter); a VPC with a public subnet for the task; a log
-  group (30 days); a cluster; a task definition (0.25 vCPU, 0.5 GiB, `ARM64`) of two containers, `settings`
-  (`busybox`, writes the parameter to `/settings/appsettings.json`, not essential) and `supervisor`
-  (`ghcr.io/cogitosystems/supervisor-aws:<Version>`, after `settings` succeeds, with `Store=secretsmanager`, `StoreUri`
-  for the stack's region, `StoreName`, `Connection__InitialKey`, `awslogs`); and a service of one task
-  (`minimumHealthyPercent` 0, `maximumPercent` 100, a public address). `deploy/aws/appsettings.json` is an example:
-  `Aws:Group` and one environment with two sizes, one x64 and one Arm64.
+  `Image`. It makes:
+  - the supervisor's task role with Design's policy;
+  - the group's harness instance role and profile (`AmazonSSMManagedInstanceCore` alone, ADR-0056);
+  - an execution role (pull, logs, the settings parameter);
+  - a VPC with a public subnet for the task, and a log group (30 days);
+  - a cluster, and a task definition (0.25 vCPU, 0.5 GiB, `ARM64`) of two containers: `settings` (`busybox`, writes
+    the parameter to `/settings/appsettings.json`, not essential) and `supervisor`
+    (`ghcr.io/cogitosystems/supervisor-aws:<Version>`, after `settings` succeeds, with `Store=secretsmanager`,
+    `StoreUri` for the stack's region, `StoreName`, `Connection__InitialKey`, `awslogs`);
+  - a service of one task (`minimumHealthyPercent` 0, `maximumPercent` 100, a public address).
+
+  `deploy/aws/appsettings.json` is an example: `Aws:Group` and one environment with two sizes, one x64 and one Arm64.
+- **R23 — `azure` to the same state** (ADR-0056, ADR-0057, ADR-0058).
+  - *Keys:* under `supervisor` custody, a deploy keeps or makes `harness-<id:N>` as before (`IHarnessKeys.EnsureAsync`).
+    At `install` it reads the key (`IHarnessKeys.ReadAsync`, new) and hands it to R24. No identity is given to the VM
+    and nothing is granted. `IAzureCloud.EnsureIdentityAsync`, `GrantSecretAsync`, `HarnessVm.PrincipalId`,
+    `IHarnessKeys.UriOf`, `AzureProvider.GrantKeyAsync` and `KeySource` go. A removal still takes every grant on the
+    secret (`RevokeSecretAsync`, kept for #31's VMs) before deleting it.
+  - *Machines:* new VMs come from Debian's `debian-13` Gen2 image for the architecture, with
+    `securityType: TrustedLaunch`, vTPM and Secure Boot on. A size whose SKU says `TrustedLaunchDisabled` is made
+    without, and its reference says `no TPM`. `CloudInit` gives `azure` no extra step: Debian's Azure image carries the
+    VM agent.
+  - *Preflight:* `azure-vault` checks the secret data actions and the vault's read alone; the
+    `Microsoft.Authorization/roleAssignments/*` actions go from it.
+  - *Template:* `deploy/azure/vault.bicep` drops the conditioned *Role Based Access Control Administrator* assignment,
+    and the README says how to remove one already made.
+- **R24 — Sealing, shared** (ADR-0056). `SetupActions.DeployAsync` takes the store key (`HeldKey?`, the value) in place
+  of `KeySource`.
+  - It seals when it installs with a store key, or with a connection key on a launcher whose `CarriesSecretInput` is
+    `false`. It first runs `install-key --harness <id>` (1 minute) and reads its last JSON line.
+  - It seals each key with `Cogito.Supervisor.Sealing`'s `Hpke.Seal` (the suite of `protocol/sealing.md`: DHKEM(P-256,
+    HKDF-SHA256), HKDF-SHA256, AES-256-GCM), with no AAD and `info`
+    `cogito-gateway:connection:<id:N>` or `cogito-gateway:store:<id:N>`. It passes `--key-sealed` or
+    `--store-key-sealed`, each the base64url of `enc` and the ciphertext.
+  - Otherwise it passes `--key -` on standard input, as before.
+  - `install-key` refused as unknown (exit 2 with its usage) fails the work: *"A Setup before launcher contract 2.4
+    can't take a sealed key, which this harness needs: make a newer release current."* A public key that isn't a P-256
+    point fails the work, naming the release.
+- **R25 — The image** (ADR-0058). `AwsImages.ForAsync(region, arch, type)`:
+  - The source is Debian's AMI from `/aws/service/debian/release/13/latest/<amd64|arm64>`. If it has
+    `TpmSupport=v2.0`, it is used as it is.
+  - Otherwise the image is the group's `cogito-<group>-debian-13-<arch>-<source AMI>`, found by its name and tags or
+    made: `CopyImage`, then `RegisterImage` from the copy's root snapshot with UEFI, `TpmSupport=v2.0` and ENA, tagged
+    `cogito-group` and `cogito-source-image`, then the copy deregistered. It is waited for up to 20 minutes. A name
+    taken by another supervisor of the group is found, not made.
+  - A type without NitroTPM `2.0` or UEFI (R3) gets Debian's AMI as it is.
+  - After making an image, and at most once a day per region, the group's images that aren't current and that no
+    instance uses (other than one `terminated`) are deregistered, and their snapshots deleted.
 
 ### Non-functional
 
-- **Reliability** — every action is safe to repeat: the instance is found by its tags, its state read, and Setup's
-  `status` decides the rest; a connection secret left behind is deleted by the next action. A supervisor that dies
-  mid-action leaves its assignment to expire and be given again; any supervisor of the group carries on. AWS's
-  throttling, `5xx`, `InsufficientInstanceCapacity`, `VcpuLimitExceeded`, `UnauthorizedOperation` or a timeout fails
-  the action with AWS's message, and the platform tries again later. A resource policy not yet in effect fails
-  `install` (exit 2); the next attempt finds everything made and installs. A replaced task is the same supervisor
-  (R19).
+- **Reliability** — every action is safe to repeat: the instance and the image are found by their tags, their state
+  read, and Setup's `status` decides the rest. An install key never used (an install that never ran) is replaced by the
+  next `install-key`. A supervisor that dies mid-action leaves its assignment to expire and be given again; any
+  supervisor of the group carries on. AWS's throttling, `5xx`, `InsufficientInstanceCapacity`, `VcpuLimitExceeded`,
+  `UnauthorizedOperation` or a timeout fails the action with AWS's message, and the platform tries again later. An
+  image still being copied after 20 minutes fails the deploy; the next attempt waits again. A replaced task is the same
+  supervisor (R19).
 - **Security and access** — the supervisor holds no AWS secret: it reads AWS as its task role, scoped by the group's
-  tag (ADR-0050). No instance admits inbound traffic, has a key pair, or answers IMDSv1. No key is in a command
-  parameter, the user data or a log; a connection key lives in Secrets Manager only for one call, readable by one
-  instance (ADR-0049, ADR-0054). An instance not tagged as the harness's is never acted on.
+  tag (ADR-0050). No instance admits inbound traffic, has a key pair, answers IMDSv1, or can read any secret. No key is
+  in a command parameter, the user data or a log: only HPKE ciphertext for one install key, whose private half Setup
+  deletes when the install ends (ADR-0056). A machine with a TPM keeps its store key sealed by it; one without is a weak
+  host, reported so. An instance not tagged as the harness's is never acted on.
 - **Observability** — Information per instance made, started, stopped and terminated (harness, region, type, instance
-  ID), per network made, per key made or deleted (its name, never its value); Warning for an instance refused for its
-  tags and a failed bootstrap; each launcher call at Debug (target, command ID, exit code). The work report's
-  `reference` names the instance. With `Log=console`, all of it is in CloudWatch Logs.
+  ID, TPM or not), per network and image made or deleted, and per key made or deleted (its name, never its value).
+  Warning for an instance refused for its tags, a failed bootstrap, and a weak host made. Each launcher call at Debug
+  (target, command ID, exit code; a sealed value's length, never its content). The work report's `reference` names the
+  instance. With `Log=console`, all of it is in CloudWatch Logs.
 - **Cost** — per harness: its instance, a 64 GiB gp3 volume and a public IPv4 while running; only the volume while
-  stopped; about $0.40 a month for a held key. Per supervisor: one small Fargate task and its address, a log group,
-  four secrets. No NAT gateway, load balancer or EFS.
+  stopped; about $0.40 a month for a held key. Per group: an image's snapshot per region and architecture in use, under
+  $0.50 a month each. Per supervisor: one small Fargate task and its address, a log group, four secrets. No NAT gateway,
+  load balancer or EFS.
 
 ## Acceptance Criteria
 
 ```gherkin
-Feature: The aws provider
+Feature: The aws provider, and sealing a harness's keys to its machine
 
   Background:
     Given an aws supervisor with Aws:Group "eu", Store=secretsmanager in eu-west-1 and StoreName "eu-1"
     And Catalogue:Environments lists "eu-west-1" with "small" (t3.medium) and "arm" (t4g.medium, default)
+    And t4g.medium supports NitroTPM 2.0 and UEFI, and t3.medium does not
 
   # R2 — Unit
   Scenario: A missing group is refused at start
@@ -532,32 +817,59 @@ Feature: The aws provider
     Then "arm" is reported with 2 vCPU, 4096 MiB, 64 GiB disk, arm64
     And AWS was asked for eu-west-1's types once
 
-  # R4–R12 — Unit
+  # R4–R12, R25 — Unit
   Scenario: A first deploy makes the harness's instance and installs its gateway
-    Given no instance of the harness and no network in eu-west-1
+    Given no instance of the harness, no network and no image of the group in eu-west-1
+    And Debian's arm64 AMI is ami-d13 without TPM support
     When a deploy of version 1.2.0, size "arm", custody cogito2, arrives
     Then the network cogito-eu-eu-west-1 is made
-    And an instance is run: t4g.medium, Ubuntu 24.04 arm64, a public IPv4, the profile cogito-eu-harness, IMDSv2 only, tagged Name=harness-<id>, cogito-group=eu and cogito-harness=<id>, its user data fetching the linux-arm64 bundle
-    And provisioning is reported naming harness-<id>, eu-west-1, t4g.medium and the instance id
-    And once its agent is Online and cloud-init is done, Setup's status, install and start run through Run Command
-    And install is given --key-uri naming harness-<id>-connection, readable by the instance alone and deleted after the call
+    And the image cogito-eu-debian-13-arm64-ami-d13 is registered from a copy of ami-d13, with UEFI and TPM 2.0
+    And an instance is run from it: t4g.medium, a public IPv4, the profile cogito-eu-harness, IMDSv2 only, tagged Name=harness-<id>, cogito-group=eu and cogito-harness=<id>, its user data installing the SSM Agent and fetching the linux-arm64 bundle
+    And provisioning is reported naming harness-<id>, eu-west-1, t4g.medium, the instance id and TPM
+    And once its agent is Online and cloud-init is done, Setup's status, install-key, install and start run through Run Command
+    And install is given --key-sealed, which opens with install-key's private half to the connection key, under info cogito-gateway:connection:<id>
     And no command's parameters hold the connection key
     And started is reported
+
+  Scenario: A size without NitroTPM gets Debian's AMI and is a weak host           # Edge — Unit
+    When a deploy at size "small" makes its instance
+    Then it is run from Debian's amd64 AMI as it is, no image is registered for it, and its reference says no TPM
+    And a Warning names it a weak host
+
+  Scenario: Debian's AMI already supports a TPM                                    # Edge — Unit
+    Given Debian's arm64 AMI is registered with TpmSupport v2.0
+    When a deploy at size "arm" makes its instance
+    Then it is run from Debian's AMI, and no image is copied or registered
+
+  Scenario: Another supervisor of the group registered the image first           # Edge — Unit
+    Given RegisterImage answers that cogito-eu-debian-13-arm64-ami-d13 already exists
+    When a deploy makes its instance
+    Then it finds that image by name and tags, waits for it, and runs the instance from it
+
+  Scenario: An image not yet available after 20 minutes                           # Sad — Unit
+    Given the group's image stays pending
+    When a deploy waits for it
+    Then the deploy fails saying the image is still being made and the next attempt goes on, and no instance is run
+
+  Scenario: Images no longer current and unused are removed                       # Edge — Unit
+    Given the group's images for ami-d12 and ami-d13 in eu-west-1, ami-d13 current, and no instance from ami-d12's
+    When a new image is made, or a day has passed since the last check
+    Then ami-d12's image is deregistered and its snapshot deleted, and ami-d13's stays
 
   Scenario: A deploy given again finds the instance and does nothing new          # Edge — Unit
     Given the harness's instance runs, and Setup reports 1.2.0 installed, connected and active
     When the same deploy arrives again
-    Then no instance is run, no key is asked for, and started is reported
+    Then no instance is run, no key is asked for, no install-key runs, and started is reported
 
   Scenario: An instance named for the harness but not tagged for the group is never touched   # Sad — Unit
     Given an instance named harness-<id>, tagged cogito-harness=<id> and with no cogito-group
     When any action for the harness arrives
     Then it fails saying harness-<id> is not this harness's instance, and nothing is done to it
 
-  Scenario: A connection secret left by a supervisor that died is deleted         # Edge — Unit
-    Given harness-<id>-connection exists and the harness's instance runs
-    When a restart arrives
-    Then harness-<id>-connection is deleted before Setup runs
+  Scenario: An SSM Agent that never comes online on a new instance                # Sad — Unit
+    Given the instance just made never reports its agent Online within 10 minutes
+    When the deploy waits for it
+    Then the instance is terminated and the deploy fails saying the next attempt makes it again
 
   Scenario: A bootstrap that failed on an empty instance is undone                # Sad — Unit
     Given cloud-init reports an error and Setup's status holds nothing of the harness
@@ -566,26 +878,20 @@ Feature: The aws provider
 
   Scenario: AWS has no capacity for the type                                       # Sad — Unit
     When AWS answers RunInstances with InsufficientInstanceCapacity
-    Then the deploy fails with AWS's message, and nothing is left behind but the region's network
-
-  Scenario: A Setup before launcher 2.5                                           # Sad — Unit
-    Given the release's Setup answers --key-uri with exit 2 and its usage
-    When a deploy installs
-    Then it fails saying the release's Setup predates launcher 2.5 and nothing was installed
-    And harness-<id>-connection is deleted
+    Then the deploy fails with AWS's message, and nothing is left behind but the region's network and image
 
   # R14 — Unit
-  Scenario: A supervisor-custody deploy makes the key and lets the instance alone read it
+  Scenario: A supervisor-custody deploy makes the key and seals it to the instance
     Given no secret harness-<id>
     When a deploy with custody supervisor arrives
-    Then harness-<id> is made with 32 random bytes, tagged cogito-harness=<id>
-    And its resource policy lets cogito-eu-harness read it only from the harness's instance
-    And install is given --key-source secretsmanager --key-source-uri https://secretsmanager.eu-west-1.amazonaws.com/harness-<id>
+    Then harness-<id> is made with 32 random bytes, tagged cogito-harness=<id> and cogito-group=eu, with no resource policy
+    And install is given --key-sealed and --store-key-sealed, the latter opening to harness-<id>'s value under info cogito-gateway:store:<id>
+    And no install option names a secret or a vault
 
-  Scenario: An instance made again is named in the key's policy instead           # Edge — Unit
-    Given harness-<id> exists, its policy naming an instance since terminated
+  Scenario: An instance made again is given the same key                          # Edge — Unit
+    Given harness-<id> exists, and the harness's instance was terminated
     When a deploy with custody supervisor makes a new instance
-    Then harness-<id>'s value is unchanged, and its policy names the new instance alone
+    Then harness-<id>'s value is unchanged, and is sealed to the new instance's install key
 
   # R13 — Unit
   Scenario: Stopping a harness stops its instance
@@ -604,10 +910,11 @@ Feature: The aws provider
     Then the instance is started, its agent awaited, Setup's start run, and started is reported
 
   # R15 — Unit
-  Scenario: Removing a harness terminates its instance and deletes its secrets
+  Scenario: Removing a harness terminates its instance and deletes its key
     Given the harness's instance and harness-<id> exist
     When a remove with keep_data true arrives
     Then removing is reported, the instance is terminated, harness-<id> is deleted with 30 days' recovery, and gone is reported
+    And the network and the image stay
 
   Scenario: Removing a harness with nothing left is done                          # Edge — Unit
     Given no instance and no secret of the harness
@@ -622,9 +929,10 @@ Feature: The aws provider
 
   # R17 — Unit
   Scenario: Preflight names what the role may not do
-    Given the role may not ec2:RunInstances
+    Given the role may not ec2:RegisterImage
     When "check" runs
-    Then aws-permissions fails naming ec2:RunInstances, and the other aws checks pass
+    Then aws-permissions fails naming ec2:RegisterImage, and the other aws checks pass
+    And aws-sizes passes, naming small (t3.medium) a weak host
 
   # R18, R19 — Unit
   Scenario: A supervisor keeps its identity and connection in Secrets Manager
@@ -654,28 +962,91 @@ Feature: The aws provider
     When it starts
     Then it exits 2 saying keyvault is no longer supported, and to reinstall with cogito2 or systemd
 
+  # R24 — Unit (SetupActions, over a fake launcher)
+  Scenario: A launcher that carries secret input installs as before under cogito2 custody
+    Given a launcher whose CarriesSecretInput is true
+    When a deploy with custody cogito2 installs
+    Then install is given --key - and the connection key on standard input, and install-key does not run
+
+  Scenario: A held key is sealed even where the launcher carries secret input     # Edge — Unit
+    Given a launcher whose CarriesSecretInput is true
+    When a deploy with a held store key installs
+    Then install-key runs, install is given --key - and --store-key-sealed, and no standard input holds the store key
+
+  Scenario: A Setup without install-key                                           # Sad — Unit
+    Given the release's Setup answers install-key with exit 2 and its usage
+    When a deploy that must seal installs
+    Then it fails saying the release's Setup predates launcher 2.4 and can't take a sealed key, and install never ran
+
+  Scenario: A public key that isn't a P-256 point                                 # Sad — Unit
+    Given install-key's last line is {"public_key":"AAAA"}
+    When a deploy that must seal installs
+    Then it fails naming the release, and install never ran
+
+  Scenario: A sealed value opens only for its harness and its purpose             # Edge — Unit (Hpke)
+    Given a value sealed under info cogito-gateway:store:<id>
+    Then it doesn't open under cogito-gateway:connection:<id>, nor under cogito-gateway:store:<another id>
+    And a value SetupActions seals opens with Hpke.Open and the harness's private half
+
+  # R23 — Unit (azure)
+  Scenario: An azure supervisor-custody deploy seals the key and grants nothing
+    Given an azure supervisor and no secret harness-<id> in its vault
+    When a deploy with custody supervisor arrives
+    Then harness-<id> is made, the VM is made from Debian 13 with Trusted Launch and no identity
+    And no role is assigned to anything
+    And install is given --key - and --store-key-sealed
+
+  Scenario: An azure size without Trusted Launch is a weak host                   # Edge — Unit (azure)
+    Given the size's SKU says TrustedLaunchDisabled
+    When a deploy makes its VM
+    Then it is made without Trusted Launch, and its reference says no TPM
+
+  Scenario: Removing a VM that #31 granted takes the grant                        # Edge — Unit (azure)
+    Given a VM with an identity granted Key Vault Secrets User on harness-<id>
+    When a remove arrives
+    Then the VM is deleted, the grant taken, and harness-<id> deleted
+
+  Scenario: azure-vault no longer needs a role-assignment right                   # Unit (azure)
+    Given the identity is Key Vault Secrets Officer on the vault, and nothing more
+    When "check" runs
+    Then azure-vault passes
+
+  # R21 — Unit
+  Scenario: The launcher contract is 2.4 as rewritten
+    When the protocol tests run
+    Then launcher.md documents install-key, --key-sealed and --store-key-sealed, and no --key-source
+    And install-key's sample validates against install-key.schema.json, and versions.json says 2.4
+
   # R1, R18 — Integration
   Scenario: The aws variant is a container variant carrying only AWS
     When ./build.sh archive and ./build.sh image --variant src/Cogito.Supervisor.Aws run
     Then supervisor-aws archives and an image are made
     And no variant's publish holds another cloud's SDK: local neither, azure no AWSSDK, aws no Azure
 
-  # R5–R16, R22 — End to end, manual (Procedure A)
+  # R5–R16, R22, R25 — End to end, manual (Procedure A)
   Scenario: A harness is deployed, disabled, enabled, rebooted and removed in a real account
     Given a supervisor deployed by supervisor.yaml and present in the web app
     When a harness is deployed with custody supervisor, disabled, enabled, rebooted and removed
     Then each step is seen in AWS and the web app as Acceptance Signals say
+
+  # R23 — End to end, manual (Procedure B)
+  Scenario: An azure harness under supervisor custody runs on Debian with a vTPM
+    Given an azure supervisor deployed by main.bicep without the role-assignment right
+    When a harness is deployed with custody supervisor, rebooted and removed
+    Then the VM is Debian 13 with Trusted Launch and no identity, the gateway starts after the reboot, and the key is deleted with it
 ```
 
 ## Scope Boundaries
 
 - **An operator-given subnet**, and instances with no public address (ADR-0051): #34, provisional.
 - **Several availability zones, Spot or reserved instances, Auto Scaling groups, Windows or other images.**
+- **Secure Boot on `aws`** (ADR-0058).
+- **Moving `azure`'s existing VMs to Debian**, or giving them a TPM: they keep what they were made with.
 - **The supervisor's own host as a machine on the platform** (ADR-0052).
 - **A harness's secrets in another region than the store's**, or a customer-managed KMS key for them.
 - **Any cloud key source for the file store** (ADR-0055).
 - **Moving a supervisor between stores or `StoreName`s:** a new connection key.
-- **Setup's side of `--key-uri`:** cogito2's (Cross-Repository Work).
+- **Setup's side of the sealing, and the gateway's:** cogito2's (Cross-Repository Work).
 - **The supervisor index listing `aws`'s image as Official:** the releases repository's, as for any variant.
 
 ## Design
@@ -684,17 +1055,19 @@ Feature: The aws provider
 
 | Project | What |
 |---|---|
-| `src/Cogito.Supervisor.Providers` | `ProviderRegistration.Stores`; `SecretsStoreKind`; `CloudInit` and `VmBundles` moved here (`Setup/`) from `.Azure`, shared. |
+| `src/Cogito.Supervisor.Providers` | `ProviderRegistration.Stores`; `SecretsStoreKind`; `Setup/`: `CloudInit` (with steps before the bundle's) and `VmBundles` moved here from `.Azure`; `ILauncher.CarriesSecretInput`; `SetupActions` seals (R24) with `Cogito.Supervisor.Sealing`'s `Hpke`; `InstallKey.cs`; `HeldKey` in place of `KeySource` (deleted). |
 | `src/Cogito.Supervisor.Secrets` | `StoreOptions.Resolve` answers a `StoreChoice` (`file`, or `Name`, `Uri`, `StoreName`); `StoreKeySource.KeyVault` removed. |
 | `src/Cogito.Supervisor.Secrets.Azure` | `KeyVaultStoreKey` removed; `KeyVaultSecretsStore` unchanged; `KeyVaultStoreKind`. |
 | `src/Cogito.Supervisor.Secrets.Aws` (new) | `SecretsManagerSecretsStore`, `SecretsManagerStoreKind`. `AWSSDK.SecretsManager`. |
 | `src/Cogito.Supervisor.Host` | Opens `Store` through the registration; no reference to `Secrets.Azure`; `keyvault` key source refused (R20). |
-| `src/Cogito.Supervisor.Providers.Azure` | `AzureRegistration.Stores = [KeyVaultStoreKind]`; references `Secrets.Azure`. |
-| `src/Cogito.Supervisor.Providers.Aws` (new) | `AwsRegistration`, `AwsOptions`, `AwsProvider`, `IAwsCloud` + `SdkAwsCloud`, `RunCommandLauncher`, `HarnessSecrets`, `AwsSizes`, `AwsPreflight`. `AWSSDK.EC2`, `.SimpleSystemsManagement`, `.SecretsManager`, `.SecurityToken`, `.IdentityManagement`, versioned centrally. |
+| `src/Cogito.Supervisor.Providers.Azure` | `AzureRegistration.Stores = [KeyVaultStoreKind]`; references `Secrets.Azure`. R23: `IHarnessKeys.ReadAsync`; identity and grant removed; Debian 13 image constants and Trusted Launch in `ArmAzureCloud.CreateAsync`; `TrustedLaunchDisabled` read with the sizes; `AzurePreflight`'s vault actions; `RunCommandLauncher.CarriesSecretInput` true. |
+| `src/Cogito.Supervisor.Providers.Aws` (new) | `AwsRegistration`, `AwsOptions`, `AwsProvider`, `IAwsCloud` + `SdkAwsCloud`, `RunCommandLauncher`, `SecretsManagerHarnessKeys`, `AwsImages`, `AwsCloudInit` (the SSM Agent step and AWS's signing key), `AwsSizes`, `AwsPreflight`. `AWSSDK.EC2`, `.SimpleSystemsManagement`, `.SecretsManager`, `.SecurityToken`, `.IdentityManagement`, versioned centrally. |
 | `src/Cogito.Supervisor.Aws` (new) | The variant: `Program.cs`, `appsettings.json` (logging only), the csproj declaring `aws` and `SupervisorContainer`. |
-| `tests/Cogito.Supervisor.Providers.Aws.Tests` (new) | The provider against `FakeAwsCloud`; the store against a fake client. |
-| `protocol/` | `launcher.md` (`--key-uri`), `versions.json` `2.5`. |
+| `tests/Cogito.Supervisor.Providers.Tests` | `SetupActionsTests` for sealing. |
+| `tests/Cogito.Supervisor.Providers.Aws.Tests` (new) | The provider against `FakeAwsCloud`; the store against a fake client; `AwsImagesTests`. |
+| `protocol/` | `launcher.md` (`2.4` rewritten), `schemas/install-key.schema.json`, a sample, `gateway-status.schema.json`. |
 | `deploy/aws/` (new) | `supervisor.yaml`, `appsettings.json`, `README.md`. |
+| `deploy/azure/` | `vault.bicep` without the conditioned role; README. |
 
 ### The store seam
 
@@ -713,13 +1086,40 @@ public abstract class ProviderRegistration
 }
 ```
 
+### Sealing (R24)
+
+```csharp
+// Cogito.Supervisor.Providers.Setup
+public interface ILauncher
+{
+    // Whether standard input reaches Setup without being kept or shown anywhere (azure's protected parameter, local's
+    // pipe): true. A launcher that would keep it (SSM Run Command's parameters) answers false and refuses it.
+    bool CarriesSecretInput => true;
+}
+
+// A harness's store key held by its supervisor, read from its vault for one install. Never logged: ToString redacts.
+public sealed class HeldKey(string value) { /* Value; ToString() => "HeldKey(redacted)" */ }
+
+// SetupActions.DeployAsync(IWorkReporter work, GatewayStatus status, CancellationToken ct, HeldKey? storeKey = null)
+
+// Sealing reuses Cogito.Supervisor.Sealing.Hpke as it stands (protocol/sealing.md's suite, already pinned by
+// HpkeTests against RFC 9180 A.3 and by protocol/vectors/sealing.json):
+//   Hpke.Seal(recipient point, info, aad: [], plaintext) => enc (65 bytes) || ciphertext || tag
+//   Hpke.Open(ECDiffieHellman recipient, info, aad: [], sealed)   // tests, and the stand-in Setup
+```
+
+The flow of an `install` that seals: `install-key --harness <id>` → `InstallKey.Parse` (last JSON line; a P-256
+uncompressed point) → `Hpke.Seal` per key → `install --bundle <path> [--key -|--key-sealed <v>]
+[--store-key-sealed <v>]`. A refusal of `install-key` as unknown is R24's message. A refusal of `install` keeps
+`SetupActions`' existing reading.
+
 ### `IAwsCloud` — the seam the provider is tested at
 
 ```csharp
 internal interface IAwsCloud
 {
     Task AuthenticateAsync(CancellationToken ct);                                          // sts:GetCallerIdentity
-    Task<IReadOnlyList<ProviderType>> TypesAsync(string region, CancellationToken ct);
+    Task<IReadOnlyList<AwsType>> TypesAsync(string region, CancellationToken ct);          // with NitroTPM 2.0 and UEFI
     Task<bool> IsRegionAsync(string region, CancellationToken ct);
     Task<HarnessInstance?> FindAsync(string region, string harness, CancellationToken ct);  // by tags, or by Name (then checked)
     Task<IReadOnlyList<HarnessInstance>> ListAsync(IReadOnlyList<string> regions, CancellationToken ct);
@@ -733,19 +1133,31 @@ internal interface IAwsCloud
     Task<RunResult> SendAsync(HarnessInstance instance, string command, TimeSpan timeout, CancellationToken ct);
     Task<IReadOnlyList<string>> DeniedAsync(IReadOnlyList<string> actions, CancellationToken ct); // SimulatePrincipalPolicy
 
-    // Harness secrets, in the store's region
+    // Images (R25)
+    Task<SourceImage> DebianImageAsync(string region, string arch, CancellationToken ct);  // Debian's public parameter, its TpmSupport
+    Task<GroupImage?> FindImageAsync(string region, string name, CancellationToken ct);
+    Task<IReadOnlyList<GroupImage>> GroupImagesAsync(string region, CancellationToken ct);
+    Task<GroupImage> RegisterTpmImageAsync(string region, SourceImage source, string name, CancellationToken ct); // copy, register, deregister the copy; Duplicate → found
+    Task<ImageState> ImageStateAsync(string region, string imageId, CancellationToken ct);
+    Task DeleteImageAsync(GroupImage image, CancellationToken ct);                          // deregister, delete its snapshot
+
+    // Harness keys, in the store's region
     Task<SecretState> SecretAsync(string name, CancellationToken ct);                     // Missing, Present, ScheduledForDeletion
     Task PutSecretAsync(string name, string value, IReadOnlyDictionary<string, string> tags, CancellationToken ct);
+    Task<string> ReadSecretAsync(string name, CancellationToken ct);
     Task RestoreSecretAsync(string name, CancellationToken ct);
-    Task SetReaderAsync(string name, string instanceArn, CancellationToken ct);           // ADR-0054's resource policy
     Task DeleteSecretAsync(string name, bool recoverable, CancellationToken ct);
 }
 
+internal sealed record AwsType(ProviderType Type, bool NitroTpm2, bool Uefi);
 internal sealed record HarnessInstance(string Id, string Arn, string Region, string? Name, string? Group, string? Harness,
-    string Type, string Architecture, InstanceState State);
+    string Type, string Architecture, string ImageId, InstanceState State);
 internal enum InstanceState { Pending, Running, Stopping, Stopped, ShuttingDown, Other }
-internal sealed record InstanceRequest(string Harness, string Region, string Type, string Architecture, string UserData);
+internal sealed record InstanceRequest(string Harness, string Region, string Type, string Architecture, string ImageId, string UserData);
 internal sealed record HarnessNetwork(string SubnetId, string SecurityGroupId);
+internal sealed record SourceImage(string ImageId, string Architecture, bool TpmSupport);
+internal sealed record GroupImage(string ImageId, string Name, string SourceImageId, string SnapshotId);
+internal enum ImageState { Pending, Available, Failed }
 ```
 
 `SdkAwsCloud` implements it with the SDK's default credentials: EC2 and SSM clients per region, Secrets Manager in the
@@ -753,11 +1165,16 @@ store's region, STS and IAM global.
 
 ### `AwsProvider`
 
-As `azure`'s (feature 0009 Design), the instance in place of the VM: Find → (none: type, `EnsureNetwork`, `Run`,
-report provisioning) → (custody `supervisor`: key, policy) → ensure running → ready → `SetupActions` → stop when the
-target is stopped. `SetupActions` is unchanged: R10 lives in the launcher. `RunCommandLauncher` is given the harness's
-`HarnessSecrets`; when a call carries a key, it puts the connection secret, replaces `--key -` with `--key-uri`, sends,
-and deletes the secret.
+As `azure`'s (feature 0009 Design), the instance in place of the VM:
+
+1. Find the instance.
+2. If there is none: the type, `EnsureNetwork`, `AwsImages.ForAsync`, `Run`, and report provisioning.
+3. Under custody `supervisor`: ensure the key.
+4. Ensure the instance is running, then ready.
+5. `SetupActions`, given the key read when it installs.
+6. Stop the instance when the target is stopped.
+
+`RunCommandLauncher.CarriesSecretInput` is `false`, so `SetupActions` seals the connection key too.
 
 ### The policy the template gives the supervisor (ADR-0050), in summary
 
@@ -770,9 +1187,11 @@ and deletes the secret.
 | `ec2:StartInstances`, `StopInstances`, `RebootInstances`, `TerminateInstances` | instance | `ec2:ResourceTag/cogito-group` is the group |
 | `ec2:CreateVpc`, `CreateSubnet`, `CreateInternetGateway`, `CreateRouteTable`, `CreateSecurityGroup` | their resources | `aws:RequestTag/cogito-group` is the group |
 | `ec2:AttachInternetGateway`, `CreateRoute`, `AssociateRouteTable`, `ModifySubnetAttribute` | their resources | `ec2:ResourceTag/cogito-group` is the group |
+| `ec2:CopyImage`, `RegisterImage` | image, snapshot | `aws:RequestTag/cogito-group` is the group (the source image: none) |
+| `ec2:DeregisterImage`, `DeleteSnapshot` | image, snapshot | `ec2:ResourceTag/cogito-group` is the group |
 | `ssm:SendCommand` | instance; document `AWS-RunShellScript` | instance: `ssm:resourceTag/cogito-group` is the group |
-| `ec2:Describe*`, `ssm:GetCommandInvocation`, `ssm:DescribeInstanceInformation`, `ssm:GetParameter` (Canonical's) | `*` | — |
-| `secretsmanager:` create, get, put, list, describe, tag, delete, restore, `PutResourcePolicy` | `<StoreName>-*`, `harness-*` | — |
+| `ec2:Describe*`, `ssm:GetCommandInvocation`, `ssm:DescribeInstanceInformation`, `ssm:GetParameter` (Debian's) | `*` | — |
+| `secretsmanager:` create, get, put, list, describe, tag, delete, restore | `<StoreName>-*`, `harness-*` | — |
 | `iam:PassRole` | `cogito-<group>-harness` | `iam:PassedToService` is `ec2.amazonaws.com` |
 | `iam:SimulatePrincipalPolicy` | its own role | — |
 
@@ -796,39 +1215,57 @@ and deletes the secret.
 
 | What cogito2 must do | Issue | Status |
 |---|---|---|
-| Setup implements launcher contract `2.5`: `install --key-uri <secret>`, the connection key read from Secrets Manager with the machine's own credentials (ADR-0049, R21) | cogitosystems/cogito2#285 | Blocks Procedure A, not session 1 |
-| Setup implements launcher `2.4` (`--key-source secretsmanager`), from #31 | cogitosystems/cogito2#281 | Blocks Procedure A's custody step |
+| **Rewritten:** Setup implements launcher `2.4` as ADR-0056 has it: `install-key` (a P-256 pair per install, its private half sealed by `systemd-creds`, deleted when `install` ends); `install --key-sealed` and `--store-key-sealed` (HPKE, the suite and `info` strings of R21), the store key sealed as the `systemd` source; `--key-source keyvault\|secretsmanager`, `--key-source-uri`, `--key-source-identity` removed from Setup; the gateway's `keyvault` and `secretsmanager` sources removed (`KeyVaultStoreKey`, `Cogito2.Gateway.Secrets.Aws`, cogito2 ADR-0265's hand-run source); the PCRs `systemd-creds` binds to chosen so that a firmware or Secure Boot update doesn't lock a gateway out (ADR-0058); the warning at a `supervisor`-custody harness's creation that a machine without a TPM is a weak host; cogito2 ADR-0544 superseded in part. **No harness release carries cogitosystems/cogito2#281's `2.4` before it.** | cogitosystems/cogito2#285 | To rewrite; blocks Procedures A and B, not sessions 1 and 2 |
+| Setup implements launcher `2.4` (`--key-source`), from #31 | cogitosystems/cogito2#281 | Merged unreleased; superseded in part by #285 |
+| Prove a harness version's runtime and sandbox on Debian 13 (ADR-0057) | cogitosystems/cogito2#287 | Blocks Procedures A and B |
 | Offer *Archive first* for cloud kinds, as for `azure` | cogitosystems/cogito2#276 | Open; not blocking |
 
 ## Implementation Plan
 
-Two sessions by design (D5), as `azure`'s: the break falls where the work stops being testable without AWS. Each step
-leaves `./build.sh default` green and is committed (`#10 …`). #31 is implemented first.
+Three sessions: the break falls where the work changes subject, and then where it stops being testable without a
+cloud. Each step leaves `./build.sh default` green and is committed (`#10 …`).
 
-### Session 1 — everything testable here (R1–R4, R7–R21)
+### Session 1 — sealing, and `azure` to the target state (R18, R20, R21, R23, R24)
 
 1. **The store seam (R18, R20).** `SecretsStoreKind`, `ProviderRegistration.Stores`, `StoreChoice`;
    `SupervisorProgram.Run` and `CheckCommand` open through the registration; `AzureRegistration.Stores`; the
    `Secrets.Azure` reference moved from the host to `Providers.Azure`; `KeyVaultStoreKey` and `StoreKeySource.KeyVault`
    deleted and `keyvault` refused. Host and Azure tests move with them.
-2. **Shared Setup pieces.** `CloudInit` and `VmBundles` moved to `Providers/Setup`; `azure` unchanged.
-3. **The Secrets Manager store (R19).** `Cogito.Supervisor.Secrets.Aws`, tested against a fake `IAmazonSecretsManager`.
-4. **The provider's skeleton (R2, R3, R17).** `AwsOptions`, `AwsRegistration`, `IAwsCloud`, `AwsSizes`, `AwsPreflight`;
-   `FakeAwsCloud`; both projects in `Supervisors.slnx`.
-5. **Launcher and connection secret (R7, R10, R21).** `RunCommandLauncher`, `HarnessSecrets`; `protocol/launcher.md`
-   and `versions.json` `2.5`; protocol tests.
-6. **The provider (R4–R6, R8, R9, R11–R16).** `AwsProvider`'s actions, keys and machines; the Gherkin tagged Unit.
-7. **`SdkAwsCloud`.** Built, not run: its proof is session 2.
-8. **The variant and image (R1).** `src/Cogito.Supervisor.Aws`; `./build.sh archive smoke image --variant
-   src/Cogito.Supervisor.Aws`; a build check that no variant's publish carries another cloud's SDK.
-9. **Docs.** README's variants; `local`'s README without `keyvault`; Principle 1's list; release notes for R20;
-   `docs/product/UbiquitousLanguage.md` (*Store*).
+2. **Shared Setup pieces.** `CloudInit` (with steps before the bundle's) and `VmBundles` moved to `Providers/Setup`;
+   `azure` unchanged.
+3. **HPKE.** Nothing new: `Cogito.Supervisor.Sealing`'s `Hpke` is the suite already, tested against RFC 9180 A.3
+   (the KEM and key schedule) and `protocol/vectors/sealing.json` (AES-256-GCM). `Providers` reaches it through
+   `Connection`.
+4. **The launcher contract (R21).** Written at refinement (`launcher.md`, `install-key.schema.json` and its sample,
+   `gateway-status.schema.json`, `work.md`), so cogito2 refines against it. Here: the suite's identifiers checked in
+   protocol tests (the same suite as `sealing.md`), and the stand-in Setup of the end-to-end tests answering
+   `install-key` and opening sealed values.
+5. **Sealing in `SetupActions` (R24).** `ILauncher.CarriesSecretInput`, `HeldKey`, `InstallKey`; `KeySource` deleted;
+   `SetupActionsTests`.
+6. **`azure` (R23).** `IHarnessKeys.ReadAsync`; identity and grant removed; Debian 13 and Trusted Launch in
+   `ArmAzureCloud`; `TrustedLaunchDisabled`; `AzurePreflight`; `vault.bicep` and the README; the azure Gherkin.
+7. **Docs.** `local`'s README without `keyvault`; Principle 1's list; release notes (R20, and `vault.bicep`'s role);
+   `docs/product/UbiquitousLanguage.md` (*Store*, *Sealed key*, *Weak host*).
 
-### Session 2 — the template, proven in AWS (R5–R16 for real, R22)
+### Session 2 — the `aws` provider, testable here (R1–R17, R19, R22's policy, R25)
+
+1. **The Secrets Manager store (R19).** `Cogito.Supervisor.Secrets.Aws`, tested against a fake `IAmazonSecretsManager`.
+2. **The provider's skeleton (R2, R3, R17).** `AwsOptions`, `AwsRegistration`, `IAwsCloud`, `AwsSizes`, `AwsPreflight`;
+   `FakeAwsCloud`; both projects in `Supervisors.slnx`.
+3. **Launcher and bootstrap (R7, R8, R10).** `RunCommandLauncher`, `AwsCloudInit` with AWS's signing key.
+4. **Images (R25).** `AwsImages`, `AwsImagesTests`.
+5. **The provider (R4–R6, R9, R11–R16).** `AwsProvider`'s actions, `SecretsManagerHarnessKeys` and machines; the aws
+   Gherkin tagged Unit.
+6. **`SdkAwsCloud`.** Built, not run: its proof is session 3.
+7. **The variant and image (R1).** `src/Cogito.Supervisor.Aws`; `./build.sh archive smoke image --variant
+   src/Cogito.Supervisor.Aws`; a build check that no variant's publish carries another cloud's SDK.
+
+### Session 3 — the template, and both clouds for real (R22, Procedures A and B)
 
 1. **`deploy/aws/`**: `supervisor.yaml`, `appsettings.json`, `README.md`. `cfn-lint` clean.
-2. **Procedure A** in a test account against staging, with a Setup of launcher `2.5`. Fix what it finds in
-   `SdkAwsCloud` and the policy.
+2. **Procedure A** in a test AWS account, and **Procedure B** in a test Azure subscription, against staging, with a
+   harness release whose Setup speaks launcher `2.4` as rewritten. Fix what they find in `SdkAwsCloud`,
+   `ArmAzureCloud`, the policy and the templates.
 3. **Record** the results in the spec, and mark it Complete.
 
 ## Testing Strategy
@@ -836,20 +1273,25 @@ leaves `./build.sh default` green and is committed (`#10 …`). #31 is implement
 | Scenario | Layer | Automated |
 |---|---|---|
 | Options refused (R2) | Unit (`AwsRegistrationTests`) | Yes |
-| Sizes, once a day (R3) | Unit (`AwsSizesTests`, fake time) | Yes |
-| First deploy; again; mis-tagged; leftover connection secret; failed bootstrap; no capacity; Setup before 2.5 (R4–R12) | Unit (`AwsProviderTests`, `FakeAwsCloud`) | Yes |
-| Keys made; an instance made again (R14) | Unit (`AwsProviderTests`) | Yes |
+| Sizes, once a day, with TPM and UEFI (R3) | Unit (`AwsSizesTests`, fake time) | Yes |
+| First deploy; again; mis-tagged; agent never online; failed bootstrap; no capacity (R4–R12) | Unit (`AwsProviderTests`, `FakeAwsCloud`) | Yes |
+| Images: made, Debian's already TPM, found when another made it, still pending, cleaned up; a size without NitroTPM (R25) | Unit (`AwsImagesTests`) | Yes |
+| Keys made, sealed, an instance made again (R14) | Unit (`AwsProviderTests`) | Yes |
 | Stop, start, already stopped (R13); remove (R15); reboot (R16) | Unit (`AwsProviderTests`) | Yes |
-| No key in any command; arguments checked (R7, R10) | Unit (`RunCommandLauncherTests`) | Yes |
+| No key in any command; arguments checked; standard input refused (R7, R10) | Unit (`RunCommandLauncherTests`) | Yes |
 | Preflight (R17) | Unit (`AwsPreflightTests`) | Yes |
 | The store: enrol, replaced task, own entries only, a store the variant lacks (R18, R19) | Unit (`SecretsManagerSecretsStoreTests`, host tests) | Yes |
 | `keyvault` key source refused (R20) | Unit (host) | Yes |
-| `azure` unchanged through the seam | Unit (existing `Providers.Azure.Tests`, `Secrets.Tests`) | Yes |
+| `info` binding: a value opens only for its harness and purpose (R24) | Unit (`SetupActionsTests`) | Yes |
+| Sealing in `SetupActions`: when, what, a Setup without `install-key`, a bad public key (R24) | Unit (`SetupActionsTests`) | Yes |
+| `azure`: sealed key, no identity or grant, Trusted Launch, a size without it, #31's grant taken on removal, `azure-vault` (R23) | Unit (`Providers.Azure.Tests`) | Yes |
+| A sealed install end to end, through the stand-in Setup (R21, R24) | End to end (`Cogito.Supervisor.EndToEnd`) | Yes |
+| Launcher `2.4` documented and versioned (R21) | Unit (`Protocol.Tests`) | Yes |
 | The variant; no other cloud's SDK in any publish (R1, R18) | Integration (`./build.sh archive smoke image`; CI) | Yes |
-| Launcher `2.5` documented and versioned (R21) | Unit (`Protocol.Tests`) | Yes |
-| `SdkAwsCloud`, the policy, the template, every action for real (R5–R16, R22) | End to end | Manual: Procedure A |
+| `SdkAwsCloud`, the policy, the template, every `aws` action for real (R5–R16, R22, R25) | End to end | Manual: Procedure A |
+| `ArmAzureCloud`'s Debian, Trusted Launch and sealing for real (R23) | End to end | Manual: Procedure B |
 
-**Procedure A — in a real account** (session 2; against staging; a test account the owner names):
+**Procedure A — in a real AWS account** (session 3; against staging; a test account the owner names):
 
 1. Add a supervisor in staging's web app to a new environment; copy its connection key.
 2. Edit `deploy/aws/appsettings.json` (`Aws:Group` `sv-test`; `eu-west-1` with `small` and `arm`), then
@@ -857,65 +1299,98 @@ leaves `./build.sh default` green and is committed (`#10 …`). #31 is implement
 3. `aws cloudformation deploy --stack-name sv-test --template-file deploy/aws/supervisor.yaml --capabilities
    CAPABILITY_NAMED_IAM --parameter-overrides Group=sv-test Version=<tag> ConnectionKey=<key>
    SettingsParameter=/sv-test/settings`. Within 5 minutes: present in the web app; both sizes with AWS's figures; the
-   log in CloudWatch; `check` (the image run locally with the task role's credentials) passes every `aws-*` check.
-4. Deploy a harness at `arm` with custody `supervisor`. In the console: the instance tagged, a public IPv4, no inbound
-   rule, IMDSv2 required; the harness connects. `harness-<id>` exists, its policy naming the instance; no
-   `harness-<id>-connection` remains; `aws ssm list-commands` shows no key in any parameter.
-5. From another instance with the same profile, `get-secret-value` on `harness-<id>` is denied.
-6. Disable it: the instance stops. Enable it: it starts and the harness reconnects. Reboot it from the platform: it
-   reboots and reports a later `booted_at`.
-7. Deploy a second harness at `small`, custody `cogito2`: an x64 instance; both run at once.
+   log in CloudWatch; `check` (the image run locally with the task role's credentials) passes every `aws-*` check,
+   naming `small` a weak host.
+4. Deploy a harness at `arm` with custody `supervisor`. In the console:
+   - the group's image `cogito-sv-test-debian-13-arm64-…` with `TpmSupport` `v2.0`;
+   - the instance from it, tagged, a public IPv4, no inbound rule, IMDSv2 required.
+
+   The harness connects. On the instance, `systemd-creds has-tpm2` succeeds, and the gateway's store key is a TPM-sealed
+   credential. `harness-<id>` exists with no resource policy. `aws ssm list-commands` shows only ciphertext, and
+   opening it again on the instance (`install` with the same value) fails.
+5. On the instance, as another user and as root, the instance profile's credentials can't `get-secret-value`
+   `harness-<id>`.
+6. Disable it: the instance stops. Enable it: it starts and the harness reconnects, with no supervisor action between.
+   Reboot it from the platform: it reboots, the gateway starts, and a later `booted_at` is reported.
+7. Deploy a second harness at `small`, custody `cogito2`: an x64 instance from Debian's AMI, reported as no TPM; both
+   run at once.
 8. Force a new deployment of the service: the supervisor returns without enrolling.
-9. Remove both: no instance or volume remains; `harness-<id>` is scheduled for deletion; the network stays.
-10. Remove `ec2:RunInstances` from the role and run `check`: `aws-permissions` names it. Restore it.
-11. Delete the stack, the network, the parameter and the secrets; delete the supervisor in the web app.
+9. Remove both: no instance or volume remains; `harness-<id>` is scheduled for deletion; the network and the image stay.
+10. Remove `ec2:RegisterImage` from the role and run `check`: `aws-permissions` names it. Restore it.
+11. Delete the stack, the network, the image and its snapshot, the parameter and the secrets; delete the supervisor in
+    the web app.
+
+**Procedure B — `azure` in a real subscription** (session 3):
+
+1. Deploy `deploy/azure/` as its README says, with the new `vault.bicep`: no *Role Based Access Control Administrator*
+   on the vault. `check` passes `azure-vault`.
+2. Deploy a harness with custody `supervisor`: the VM is Debian 13, Trusted Launch with vTPM and Secure Boot, and has no
+   identity. The harness connects; `harness-<id>` is in the vault; no role assignment names it.
+3. Reboot it from the platform: the gateway starts with its sealed key.
+4. Remove it: the VM is gone, and `harness-<id>` deleted (soft-deleted).
 
 ## Non-Development Tasks
 
 | Task | Owner | Status |
 |------|-------|--------|
-| A test AWS account for Procedure A, and a budget alarm on it | Owner | To do (before session 2) |
-| A staging environment and supervisor, and a harness release whose Setup speaks launcher `2.5` | Owner | To do (session 2) |
-| Make `ghcr.io/cogitosystems/supervisor-aws` public after its first push | Owner | To do (first tag after session 1) |
+| A test AWS account for Procedure A, and a budget alarm on it | Owner | To do (before session 3) |
+| A test Azure subscription for Procedure B | Owner | To do (before session 3) |
+| A staging environment and supervisors, and a harness release whose Setup speaks launcher `2.4` as rewritten (cogitosystems/cogito2#285) | Owner | To do (session 3) |
+| Hold cogito2's harness releases until cogitosystems/cogito2#285 lands, if any would carry cogitosystems/cogito2#281's `2.4` | Owner | To do (now) |
+| Rewrite cogitosystems/cogito2#285; open the cogito2 issue for Debian 13's runtime and sandbox | Refinement | To do (with the owner's go-ahead) |
+| Make `ghcr.io/cogitosystems/supervisor-aws` public after its first push | Owner | To do (first tag after session 2) |
 | Open the provisional issue for an operator-given subnet (ADR-0051), and add it to the epic | Refinement | Done: #34 |
-| Release notes: `KeySource=keyvault` removed (ADR-0055) | Implementer | Session 1 |
+| Release notes: `KeySource=keyvault` removed (ADR-0055); `vault.bicep`'s role dropped (R23) | Implementer | Session 1 |
 
 ## Open Questions
 
-None blocking. Procedure A must confirm, in `SdkAwsCloud` and the policy: that `ec2:SourceInstanceARN` is present on
-requests signed with the instance profile's credentials and is matched by the resource policy; Canonical's SSM
-parameter names; `ssm:resourceTag` on `SendCommand`; that tags on create need no `CreateTags` beyond
-`ec2:CreateAction`; and that the SSM agent's snap runs on first boot.
+None blocking. Procedures A and B must confirm:
+
+- **AWS** (`SdkAwsCloud` and the policy): Debian's SSM parameter names; `ssm:resourceTag` on `SendCommand`; that tags
+  on create need no `CreateTags` beyond `ec2:CreateAction`; the conditions `CopyImage` and `RegisterImage` accept; that
+  a copied Debian AMI's snapshot registers with UEFI and NitroTPM and boots; which current types (`t4g` and `t3`
+  included) report NitroTPM `2.0`; and the fingerprint of AWS's signing key for the SSM Agent.
+- **Azure:** Debian's `debian-13` Gen2 image names for x64 and Arm64, and that it boots under Trusted Launch with Secure
+  Boot.
+
+Not blocking:
+
+- **The machine's identity is reachable by any process on it.** A local process can fetch the instance profile's
+  credentials. Under ADR-0056 those credentials read no secret, so this no longer exposes a key; it remains the SSM
+  Agent's permissions.
 
 ## Definition of Ready
 
 | Item | Status | Where |
 |---|---|---|
 | Narrative | Met | Narrative |
-| Independent | Deferred | #31 is Ready and implemented first (Met). cogitosystems/cogito2#285 (launcher `2.5`) and cogitosystems/cogito2#281 (launcher `2.4`) are open: they block only session 2's Procedure A, not session 1, which needs nothing from cogito2 (owner, 2026-12-05). Session 2 starts when both are released |
-| Single session | Deferred | Two sessions by design (D5), as `azure`'s: session 1 everything testable here, session 2 the template and Procedure A. Each is one session |
+| Independent | Deferred | #31 is implemented (Met). cogitosystems/cogito2#285 (launcher `2.4` rewritten) and cogitosystems/cogito2#287 (the Debian 13 proof) are cogito2's, open: they block only session 3's procedures, not sessions 1 and 2, which need nothing from cogito2 (owner, 2026-12-05; reaffirmed 2026-12-06) |
+| Single session | Deferred | Three sessions by design (owner, 2026-12-06): sealing and `azure`; the `aws` provider; the template and both procedures. Each is one session |
 | Negotiable | Met | Requirements state outcomes; Design and the plan are means |
-| Testable | Met | Testing Strategy: unit tests against `FakeAwsCloud` and a fake Secrets Manager client; CI for the variant; Procedure A for AWS itself |
+| Testable | Met | Testing Strategy: unit tests against fakes, sealing with the HPKE already tested against RFC 9180 and `protocol/vectors/sealing.json`; the end-to-end suite's stand-in Setup; CI for the variant; Procedures A and B for the clouds |
 | Gherkin scenarios | Met | Acceptance Criteria: happy, sad and edge for each requirement |
 | Acceptance signals | Met | Acceptance Signals |
 | Test layers | Met | Testing Strategy |
 | Out of scope | Met | Scope Boundaries |
-| Design committed | Met | Design: projects, the store seam, `IAwsCloud`, `AwsProvider`'s flow, the policy, the example settings; the template's resources (R22) |
-| Cross-repository work | Met | cogitosystems/cogito2#285, #281 (blocking session 2), #276 (not blocking) |
-| Compatibility surfaces | Met | Compatibility: a new kind; launcher `2.5`; a new store and its secret names; `ProviderRegistration.Stores`; the breaking removal of `KeySource=keyvault`, stated in the release notes |
+| Design committed | Met | Design: projects, the store seam, sealing, `IAwsCloud`, `AwsProvider`'s flow, the policy, the example settings; the template's resources (R22) |
+| Cross-repository work | Met | cogitosystems/cogito2#285 (rewritten 2026-12-06), cogitosystems/cogito2#287 (opened 2026-12-06), #281, #276 |
+| Compatibility surfaces | Met | Compatibility: a new kind; launcher `2.4` rewritten in place, on a stated condition; a new store and its secret names; `ProviderRegistration.Stores` and `ILauncher.CarriesSecretInput`; the breaking removal of `KeySource=keyvault`; `vault.bicep`'s role |
 | Nothing unpublishable | Met | No secret, private hostname or private code; `hetzner` is cited by cogito2 numbers only |
-| Private dependencies | Met | None added: the `AWSSDK.*` packages are public on nuget.org |
-| ADRs | Met | ADR-0048 to ADR-0055 |
-| Secrets | Met | No plaintext at rest: the store is Secrets Manager (ADR-0053); no key pair; the connection key in a one-time secret readable by one instance (ADR-0049, ADR-0054) |
-| Access | Met | The task role, scoped by the group's tag (ADR-0050); AWS's `AccessDenied`/`UnauthorizedOperation` reported by `aws-permissions` and by the failing action |
-| Observability | Met | Non-functional: Information and Warning lines, the work report's reference, the log in CloudWatch Logs |
-| Failure modes | Met | Non-functional *Reliability*: AWS's refusals and timeouts, a failed bootstrap, a leftover connection secret, a policy not yet in effect, a replaced task, the platform unreachable |
+| Private dependencies | Met | None added: the `AWSSDK.*` packages are public on nuget.org; HPKE is `Cogito.Supervisor.Sealing`'s, over .NET's own primitives |
+| ADRs | Met | ADR-0048, ADR-0050 to ADR-0053, ADR-0055 to ADR-0058 |
+| Secrets | Met | No plaintext at rest off a TPM-sealed credential, except on a weak host, which is reported. The store is Secrets Manager (ADR-0053); no key pair. Keys travel only as HPKE ciphertext to a one-install key (ADR-0056) |
+| Access | Met | The task role, scoped by the group's tag (ADR-0050); no instance reads a secret; AWS's `AccessDenied`/`UnauthorizedOperation` reported by `aws-permissions` and by the failing action |
+| Observability | Met | Non-functional: Information and Warning lines, the work report's reference with TPM or not, the log in CloudWatch Logs |
+| Failure modes | Met | Non-functional *Reliability*: AWS's refusals and timeouts, a failed bootstrap, an agent never online, an image still pending, a Setup without `install-key`, a replaced task, the platform unreachable |
 | Non-development tasks | Met | Non-Development Tasks |
-| DoR walked | Met | 2026-12-05, with the developer |
+| DoR walked | Met | Walked again with the developer, 2026-12-06, after the reopening |
 
 ## References
 
 - Issue #10; the epic #11; #9 (`azure`, feature 0009), #31 (feature 0031), #28, #34; cogitosystems/cogito2#164, #177,
-  #276, #281.
-- ADR-0030 to ADR-0037, ADR-0043 to ADR-0055.
-- cogito2 feature 0173 (`hetzner`), cogito2 ADR-0260, ADR-0297, ADR-0471, ADR-0489, ADR-0544.
+  #276, #281, #285, #287.
+- ADR-0030 to ADR-0037, ADR-0043 to ADR-0058.
+- cogito2 feature 0173 (`hetzner`), cogito2 ADR-0260, ADR-0262, ADR-0263, ADR-0265, ADR-0297, ADR-0471, ADR-0489,
+  ADR-0540, ADR-0541, ADR-0543, ADR-0544.
+- RFC 9180 (HPKE); Debian's cloud images (wiki.debian.org/Cloud/AmazonEC2Image); AWS's SSM Agent on Debian and its
+  signature; Canonical's and AWS's NitroTPM guides.
