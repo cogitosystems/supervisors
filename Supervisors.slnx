@@ -7,6 +7,7 @@
     <Project Path="src/Cogito.Supervisor.Secrets.Azure/Cogito.Supervisor.Secrets.Azure.csproj" />
     <Project Path="src/Cogito.Supervisor.Secrets/Cogito.Supervisor.Secrets.csproj" />
     <Project Path="src/Cogito.Supervisor.Host/Cogito.Supervisor.Host.csproj" />
+    <Project Path="src/Cogito.Supervisor.Aws/Cogito.Supervisor.Aws.csproj" />
     <Project Path="src/Cogito.Supervisor.Azure/Cogito.Supervisor.Azure.csproj" />
     <Project Path="src/Cogito.Supervisor.Local/Cogito.Supervisor.Local.csproj" />
     <Project Path="src/Cogito.Supervisor.Providers/Cogito.Supervisor.Providers.csproj" />
