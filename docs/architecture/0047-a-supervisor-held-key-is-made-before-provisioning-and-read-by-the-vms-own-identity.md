@@ -6,7 +6,7 @@
 | Date          | 2026-12-05 |
 | Issue         | #31        |
 | Supersedes    | —          |
-| Superseded by | ADR-0056 (in part) |
+| Superseded by | ADR-0056 (in part); ADR-0059 (in part) |
 
 ## Context
 
