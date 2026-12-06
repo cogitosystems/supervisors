@@ -15,6 +15,9 @@ internal sealed class FakeAzureCloud : IAzureCloud
 
     public ConcurrentDictionary<string, IReadOnlyList<ProviderType>> Sizes { get; } = new();
 
+    // The sizes whose SKUs say TrustedLaunchDisabled (feature 0010 R23); every other may have Trusted Launch.
+    public HashSet<string> NoTrustedLaunch { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public HashSet<string> Networks { get; } = [];
 
     public HashSet<string> Regions { get; } = ["westeurope", "northeurope"];
@@ -61,25 +64,20 @@ internal sealed class FakeAzureCloud : IAzureCloud
     // The vault names FindVaultAsync was asked for.
     public List<string> VaultsFound { get; } = [];
 
-    // Who holds Key Vault Secrets User on each of the vault's secrets, by the secret's name.
+    // Who holds Key Vault Secrets User on each of the vault's secrets, by the secret's name: grants #31 made, which a
+    // removal takes (feature 0010 R23).
     public ConcurrentDictionary<string, HashSet<Guid>> Grants { get; } = new();
-
-    // The principals whose grants another's took away.
-    public List<Guid> Taken { get; } = [];
-
-    // The VMs given an identity they didn't have.
-    public List<string> IdentitiesGiven { get; } = [];
 
     // Of the vault's actions and data actions, those the identity lacks.
     public List<string> VaultMissing { get; } = [];
 
     public Task AuthenticateAsync(CancellationToken ct) => this.Call(nameof(this.AuthenticateAsync), ct, () => this.AuthenticationFailure is { } failure ? throw failure : 0);
 
-    public Task<IReadOnlyList<ProviderType>> SizesAsync(string region, CancellationToken ct) =>
+    public Task<IReadOnlyList<AzureSize>> SizesAsync(string region, CancellationToken ct) =>
         this.Call(nameof(this.SizesAsync), ct, () =>
         {
             this.SizesAsked.AddOrUpdate(region, 1, (_, asked) => asked + 1);
-            return this.Sizes.GetValueOrDefault(region) ?? [];
+            return (IReadOnlyList<AzureSize>)[.. (this.Sizes.GetValueOrDefault(region) ?? []).Select(size => new AzureSize(size, !this.NoTrustedLaunch.Contains(size.Type)))];
         });
 
     public Task<bool> IsRegionAsync(string region, CancellationToken ct) => this.Call(nameof(this.IsRegionAsync), ct, () => this.Regions.Contains(region));
@@ -110,7 +108,7 @@ internal sealed class FakeAzureCloud : IAzureCloud
             }
 
             this.Created.Add(request);
-            var vm = new HarnessVm(request.Name, request.Harness, request.Region, request.Size, request.Architecture, VmPower.Running, PrincipalOf(request.Name));
+            var vm = new HarnessVm(request.Name, request.Harness, request.Region, request.Size, request.Architecture, VmPower.Running);
             this.Vms[request.Name] = vm;
             return vm;
         });
@@ -161,45 +159,20 @@ internal sealed class FakeAzureCloud : IAzureCloud
             return name == FakeHarnessKeys.VaultName ? this.VaultId : null;
         });
 
-    // A VM made before it had one is given one; the principal is the VM's own, the same each time.
-    public Task<Guid> EnsureIdentityAsync(string name, CancellationToken ct) =>
-        this.Call(nameof(this.EnsureIdentityAsync), ct, () =>
-        {
-            var vm = this.Vms[name];
-            if (vm.PrincipalId is { } principal)
-            {
-                return principal;
-            }
-
-            this.IdentitiesGiven.Add(name);
-            this.Vms[name] = vm with { PrincipalId = PrincipalOf(name) };
-            return PrincipalOf(name);
-        });
-
-    public Task GrantSecretAsync(string vault, string secret, Guid principal, CancellationToken ct) =>
-        this.Call(nameof(this.GrantSecretAsync), ct, () =>
-        {
-            var grants = this.Grants.GetOrAdd(secret, _ => []);
-            this.Taken.AddRange(grants.Where(other => other != principal));
-            grants.Clear();
-            grants.Add(principal);
-            return 0;
-        });
-
     public Task RevokeSecretAsync(string vault, string secret, CancellationToken ct) =>
         this.Call(nameof(this.RevokeSecretAsync), ct, () => this.Grants.TryRemove(secret, out _));
 
     public Task<IReadOnlyList<string>> MissingVaultPermissionsAsync(string vault, IReadOnlyList<string> actions, IReadOnlyList<string> dataActions, CancellationToken ct) =>
         this.Call(nameof(this.MissingVaultPermissionsAsync), ct, () => (IReadOnlyList<string>)[.. actions.Concat(dataActions).Where(this.VaultMissing.Contains)]);
 
-    // A VM's system-assigned identity's principal: made from its name, so the same each time.
+    // A principal #31 granted a VM's harness's key, made from the VM's name, so the same each time.
     public static Guid PrincipalOf(string vm) => new(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(vm)));
 
-    // A VM of a harness, tagged as its own unless told otherwise; with no identity unless given one's principal.
+    // A VM of a harness, tagged as its own unless told otherwise.
     public HarnessVm Add(
-        string harness, VmPower power = VmPower.Running, string? tag = "", string region = "westeurope", string size = "Standard_B2s", string architecture = "x64", Guid? principal = null)
+        string harness, VmPower power = VmPower.Running, string? tag = "", string region = "westeurope", string size = "Standard_B2s", string architecture = "x64")
     {
-        var vm = new HarnessVm($"harness-{harness}", tag == string.Empty ? harness : tag, region, size, architecture, power, principal);
+        var vm = new HarnessVm($"harness-{harness}", tag == string.Empty ? harness : tag, region, size, architecture, power);
         this.Vms[vm.Name] = vm;
         return vm;
     }

@@ -33,23 +33,35 @@ public sealed class AzurePreflightTests
             [AzurePreflight.Identity, AzurePreflight.Group, AzurePreflight.Regions, AzurePreflight.Sizes, AzurePreflight.Vault], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(checks.All(check => check.Status == PreflightStatus.Passed)).IsTrue();
         await Assert.That(this.cloud.Calls.Any(call => call is nameof(IAzureCloud.CreateAsync) or nameof(IAzureCloud.EnsureNetworkAsync) or nameof(IAzureCloud.RunAsync)
-            or nameof(IAzureCloud.GrantSecretAsync) or nameof(IAzureCloud.RevokeSecretAsync) || call.StartsWith("Keys.", StringComparison.Ordinal))).IsFalse();
+            or nameof(IAzureCloud.RevokeSecretAsync) || call.StartsWith("Keys.", StringComparison.Ordinal))).IsFalse();
         await Assert.That(this.cloud.VaultsFound).IsEquivalentTo([FakeHarnessKeys.VaultName]);
     }
 
-    // Scenario: Preflight finds the vault the supervisor can't grant from (feature 0031 R11)
+    // Scenario: Preflight finds the vault the supervisor can't keep keys in (feature 0031 R11)
     [Test]
-    public async Task AnIdentityThatCannotGrantOnTheVaultFailsTheVaultCheckNamingWhatIsMissing()
+    public async Task AnIdentityThatCannotKeepKeysInTheVaultFailsTheVaultCheckNamingWhatIsMissing()
     {
-        this.cloud.VaultMissing.AddRange(["Microsoft.Authorization/roleAssignments/write", "Microsoft.KeyVault/vaults/secrets/setSecret/action"]);
+        this.cloud.VaultMissing.AddRange(["Microsoft.KeyVault/vaults/secrets/getSecret/action", "Microsoft.KeyVault/vaults/secrets/setSecret/action"]);
 
         var checks = await this.Preflight(Catalogue).RunAsync(CancellationToken.None);
 
         var vault = checks.Single(check => check.Name == AzurePreflight.Vault);
         await Assert.That(vault.Status).IsEqualTo(PreflightStatus.Failed);
-        await Assert.That(vault.Message).Contains("Microsoft.Authorization/roleAssignments/write, Microsoft.KeyVault/vaults/secrets/setSecret/action");
+        await Assert.That(vault.Message).Contains("Microsoft.KeyVault/vaults/secrets/getSecret/action, Microsoft.KeyVault/vaults/secrets/setSecret/action");
         await Assert.That(vault.Message).Contains("vault.bicep");
         await Assert.That(checks.Where(check => check.Name != AzurePreflight.Vault).All(check => check.Status == PreflightStatus.Passed)).IsTrue();
+    }
+
+    // Scenario: azure-vault no longer needs a role-assignment right (feature 0010 R23)
+    [Test]
+    public async Task AnIdentityWithoutARoleAssignmentRightPassesTheVaultCheck()
+    {
+        this.cloud.VaultMissing.AddRange(["Microsoft.Authorization/roleAssignments/read", "Microsoft.Authorization/roleAssignments/write", "Microsoft.Authorization/roleAssignments/delete"]);
+
+        var vault = (await this.Preflight(Catalogue).RunAsync(CancellationToken.None)).Single(check => check.Name == AzurePreflight.Vault);
+
+        await Assert.That(vault.Status).IsEqualTo(PreflightStatus.Passed);
+        await Assert.That(AzurePreflight.VaultActions.Concat(AzurePreflight.VaultDataActions).Any(action => action.StartsWith("Microsoft.Authorization/", StringComparison.Ordinal))).IsFalse();
     }
 
     [Test]

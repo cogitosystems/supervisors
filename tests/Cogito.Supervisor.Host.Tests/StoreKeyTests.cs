@@ -20,24 +20,24 @@ public sealed class StoreKeyTests : IDisposable
     private string Data => Path.Combine(this.folder, "data");
 
     [Test]
-    public async Task ASupervisorWithNoKeySourceExitsWithTwoListingTheFive()
+    public async Task ASupervisorWithNoKeySourceExitsWithTwoListingTheFour()
     {
         var (exitCode, output) = this.Run();
 
         await Assert.That(exitCode).IsEqualTo(2);
         await Assert.That(output).Contains("--key-source");
-        await Assert.That(output).Contains("systemd, dpapi, keyvault, configuration, cogito2");
+        await Assert.That(output).Contains("systemd, dpapi, configuration, cogito2");
         await Assert.That(File.Exists(Path.Combine(this.Data, "secrets.dat"))).IsFalse();
     }
 
     [Test]
-    public async Task AnUnknownKeySourceExitsWithTwoListingTheFive()
+    public async Task AnUnknownKeySourceExitsWithTwoListingTheFour()
     {
         var (exitCode, output) = this.Run("--key-source", "tpm");
 
         await Assert.That(exitCode).IsEqualTo(2);
         await Assert.That(output).Contains("'tpm' is not a key source");
-        await Assert.That(output).Contains("systemd, dpapi, keyvault, configuration, cogito2");
+        await Assert.That(output).Contains("systemd, dpapi, configuration, cogito2");
     }
 
     [Test]
@@ -121,13 +121,15 @@ public sealed class StoreKeyTests : IDisposable
         await Assert.That(this.Logs()).Contains("The secret store's key comes from the key source configuration");
     }
 
+    // Scenario: The key source keyvault is gone (feature 0010 R20, ADR-0055)
     [Test]
-    public async Task KeyVaultWithoutASecretsUriExitsWithTwoAskingForOne()
+    public async Task TheKeySourceKeyVaultExitsWithTwoSayingItIsNoLongerSupported()
     {
-        var (exitCode, output) = this.Run("--key-source", "keyvault");
+        var (exitCode, output) = this.Run("--key-source", "keyvault", "--key-source-uri", "https://cogito-test.vault.azure.net/secrets/store-key");
 
         await Assert.That(exitCode).IsEqualTo(2);
-        await Assert.That(output).Contains("--key-source-uri");
+        await Assert.That(output).Contains("The key source keyvault is no longer supported (ADR-0055). Reinstall with --key-source cogito2 or systemd and a new connection key.");
+        await Assert.That(File.Exists(Path.Combine(this.Data, "secrets.dat"))).IsFalse();
     }
 
     public void Dispose()

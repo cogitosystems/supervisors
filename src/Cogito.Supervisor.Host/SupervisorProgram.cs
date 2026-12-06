@@ -5,7 +5,6 @@ using Cogito.Supervisor.Host.Preflight;
 using Cogito.Supervisor.Host.Work;
 using Cogito.Supervisor.Connection;
 using Cogito.Supervisor.Secrets;
-using Cogito.Supervisor.Secrets.Azure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -67,7 +66,8 @@ public static class SupervisorProgram
         // `Connection:InitialKey` gives it one only while it holds none, for a runtime that starts it with the same
         // settings every time (ADR-0023);
         // `--key-source <source>` says where the store's key comes from, and is required (ADR-0263), unless
-        // `--store keyvault` keeps the store in the vault `--store-uri` names, which needs no key (ADR-0035).
+        // `--store <store>` keeps the store in a vault its variant has, at `--store-uri`, which needs no key (ADR-0035,
+        // ADR-0055).
         builder.Configuration.AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true);
 
         // R16, ADR-0033: `SettingsFile` names one more settings file, read after the executable's own and before the
@@ -192,13 +192,13 @@ public static class SupervisorProgram
         try
         {
             Func<ISecretsStore> open;
-            if (StoreOptions.Resolve(builder.Configuration) is { } vault)
+            if (StoreOptions.Resolve(builder.Configuration, provider.Stores) is { } vault)
             {
-                // R14, ADR-0035, ADR-0046: with Store=keyvault the store is the supervisor's entries in a vault its
-                // organization's supervisors share, read when it opens; there is no store key, so KeySource and
-                // KeySourceUri are not read.
-                logger.LogInformation("The secret store is {Name} in the Key Vault {Vault}.", vault.Name, vault.Vault);
-                open = () => KeyVaultSecretsStore.Open(vault);
+                // R14, ADR-0035, ADR-0046, ADR-0055: the store is the supervisor's entries in a vault its organization's
+                // supervisors share, of a kind its variant gives it, read when it opens; there is no store key, so
+                // KeySource is not read.
+                logger.LogInformation("The secret store is {Name} in the {Store} store {Vault}.", vault.StoreName, vault.Kind.Name, vault.Uri);
+                open = vault.Open;
                 connector = connector with { Host = Reported(builder.Configuration, null) };
             }
             else
@@ -211,7 +211,6 @@ public static class SupervisorProgram
                     logger,
                     named => named switch
                     {
-                        StoreKeySource.KeyVault => KeyVaultStoreKey.Create(builder.Configuration[StoreKeyOptions.KeySourceUriKey]),
                         // it enrols before the store opens, so the connector it takes already reports its source and
                         // what protects the store (ADR-0038)
                         StoreKeySource.Cogito2 => released = new ReleasedStoreKey(
@@ -404,7 +403,7 @@ public static class SupervisorProgram
     private static string Capitalized(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
     /// <summary>
-    /// The host the supervisor reports once its store is settled (ADR-0038): with <c>Store=keyvault</c>, which has no
+    /// The host the supervisor reports once its store is settled (ADR-0038): with a vault store, which has no
     /// key and so no <paramref name="source"/>, the store is protected by the vault; otherwise by what the source it was
     /// named says, under the name it was given.
     /// </summary>

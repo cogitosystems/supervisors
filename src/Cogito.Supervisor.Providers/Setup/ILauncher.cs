@@ -30,6 +30,14 @@ public interface ILauncher
     /// <summary>The launcher's path, which the supervisor's sudoers rule names.</summary>
     string Path { get; }
 
+    /// <summary>
+    /// Whether standard input reaches Setup without being kept or shown anywhere (feature 0010 R24, ADR-0056): true for
+    /// <c>local</c>'s pipe and <c>azure</c>'s protected parameter. A launcher that would keep it (SSM Run Command's
+    /// parameters, kept in its history) answers false and refuses it, and <see cref="SetupActions"/> seals the connection
+    /// key instead.
+    /// </summary>
+    bool CarriesSecretInput => true;
+
     /// <summary>Runs the launcher with <paramref name="arguments"/>, <paramref name="standardInput"/> on its standard input.</summary>
     Task<LauncherResult> RunAsync(IReadOnlyList<string> arguments, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken);
 }

@@ -1,4 +1,8 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using Cogito.Supervisor.Sealing;
 
 namespace Cogito.Supervisor.Providers.Azure.Tests;
 
@@ -38,8 +42,16 @@ internal sealed class FakeVms
 
     public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    // Whether Setup knows install's --key-source (launcher contract 2.4); a Setup before it refuses it as an unknown option.
-    public bool KnowsKeySource { get; set; } = true;
+    // Whether Setup knows install-key (launcher contract 2.4, ADR-0056); a Setup before it refuses it as an unknown target.
+    public bool KnowsInstallKey { get; set; } = true;
+
+    // Each VM's install key, made by install-key and deleted when install ends, as Setup keeps it.
+    public Dictionary<string, ECDiffieHellman> InstallKeys { get; } = [];
+
+    // What each VM's install opened from --store-key-sealed, and from --key-sealed.
+    public Dictionary<string, string> StoreKeys { get; } = [];
+
+    public Dictionary<string, string> ConnectionKeys { get; } = [];
 
     // When set, status answers this on a VM from its second run there on.
     public RunResult? StatusAgain { get; set; }
@@ -86,14 +98,40 @@ internal sealed class FakeVms
                 : new RunResult(2, "error: unknown target 'machine-status'.", false);
         }
 
-        if (!this.KnowsKeySource && arguments.Contains("--key-source"))
-        {
-            return new RunResult(2, "error: unknown option '--key-source'.", false);
-        }
-
         var gateway = this.Gateway(run.Name);
         switch (arguments[0])
         {
+            case "install-key":
+                if (!this.KnowsInstallKey)
+                {
+                    return new RunResult(2, "error: unknown target 'install-key'. Usage: cogito-gateway-setup <target> [options]", false);
+                }
+
+                var pair = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+                this.InstallKeys[run.Name] = pair;
+                return new RunResult(0, $"Made an install key.\n{{\"public_key\":\"{Base64Url.EncodeToString(Hpke.PointOf(pair))}\"}}", false);
+            case "install" when arguments.Contains("--key-sealed") || arguments.Contains("--store-key-sealed"):
+                var harness = arguments[Array.IndexOf(arguments, "--harness") + 1];
+                if (!this.InstallKeys.Remove(run.Name, out var installKey))
+                {
+                    return new RunResult(2, "error: --store-key-sealed doesn't open: there is no install key.", false);
+                }
+
+                using (installKey)
+                {
+                    if (Opened(arguments, "--key-sealed", installKey, $"cogito-gateway:connection:{harness}") is { } connection)
+                    {
+                        this.ConnectionKeys[run.Name] = connection;
+                    }
+
+                    if (Opened(arguments, "--store-key-sealed", installKey, $"cogito-gateway:store:{harness}") is { } store)
+                    {
+                        this.StoreKeys[run.Name] = store;
+                    }
+                }
+
+                this.Gateways[run.Name] = new GatewayStatus(this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]), "systemd", true, true);
+                break;
             case "status":
                 lock (this.statuses)
                 {
@@ -122,6 +160,12 @@ internal sealed class FakeVms
 
         return new RunResult(0, "ok", false);
     }
+
+    // What the option's value opens to with the install key under info; none when the option isn't given.
+    private static string? Opened(string[] arguments, string option, ECDiffieHellman installKey, string info) =>
+        Array.IndexOf(arguments, option) is var at and >= 0
+            ? Encoding.UTF8.GetString(Hpke.Open(installKey, Encoding.UTF8.GetBytes(info), [], Base64Url.DecodeFromChars(arguments[at + 1])))
+            : null;
 
     private string VersionOf(string bundle) =>
         this.Versions.First(version => bundle.Contains(Assignments.Sha256(version, "linux-x64"), StringComparison.Ordinal)

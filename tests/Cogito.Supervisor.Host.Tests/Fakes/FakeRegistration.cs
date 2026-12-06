@@ -1,3 +1,4 @@
+using Cogito.Supervisor.Secrets;
 using Microsoft.Extensions.Configuration;
 
 namespace Cogito.Supervisor.Host.Tests.Fakes;
@@ -6,8 +7,10 @@ namespace Cogito.Supervisor.Host.Tests.Fakes;
 /// A provider from outside the host's assembly, plugged in through its registration alone (#3, R6): its switch
 /// <c>--fake-target</c> maps to <c>Fake:Target</c>, which it refuses to run without; it is not machine-bound unless told.
 /// </summary>
-internal sealed class FakeRegistration(bool machineBound = false) : ProviderRegistration
+internal sealed class FakeRegistration(bool machineBound = false, IReadOnlyList<SecretsStoreKind>? stores = null) : ProviderRegistration
 {
+    public override IReadOnlyList<SecretsStoreKind> Stores => stores ?? [];
+
     public const string TargetKey = "Fake:Target";
 
     public const string NoTarget = "The fake provider needs --fake-target <target>.";
@@ -47,8 +50,48 @@ internal sealed class FakeRegistration(bool machineBound = false) : ProviderRegi
     /// Runs the supervisor with a machine-bound fake provider and its target, for tests of the host rather than of the
     /// registration.
     /// </summary>
-    public static int Run(string[] args, TextWriter output) =>
-        SupervisorProgram.Run([.. args, "--fake-target", "anywhere"], new FakeRegistration(machineBound: true), output);
+    public static int Run(string[] args, TextWriter output, IReadOnlyList<SecretsStoreKind>? stores = null) =>
+        SupervisorProgram.Run([.. args, "--fake-target", "anywhere"], new FakeRegistration(machineBound: true, stores), output);
+}
+
+/// <summary>
+/// A vault store a variant gives the host (feature 0010 R18, ADR-0055): <c>fakevault</c> at <c>https://…</c>, its entries
+/// held in memory under <c>&lt;StoreName&gt;-&lt;entry&gt;</c>, shared by every store it opens, as a cloud's vault is.
+/// </summary>
+internal sealed class FakeVaultKind : SecretsStoreKind
+{
+    public Dictionary<string, string> Secrets { get; } = new(StringComparer.Ordinal);
+
+    public List<(Uri Uri, string StoreName)> Opened { get; } = [];
+
+    public override string Name => "fakevault";
+
+    public override string Address => "https://<vault>.example/";
+
+    public override void Validate(Uri uri)
+    {
+        if (uri.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new StoreKeyException($"--store-uri is not a fake vault's address: it must look like {this.Address}.");
+        }
+    }
+
+    public override ISecretsStore Open(Uri uri, string storeName)
+    {
+        this.Opened.Add((uri, storeName));
+        return new Store(this.Secrets, storeName + "-");
+    }
+
+    private sealed class Store(Dictionary<string, string> secrets, string prefix) : ISecretsStore
+    {
+        public IReadOnlyCollection<string> Names => [.. secrets.Keys.Where(name => name.StartsWith(prefix, StringComparison.Ordinal)).Select(name => name[prefix.Length..])];
+
+        public string? Get(string name) => secrets.GetValueOrDefault(prefix + name);
+
+        public void Set(string name, string value) => secrets[prefix + name] = value;
+
+        public bool Remove(string name) => secrets.Remove(prefix + name);
+    }
 }
 
 /// <summary>A provider whose every action does nothing, with one check, <c>fake</c>, that passes naming its target.</summary>

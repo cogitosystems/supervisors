@@ -13,8 +13,12 @@ public static class StoreKeyOptions
     /// <summary>The configuration value naming the source; <c>--key-source</c> on the command line.</summary>
     public const string KeySourceKey = "KeySource";
 
-    /// <summary>The configuration value naming the Key Vault secret; <c>--key-source-uri</c> on the command line.</summary>
-    public const string KeySourceUriKey = "KeySourceUri";
+    /// <summary>The key source a supervisor may no longer name: a Key Vault secret, removed with the host's cloud (ADR-0055).</summary>
+    public const string RemovedKeyVault = "keyvault";
+
+    /// <summary>What a supervisor naming <see cref="RemovedKeyVault"/> is told, as it stops (R20).</summary>
+    public const string KeyVaultRemoved =
+        "The key source keyvault is no longer supported (ADR-0055). Reinstall with --key-source cogito2 or systemd and a new connection key.";
 
     /// <summary>
     /// The configuration value saying how the installer sealed the source <c>systemd</c>'s credential, <c>hardware</c> or
@@ -32,14 +36,14 @@ public static class StoreKeyOptions
     public static IReadOnlyDictionary<string, string> SwitchMappings { get; } = new Dictionary<string, string>
     {
         ["--key-source"] = KeySourceKey,
-        ["--key-source-uri"] = KeySourceUriKey,
         ["--key-protection"] = KeyProtectionKey,
     };
 
     /// <summary>
     /// The key source <paramref name="configuration"/> names. <paramref name="extra"/> is asked first, so that a host
-    /// adds <c>keyvault</c> from <c>Cogito.Supervisor.Secrets.Azure</c> without this library referencing it; answering
-    /// <see langword="null"/> leaves the source to this library.
+    /// adds <c>cogito2</c> from <c>Cogito.Supervisor.Connection</c> without this library referencing it; answering
+    /// <see langword="null"/> leaves the source to this library. The source <c>keyvault</c>
+    /// is refused, saying it is no longer supported (ADR-0055).
     /// </summary>
     /// <exception cref="StoreKeyException">No source is named, or the one named is unknown or cannot be used here.</exception>
     public static IStoreKeySource Resolve(
@@ -74,6 +78,11 @@ public static class StoreKeyOptions
         if (string.IsNullOrEmpty(named))
         {
             throw new StoreKeyException($"No key source is named. Say where the secret store's key comes from with --key-source: {Names}.");
+        }
+
+        if (string.Equals(named, RemovedKeyVault, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new StoreKeyException(KeyVaultRemoved);
         }
 
         if (Parse(named) is not { } source)
@@ -169,7 +178,7 @@ public static class StoreKeyOptions
     {
         if (!isWindows || !OperatingSystem.IsWindows())
         {
-            throw new StoreKeyException("The key source dpapi is Windows only. On Linux use systemd; in a container use keyvault or configuration.");
+            throw new StoreKeyException("The key source dpapi is Windows only. On Linux use systemd; in a container use cogito2 or configuration.");
         }
 
         return new DpapiStoreKey();

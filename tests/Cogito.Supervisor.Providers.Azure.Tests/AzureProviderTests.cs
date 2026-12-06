@@ -70,7 +70,7 @@ public sealed class AzureProviderTests
         await Assert.That(made.UserData).Contains(Assignments.Sha256("1.2.0", "linux-x64"));
         await Assert.That(made.UserData).DoesNotContain(FakeWork.Key);
 
-        await Assert.That(work.Reports.Any(report => report.Phase == WorkPhases.Provisioning && report.Reference == $"{Vm} (westeurope, Standard_B2s)")).IsTrue();
+        await Assert.That(work.Reports.Any(report => report.Phase == WorkPhases.Provisioning && report.Reference == $"{Vm} (westeurope, Standard_B2s, TPM)")).IsTrue();
 
         // its agent and cloud-init first, then Setup's status, install, and status again for the report: install leaves it
         // started
@@ -86,7 +86,7 @@ public sealed class AzureProviderTests
         await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
         await Assert.That(work.Reports[^1].Message).IsEqualTo("The gateway is started at version 1.2.0.");
         await Assert.That(this.vms.Gateway(Vm)).IsEqualTo(new GatewayStatus("1.2.0", "cogito2", true, true));
-        await Assert.That(this.logger.Lines).Contains($"Information: Made {Vm} for harness {Assignments.Harness}: Standard_B2s in westeurope.");
+        await Assert.That(this.logger.Lines).Contains($"Information: Made {Vm} for harness {Assignments.Harness}: Standard_B2s in westeurope, with a vTPM.");
     }
 
     [Test]
@@ -464,74 +464,79 @@ public sealed class AzureProviderTests
             TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
-    // Feature 0031. Scenario: A harness whose owner chose its supervisor's vault is deployed with a key the supervisor made
+    // Feature 0010 R23. Scenario: An azure supervisor-custody deploy seals the key and grants nothing
     [Test]
-    public async Task ASupervisorHeldKeyIsMadeBeforeTheVmAndNamedToSetup()
+    public async Task ASupervisorHeldKeyIsMadeBeforeTheVmAndSealedToIt()
     {
         var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody));
 
         await this.Provider().DeployAsync(work, CancellationToken.None);
 
-        var secret = $"harness-{Assignments.Harness}";
         await Assert.That(this.keys.Ensured).IsEquivalentTo([HarnessKey.Made]);
         await Assert.That(this.cloud.Calls.IndexOf("Keys.EnsureAsync")).IsLessThan(this.cloud.Calls.IndexOf(nameof(IAzureCloud.CreateAsync)));
-        await Assert.That(this.cloud.Calls.IndexOf(nameof(IAzureCloud.GrantSecretAsync))).IsLessThan(this.cloud.Calls.IndexOf(nameof(IAzureCloud.RunAsync)));
-        await Assert.That(this.cloud.Grants[secret]).IsEquivalentTo([FakeAzureCloud.PrincipalOf(Vm)]);
-        await Assert.That(this.cloud.IdentitiesGiven).IsEmpty();
+        await Assert.That(this.cloud.Created.Single().TrustedLaunch).IsTrue();
+        await Assert.That(this.cloud.Grants).IsEmpty();
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAzureCloud.FindVaultAsync));
         await Assert.That(work.Reports.Any(report => report.Phase == WorkPhases.Provisioning
             && report.Message == $"Keeping harness {Assignments.Harness}'s store key in {FakeHarnessKeys.VaultName}.")).IsTrue();
 
-        // install names the key's source; the connection key is still on standard input
+        // install-key, then install with the connection key on standard input and the store key sealed to the VM
+        var launched = this.cloud.Runs.Where(run => run.Script == RunCommandLauncher.Script).Select(run => run.Parameters[RunCommandLauncher.ArgumentsParameter]).ToList();
+        await Assert.That(launched.IndexOf($"install-key --harness {Assignments.Harness}")).IsGreaterThanOrEqualTo(0);
         var install = this.cloud.Runs.Single(run => run.ProtectedParameters.Count > 0);
-        await Assert.That(install.Parameters[RunCommandLauncher.ArgumentsParameter])
-            .Contains($" --key-source keyvault --key-source-uri https://{FakeHarnessKeys.VaultName}.vault.azure.net/secrets/{secret}");
+        await Assert.That(install.Parameters[RunCommandLauncher.ArgumentsParameter]).Contains(" --key - --store-key-sealed ");
+        await Assert.That(install.ProtectedParameters[RunCommandLauncher.InputParameter]).DoesNotContain(this.keys.Values[Assignments.Harness]);
+        await Assert.That(this.vms.StoreKeys[Vm]).IsEqualTo(this.keys.Values[Assignments.Harness]);
+        await Assert.That(this.cloud.Runs.Any(run => run.Parameters.Values.Concat(run.ProtectedParameters.Values).Any(value => value.Contains(this.keys.Values[Assignments.Harness], StringComparison.Ordinal)))).IsFalse();
+        await Assert.That(this.vms.Gateway(Vm).KeySource).IsEqualTo("systemd");
         await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
     }
 
-    // Scenario: A Setup too old for a key its supervisor holds fails the work saying so
+    // Scenario: A Setup without install-key (feature 0010 R24)
     [Test]
     public async Task ASetupBeforeContract24FailsTheWorkSayingItIsTooOld()
     {
-        this.vms.KnowsKeySource = false;
+        this.vms.KnowsInstallKey = false;
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
             this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody)), CancellationToken.None));
 
-        await Assert.That(failed!.Message).Contains("A Setup before launcher contract 2.4 doesn't know --key-source keyvault");
+        await Assert.That(failed!.Message).Contains("predates launcher contract 2.4 and can't take a sealed key");
         await Assert.That(failed.Message).Contains("make a newer release current");
+        await Assert.That(this.vms.Gateway(Vm).Installed).IsNull();
+        await Assert.That(this.vms.Deleted).IsNotEmpty();
     }
 
     [Test]
-    public async Task ACogito2HeldKeyIsNeitherMadeNorNamed()
+    public async Task ACogito2HeldKeyIsNeitherMadeNorSealed()
     {
         await this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.Cogito2Custody)), CancellationToken.None);
 
-        await Assert.That(this.cloud.Calls.Any(call => call.StartsWith("Keys.", StringComparison.Ordinal)
-            || call is nameof(IAzureCloud.GrantSecretAsync) or nameof(IAzureCloud.FindVaultAsync) or nameof(IAzureCloud.EnsureIdentityAsync))).IsFalse();
-        await Assert.That(this.cloud.Runs.Any(run => run.Parameters.Values.Any(value => value.Contains("--key-source", StringComparison.Ordinal)))).IsFalse();
+        await Assert.That(this.cloud.Calls.Any(call => call.StartsWith("Keys.", StringComparison.Ordinal) || call is nameof(IAzureCloud.FindVaultAsync))).IsFalse();
+        await Assert.That(this.cloud.Runs.Any(run => run.Parameters.Values.Any(value => value.Contains("install-key", StringComparison.Ordinal) || value.Contains("sealed", StringComparison.Ordinal)))).IsFalse();
     }
 
-    // Scenario: A VM made before it had an identity is given one, and its harness's key kept
+    // Scenario: A VM #31 granted keeps its grant until removed, and its kept key is sealed to it
     [Test]
-    public async Task AFoundVmIsGivenAnIdentityAndAnotherPrincipalsGrantTaken()
+    public async Task AFoundVmIsSealedItsKeptKeyAndNoGrantChanges()
     {
         this.cloud.Add(Assignments.Harness);
         this.keys.Keys.Add(Assignments.Harness);
-        var stranger = Guid.NewGuid();
-        this.cloud.Grants[$"harness-{Assignments.Harness}"] = [stranger];
+        this.keys.Values[Assignments.Harness] = Convert.ToBase64String(new byte[32]);
+        var granted = FakeAzureCloud.PrincipalOf(Vm);
+        this.cloud.Grants[$"harness-{Assignments.Harness}"] = [granted];
 
         await this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody)), CancellationToken.None);
 
         await Assert.That(this.keys.Ensured).IsEquivalentTo([HarnessKey.Kept]);
         await Assert.That(this.cloud.Created).IsEmpty();
-        await Assert.That(this.cloud.IdentitiesGiven).IsEquivalentTo([Vm]);
-        await Assert.That(this.cloud.Grants[$"harness-{Assignments.Harness}"]).IsEquivalentTo([FakeAzureCloud.PrincipalOf(Vm)]);
-        await Assert.That(this.cloud.Taken).IsEquivalentTo([stranger]);
+        await Assert.That(this.cloud.Grants[$"harness-{Assignments.Harness}"]).IsEquivalentTo([granted]);
+        await Assert.That(this.vms.StoreKeys[Vm]).IsEqualTo(Convert.ToBase64String(new byte[32]));
     }
 
-    // Scenario: Deploying again changes nothing, and an upgrade names no key source
+    // Scenario: Deploying again changes nothing, and an upgrade reads and seals no key
     [Test]
-    public async Task AnUpdateOfASupervisorHeldHarnessKeepsItsKeyAndNamesNoSource()
+    public async Task AnUpdateOfASupervisorHeldHarnessKeepsItsKeyAndSealsNone()
     {
         var provider = this.Provider();
         await provider.DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody)), CancellationToken.None);
@@ -541,9 +546,10 @@ public sealed class AzureProviderTests
 
         await Assert.That(this.keys.Ensured).IsEquivalentTo([HarnessKey.Made, HarnessKey.Kept], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(this.cloud.Created.Count).IsEqualTo(1);
-        await Assert.That(this.cloud.VaultsFound).IsEquivalentTo([FakeHarnessKeys.VaultName]);
+        await Assert.That(this.keys.Read).IsEquivalentTo([Assignments.Harness]);
         var upgrade = this.cloud.Runs.Single(run => run.Parameters.GetValueOrDefault(RunCommandLauncher.ArgumentsParameter)?.StartsWith("upgrade ", StringComparison.Ordinal) == true);
-        await Assert.That(upgrade.Parameters[RunCommandLauncher.ArgumentsParameter]).DoesNotContain("--key-source");
+        await Assert.That(upgrade.Parameters[RunCommandLauncher.ArgumentsParameter]).DoesNotContain("sealed");
+        await Assert.That(this.cloud.Runs.Any(run => run.Parameters.GetValueOrDefault(RunCommandLauncher.ArgumentsParameter)?.StartsWith("install-key ", StringComparison.Ordinal) == true)).IsFalse();
         await Assert.That(this.vms.Gateway(Vm).Installed).IsEqualTo("1.3.0");
     }
 
@@ -572,25 +578,38 @@ public sealed class AzureProviderTests
     }
 
     [Test]
-    public async Task AVaultTheIdentityCannotFindFailsTheGrantNamingReader()
+    public async Task AVaultTheIdentityCannotFindFailsTheRemovalNamingReader()
     {
         this.cloud.VaultId = null;
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
-            this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody)), CancellationToken.None));
+            this.Provider().RemoveAsync(new FakeWork(Assignments.Of(WorkAssignment.Remove)), CancellationToken.None));
 
         await Assert.That(failed!.Message).Contains($"The vault {FakeHarnessKeys.VaultName} is not one of subscription");
         await Assert.That(failed.Message).Contains("Reader");
-        await Assert.That(this.cloud.Runs.Any(run => run.Script == RunCommandLauncher.Script)).IsFalse();
     }
 
-    // Scenario: Removing a harness deletes its key and its grants, whatever its custody and keep_data
+    // Scenario: An azure size without Trusted Launch is a weak host (feature 0010 R23)
+    [Test]
+    public async Task ASizeWithoutTrustedLaunchIsMadeWithoutAndItsReferenceSaysNoTpm()
+    {
+        this.cloud.NoTrustedLaunch.Add("Standard_B2s");
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy));
+
+        await this.Provider().DeployAsync(work, CancellationToken.None);
+
+        await Assert.That(this.cloud.Created.Single().TrustedLaunch).IsFalse();
+        await Assert.That(work.Reports.First(report => report.Reference is not null).Reference).EndsWith(", no TPM)");
+        await Assert.That(this.logger.Lines.Any(line => line.StartsWith("Warning: ", StringComparison.Ordinal) && line.Contains("weak host", StringComparison.Ordinal))).IsTrue();
+    }
+
+    // Scenario: Removing a VM that #31 granted takes the grant (feature 0010 R23), whatever its custody and keep_data
     [Test]
     [Arguments(true)]
     [Arguments(false)]
     public async Task RemovingAHarnessDeletesItsKeyAndItsGrants(bool keepData)
     {
-        this.cloud.Add(Assignments.Harness, principal: FakeAzureCloud.PrincipalOf(Vm));
+        this.cloud.Add(Assignments.Harness);
         this.keys.Keys.Add(Assignments.Harness);
         this.cloud.Grants[$"harness-{Assignments.Harness}"] = [FakeAzureCloud.PrincipalOf(Vm)];
         var work = new FakeWork(Assignments.Of(WorkAssignment.Remove, keepData: keepData));

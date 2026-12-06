@@ -88,5 +88,5 @@ public sealed class VmBundlesTests
         await Assert.That(VmBundles.Script).DoesNotContain("\r");
     }
 
-    private VmBundles Bundles(string rid) => new(this.cloud, Assignments.Vm, rid, this.logger);
+    private VmBundles Bundles(string rid) => new(new AzureScripts(this.cloud, Assignments.Vm), rid, this.logger);
 }

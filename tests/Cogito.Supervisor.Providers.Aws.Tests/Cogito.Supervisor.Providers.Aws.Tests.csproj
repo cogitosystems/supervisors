@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cogito.Supervisor.Providers.Aws.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Configuration" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="TUnit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Cogito.Supervisor.Providers.Aws/Cogito.Supervisor.Providers.Aws.csproj" />
+  </ItemGroup>
+
+  <!-- The template, whose policy must allow every action aws-permissions checks (R22, ADR-0050). -->
+  <ItemGroup>
+    <None Include="../../deploy/aws/supervisor.yaml" LinkBase="deploy/aws" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Cogito.Supervisor.Connection" />
+    <Using Include="Cogito.Supervisor.Providers" />
+    <Using Include="Cogito.Supervisor.Providers.Setup" />
+  </ItemGroup>
+
+</Project>

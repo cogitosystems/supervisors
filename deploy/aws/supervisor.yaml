@@ -1,0 +1,546 @@
+# One aws supervisor (feature 0010 R22, ADR-0052), deployed as a stack of its own:
+#
+#   aws ssm put-parameter --name /<group>/settings --type String --value file://deploy/aws/appsettings.json
+#   aws cloudformation deploy --stack-name <name> --template-file deploy/aws/supervisor.yaml \
+#     --capabilities CAPABILITY_NAMED_IAM --parameter-overrides Group=<group> Version=<version> \
+#     ConnectionKey=<connection key> SettingsParameter=/<group>/settings
+#
+# It makes the supervisor's task role, whose policy lets it act only on what carries the group's tag (ADR-0050); the
+# group's harness instance role and profile, which Systems Manager alone uses (ADR-0056); a small VPC for the task; a
+# log group; and an ECS cluster with a service of exactly one Fargate task, whose store is Secrets Manager in the
+# stack's region (ADR-0053). Its settings are the SSM parameter, written to /settings/appsettings.json by the task's
+# first container (ADR-0052); its log is its console, in CloudWatch Logs (ADR-0037). README.md says what to do before
+# and after.
+
+AWSTemplateFormatVersion: "2010-09-09"
+Description: An aws Cogito supervisor on ECS Fargate, acting only on what carries its group's tag (feature 0010, ADR-0050, ADR-0052).
+
+Parameters:
+  Group:
+    Type: String
+    Description: The group (Aws:Group in the settings). Everything the supervisor makes is tagged cogito-group=<Group>, and its role may act on nothing else. The supervisors of one environment share it.
+    AllowedPattern: "^[a-z0-9-]{1,32}$"
+    ConstraintDescription: 1 to 32 lower-case letters, digits and hyphens.
+  Version:
+    Type: String
+    Description: The supervisor's version, the tag of the image to run.
+    MinLength: 1
+  ConnectionKey:
+    Type: String
+    Description: The connection key the web app showed when the supervisor was added. Read only while the store holds no connection (ADR-0023).
+    NoEcho: true
+    MinLength: 1
+  SettingsParameter:
+    Type: String
+    Description: The name of the SSM parameter (String) holding the supervisor's appsettings.json, as /<group>/settings.
+    MinLength: 1
+  StoreName:
+    Type: String
+    Description: What the supervisor's secrets in Secrets Manager begin with, <StoreName>-, unique among the account's supervisors in this region. Empty, the stack's name, which must then be a store name.
+    Default: ""
+    AllowedPattern: "^$|^[a-z0-9]+(-[a-z0-9]+)*$"
+    MaxLength: 24
+    ConstraintDescription: 1 to 24 lower-case letters, digits and single hyphens, and not harness.
+  Image:
+    Type: String
+    Description: The image to run, without its tag; a fork publishes its own (ADR-0025).
+    Default: ghcr.io/cogitosystems/supervisor-aws
+  MakesHarnessRole:
+    Type: String
+    Description: Whether this stack makes the group's harness role and instance profile, cogito-<Group>-harness. The group's first supervisor in the account does; every other gives false, and is deleted before it.
+    Default: "true"
+    AllowedValues: ["true", "false"]
+
+Conditions:
+  StoreNamed: !Not [!Equals [!Ref StoreName, ""]]
+  MakesHarnessRole: !Equals [!Ref MakesHarnessRole, "true"]
+  # an SSM parameter's ARN is parameter/<name> without the name's leading slash, if it has one
+  SettingsSlashed: !Equals [!Select [0, !Split ["/", !Ref SettingsParameter]], ""]
+
+Resources:
+  # Its network: one public subnet, whose task has a public address and admits nothing (ADR-0052). The harnesses' own
+  # networks are the supervisor's to make, one per region (ADR-0051).
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - { Key: Name, Value: !Sub "cogito-${AWS::StackName}" }
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - { Key: Name, Value: !Sub "cogito-${AWS::StackName}" }
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.0.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags:
+        - { Key: Name, Value: !Sub "cogito-${AWS::StackName}" }
+
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: !Sub "cogito-${AWS::StackName}" }
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref Subnet
+      RouteTableId: !Ref RouteTable
+
+  # no inbound rule: it only calls out, to AWS and to the platform
+  TaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: The Cogito supervisor task, no inbound rule (ADR-0052)
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: 0.0.0.0/0, Description: To AWS and the platform }
+      Tags:
+        - { Key: Name, Value: !Sub "cogito-${AWS::StackName}" }
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/cogito/supervisor/${AWS::StackName}"
+      RetentionInDays: 30
+
+  # What ECS itself needs to start the task: the images, its log and its settings.
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { "aws:SourceAccount": !Ref AWS::AccountId }
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+      Policies:
+        - PolicyName: settings
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ssm:GetParameters
+                Resource: !If
+                  - SettingsSlashed
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SettingsParameter}"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${SettingsParameter}"
+
+  # The supervisor's identity in AWS: the SDK's default credentials in the task. No path: aws-permissions simulates the
+  # role its session is (SdkAwsCloud.RoleOf).
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { "aws:SourceAccount": !Ref AWS::AccountId }
+
+  # ADR-0050: everything the supervisor makes is tagged with the group as it is made, and it acts only on what carries
+  # the tag. AwsPreflight.Actions lists every action here, and aws-permissions simulates them in the group's context.
+  # Kept apart from the role so that it can name the role itself.
+  TaskPolicy:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref TaskRole
+      PolicyName: cogito-supervisor
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # R5: an instance, its volume and its interface, tagged with the group by the request that runs them
+          - Sid: RunTaggedInstances
+            Effect: Allow
+            Action: ec2:RunInstances
+            Resource:
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:instance/*"
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:volume/*"
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:network-interface/*"
+            Condition:
+              StringEquals: { "aws:RequestTag/cogito-group": !Ref Group }
+          # ... in the group's subnet and security group
+          - Sid: RunInGroupsNetwork
+            Effect: Allow
+            Action: ec2:RunInstances
+            Resource:
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:subnet/*"
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/*"
+            Condition:
+              StringEquals: { "ec2:ResourceTag/cogito-group": !Ref Group }
+          # ... from Debian's AMI or the group's (R25)
+          - Sid: RunFromImages
+            Effect: Allow
+            Action: ec2:RunInstances
+            Resource: !Sub "arn:${AWS::Partition}:ec2:*::image/*"
+          # tags only as something is made: never on what is already there
+          - Sid: TagOnCreate
+            Effect: Allow
+            Action: ec2:CreateTags
+            Resource: "*"
+            Condition:
+              StringEquals:
+                ec2:CreateAction:
+                  - RunInstances
+                  - CreateVpc
+                  - CreateSubnet
+                  - CreateInternetGateway
+                  - CreateRouteTable
+                  - CreateSecurityGroup
+                  - CopyImage
+                  - RegisterImage
+          # R11 to R16: the group's instances alone
+          - Sid: PowerGroupsInstances
+            Effect: Allow
+            Action:
+              - ec2:StartInstances
+              - ec2:StopInstances
+              - ec2:RebootInstances
+              - ec2:TerminateInstances
+            Resource: !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:instance/*"
+            Condition:
+              StringEquals: { "ec2:ResourceTag/cogito-group": !Ref Group }
+          # R6: a region's network, tagged with the group as it is made (ADR-0051)
+          - Sid: MakeNetwork
+            Effect: Allow
+            Action:
+              - ec2:CreateVpc
+              - ec2:CreateSubnet
+              - ec2:CreateInternetGateway
+              - ec2:CreateRouteTable
+              - ec2:CreateSecurityGroup
+            Resource:
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:vpc/*"
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:subnet/*"
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:internet-gateway/*"
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:route-table/*"
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/*"
+            Condition:
+              StringEquals: { "aws:RequestTag/cogito-group": !Ref Group }
+          # ... in the group's VPC alone, and put together from the group's parts alone
+          - Sid: CompleteGroupsNetwork
+            Effect: Allow
+            Action:
+              - ec2:CreateSubnet
+              - ec2:CreateRouteTable
+              - ec2:CreateSecurityGroup
+              - ec2:AttachInternetGateway
+              - ec2:CreateRoute
+              - ec2:AssociateRouteTable
+              - ec2:ModifySubnetAttribute
+            Resource:
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:vpc/*"
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:subnet/*"
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:internet-gateway/*"
+              - !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:route-table/*"
+            Condition:
+              StringEquals: { "ec2:ResourceTag/cogito-group": !Ref Group }
+          # R25: the group's NitroTPM image, copied from Debian's and registered, tagged with the group as each is made
+          - Sid: MakeImages
+            Effect: Allow
+            Action:
+              - ec2:CopyImage
+              - ec2:RegisterImage
+            Resource:
+              - !Sub "arn:${AWS::Partition}:ec2:*::image/*"
+              - !Sub "arn:${AWS::Partition}:ec2:*::snapshot/*"
+            Condition:
+              StringEquals: { "aws:RequestTag/cogito-group": !Ref Group }
+          # ... registered from the copy's snapshot, which carries the group's tag
+          - Sid: RegisterFromGroupsSnapshot
+            Effect: Allow
+            Action: ec2:RegisterImage
+            Resource: !Sub "arn:${AWS::Partition}:ec2:*::snapshot/*"
+            Condition:
+              StringEquals: { "ec2:ResourceTag/cogito-group": !Ref Group }
+          # ... and removed once no instance uses it
+          - Sid: RemoveGroupsImages
+            Effect: Allow
+            Action:
+              - ec2:DeregisterImage
+              - ec2:DeleteSnapshot
+            Resource:
+              - !Sub "arn:${AWS::Partition}:ec2:*::image/*"
+              - !Sub "arn:${AWS::Partition}:ec2:*::snapshot/*"
+            Condition:
+              StringEquals: { "ec2:ResourceTag/cogito-group": !Ref Group }
+          # R7: Setup run on the group's instances alone, by the one document
+          - Sid: CommandGroupsInstances
+            Effect: Allow
+            Action: ssm:SendCommand
+            Resource: !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:instance/*"
+            Condition:
+              StringEquals: { "ssm:resourceTag/cogito-group": !Ref Group }
+          - Sid: CommandByRunShellScript
+            Effect: Allow
+            Action: ssm:SendCommand
+            Resource: !Sub "arn:${AWS::Partition}:ssm:*::document/AWS-RunShellScript"
+          # what IAM can't scope by tag, read-only
+          - Sid: Read
+            Effect: Allow
+            Action:
+              - ec2:Describe*
+              - ssm:GetCommandInvocation
+              - ssm:DescribeInstanceInformation
+            Resource: "*"
+          - Sid: ReadDebiansImage
+            Effect: Allow
+            Action: ssm:GetParameter
+            Resource: !Sub "arn:${AWS::Partition}:ssm:*::parameter/aws/service/debian/*"
+          # R19 and R14: its store, and its harnesses' keys, in this region (ADR-0053, ADR-0046)
+          - Sid: KeepStoreAndKeys
+            Effect: Allow
+            Action:
+              - secretsmanager:CreateSecret
+              - secretsmanager:GetSecretValue
+              - secretsmanager:PutSecretValue
+              - secretsmanager:DescribeSecret
+              - secretsmanager:TagResource
+              - secretsmanager:DeleteSecret
+              - secretsmanager:RestoreSecret
+            Resource:
+              - !Sub
+                - "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Name}-*"
+                - Name: !If [StoreNamed, !Ref StoreName, !Ref AWS::StackName]
+              - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:harness-*"
+          - Sid: ListStore
+            Effect: Allow
+            Action: secretsmanager:ListSecrets
+            Resource: "*"
+          # its harnesses' instances run as the group's harness role, and nothing else
+          - Sid: PassHarnessRole
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cogito-${Group}-harness"
+            Condition:
+              StringEquals: { "iam:PassedToService": ec2.amazonaws.com }
+          # R17: aws-permissions, of itself alone
+          - Sid: CheckOwnPermissions
+            Effect: Allow
+            Action: iam:SimulatePrincipalPolicy
+            Resource: !GetAtt TaskRole.Arn
+
+  # The group's harnesses' role (ADR-0056): Systems Manager's, and nothing on any secret. IAM is the account's, so one
+  # stack of the group makes it (MakesHarnessRole).
+  HarnessRole:
+    Type: AWS::IAM::Role
+    Condition: MakesHarnessRole
+    Properties:
+      RoleName: !Sub "cogito-${Group}-harness"
+      Description: !Sub "Cogito group ${Group}'s harness instances: the SSM Agent alone (ADR-0056)"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+      Tags:
+        - { Key: cogito-group, Value: !Ref Group }
+
+  HarnessProfile:
+    Type: AWS::IAM::InstanceProfile
+    Condition: MakesHarnessRole
+    Properties:
+      InstanceProfileName: !Sub "cogito-${Group}-harness"
+      Roles:
+        - !Ref HarnessRole
+
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterSettings:
+        - { Name: containerInsights, Value: disabled }
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "cogito-${AWS::StackName}"
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      RuntimePlatform:
+        CpuArchitecture: ARM64
+        OperatingSystemFamily: LINUX
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      Volumes:
+        - Name: settings
+      ContainerDefinitions:
+        # writes the settings parameter where the image reads its settings file (ADR-0033), then exits
+        - Name: settings
+          Image: public.ecr.aws/docker/library/busybox:stable
+          Essential: false
+          EntryPoint: [sh, -c]
+          Command: ['printf "%s" "$SETTINGS" > /settings/appsettings.json']
+          Secrets:
+            - Name: SETTINGS
+              ValueFrom: !If
+                - SettingsSlashed
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SettingsParameter}"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${SettingsParameter}"
+          MountPoints:
+            - { SourceVolume: settings, ContainerPath: /settings }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: settings
+        - Name: supervisor
+          Image: !Sub "${Image}:${Version}"
+          Essential: true
+          DependsOn:
+            - { ContainerName: settings, Condition: SUCCESS }
+          Environment:
+            - { Name: Store, Value: secretsmanager }
+            - { Name: StoreUri, Value: !Sub "https://secretsmanager.${AWS::Region}.amazonaws.com/" }
+            # its secrets begin <StoreName>- (ADR-0053)
+            - { Name: StoreName, Value: !If [StoreNamed, !Ref StoreName, !Ref AWS::StackName] }
+            - { Name: AWS_REGION, Value: !Ref AWS::Region }
+            # Not a secret: a connection key enrols once, and is spent once the supervisor has connected (ADR-0023).
+            - { Name: Connection__InitialKey, Value: !Ref ConnectionKey }
+          MountPoints:
+            - { SourceVolume: settings, ContainerPath: /settings, ReadOnly: true }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: supervisor
+
+  # The supervisor's checks (R17), run as its task role by `aws ecs run-task` (README.md): the image has no shell to
+  # exec into, and ECS overrides a command but not an entry point. check changes nothing and never enrols, so it may run
+  # beside the service's task.
+  CheckTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "cogito-${AWS::StackName}-check"
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      RuntimePlatform:
+        CpuArchitecture: ARM64
+        OperatingSystemFamily: LINUX
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      Volumes:
+        - Name: settings
+      ContainerDefinitions:
+        - Name: settings
+          Image: public.ecr.aws/docker/library/busybox:stable
+          Essential: false
+          EntryPoint: [sh, -c]
+          Command: ['printf "%s" "$SETTINGS" > /settings/appsettings.json']
+          Secrets:
+            - Name: SETTINGS
+              ValueFrom: !If
+                - SettingsSlashed
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SettingsParameter}"
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${SettingsParameter}"
+          MountPoints:
+            - { SourceVolume: settings, ContainerPath: /settings }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: check-settings
+        - Name: check
+          Image: !Sub "${Image}:${Version}"
+          Essential: true
+          EntryPoint: [/app/cogito-supervisor, check, --data, /data]
+          DependsOn:
+            - { ContainerName: settings, Condition: SUCCESS }
+          Environment:
+            - { Name: Store, Value: secretsmanager }
+            - { Name: StoreUri, Value: !Sub "https://secretsmanager.${AWS::Region}.amazonaws.com/" }
+            - { Name: StoreName, Value: !If [StoreNamed, !Ref StoreName, !Ref AWS::StackName] }
+            - { Name: AWS_REGION, Value: !Ref AWS::Region }
+          MountPoints:
+            - { SourceVolume: settings, ContainerPath: /settings, ReadOnly: true }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: check
+
+  # exactly one: a second would be the same supervisor twice, so the old task stops before the new one starts
+  Service:
+    Type: AWS::ECS::Service
+    DependsOn:
+      - TaskPolicy
+      - DefaultRoute
+      - SubnetRoutes
+    Properties:
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref TaskDefinition
+      LaunchType: FARGATE
+      DesiredCount: 1
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 0
+        MaximumPercent: 100
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: [!Ref Subnet]
+          SecurityGroups: [!Ref TaskSecurityGroup]
+
+Outputs:
+  Role:
+    Description: The supervisor's task role, which aws-permissions checks; run check as it.
+    Value: !GetAtt TaskRole.Arn
+  Cluster:
+    Description: The cluster.
+    Value: !Ref Cluster
+  Service:
+    Description: The service of one task.
+    Value: !GetAtt Service.Name
+  LogGroup:
+    Description: Its log.
+    Value: !Ref LogGroup
+  CheckTask:
+    Description: The task definition that runs its checks (README.md).
+    Value: !Ref CheckTaskDefinition
+  Network:
+    Description: The task's network, which aws ecs run-task needs for the checks.
+    Value: !Sub "awsvpcConfiguration={subnets=[${Subnet}],securityGroups=[${TaskSecurityGroup}],assignPublicIp=ENABLED}"
+  Store:
+    Description: Where its store is, and what its secrets begin with.
+    Value: !Sub
+      - "https://secretsmanager.${AWS::Region}.amazonaws.com/ ${Name}-"
+      - Name: !If [StoreNamed, !Ref StoreName, !Ref AWS::StackName]

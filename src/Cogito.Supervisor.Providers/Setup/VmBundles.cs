@@ -2,13 +2,14 @@ using System.Text.RegularExpressions;
 using Cogito.Supervisor.Connection;
 using Microsoft.Extensions.Logging;
 
-namespace Cogito.Supervisor.Providers.Azure;
+namespace Cogito.Supervisor.Providers.Setup;
 
-// The assignment's bundle for a harness's VM (R9, ADR-0030): of its release's bundles, the one for the VM's runtime
-// identifier, fetched by the VM itself through a fixed run command into /var/lib/cogito/bundles/<sha256>.tar.gz, its
+// The assignment's bundle for a harness's machine in a cloud (feature 0009 R9, ADR-0030; feature 0010 R11, ADR-0048): of
+// its release's bundles, the one for the machine's runtime identifier, fetched by the machine itself through a fixed
+// script run by the cloud's command channel (IMachineScripts) into /var/lib/cogito/bundles/<sha256>.tar.gz, its
 // SHA-256 checked, one already there and whole used as it is; deleted once Setup has installed from it. The supervisor
 // never holds the bundle: Setup checks its signature before anything in it runs (cogito2 ADR-0282).
-internal sealed partial class VmBundles(IAzureCloud cloud, string vm, string rid, ILogger logger) : IBundleSource
+public sealed partial class VmBundles(IMachineScripts scripts, string rid, ILogger logger) : IBundleSource
 {
     public const string Folder = "/var/lib/cogito/bundles";
 
@@ -65,11 +66,10 @@ internal sealed partial class VmBundles(IAzureCloud cloud, string vm, string rid
     public async Task<Bundle> GetAsync(IWorkReporter work, string version, CancellationToken cancellationToken)
     {
         var bundle = Choose(work, version, rid);
-        var result = await cloud.RunAsync(
-            vm,
+        var vm = scripts.Machine;
+        var result = await scripts.RunAsync(
             Script,
             new Dictionary<string, string> { [ActionParameter] = "fetch", [Sha256Parameter] = bundle.Sha256, [AddressParameter] = bundle.Address },
-            new Dictionary<string, string>(),
             SetupActions.ChangeTimeout,
             cancellationToken);
 
@@ -101,13 +101,12 @@ internal sealed partial class VmBundles(IAzureCloud cloud, string vm, string rid
             return;
         }
 
+        var vm = scripts.Machine;
         try
         {
-            var result = await cloud.RunAsync(
-                vm,
+            var result = await scripts.RunAsync(
                 Script,
                 new Dictionary<string, string> { [ActionParameter] = "delete", [Sha256Parameter] = sha256 },
-                new Dictionary<string, string>(),
                 SetupActions.ReadTimeout,
                 cancellationToken);
             if (result.ExitCode != 0 || result.TimedOut)

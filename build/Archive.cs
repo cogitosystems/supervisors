@@ -73,6 +73,7 @@ internal static class Archive
 
         var project = Path.Join(root, variant.Project, Path.GetFileName(variant.Project) + ".csproj");
         await SimpleExec.Command.RunAsync("dotnet", ["publish", project, "-c", "Release", "-r", rid, "-o", output]);
+        CloudSdks.Check(root, variant);
         return output;
     }
 

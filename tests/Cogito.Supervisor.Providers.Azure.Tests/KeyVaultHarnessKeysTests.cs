@@ -17,11 +17,11 @@ public sealed class KeyVaultHarnessKeysTests
     private static readonly Uri Vault = new("https://cogito-vault.vault.azure.net/");
 
     [Test]
-    public async Task ItsAddressIsTheVaultsSecretOfTheHarness()
+    public async Task ItsSecretIsNamedForTheHarnessInTheVault()
     {
         IHarnessKeys keys = new KeyVaultHarnessKeys(Vault, new FakeVault());
 
-        await Assert.That(keys.UriOf(Harness).AbsoluteUri).IsEqualTo($"https://cogito-vault.vault.azure.net/secrets/{Secret}");
+        await Assert.That(IHarnessKeys.NameOf(Harness)).IsEqualTo(Secret);
         await Assert.That(keys.VaultName).IsEqualTo("cogito-vault");
     }
 
@@ -63,6 +63,19 @@ public sealed class KeyVaultHarnessKeysTests
         await Assert.That(vault.Secrets[Secret].Value).IsEqualTo("the harness's key");
         await Assert.That(vault.Sets).IsEqualTo(0);
         await Assert.That(vault.ValuesRead).IsEqualTo(0);
+    }
+
+    // Feature 0010 R23: the key is read at an install, to be sealed to the harness's VM
+    [Test]
+    public async Task AKeyIsReadForAnInstall()
+    {
+        var vault = new FakeVault();
+        vault.Secrets[Secret] = new KeyVaultSecret(Secret, "the harness's key");
+
+        var read = await new KeyVaultHarnessKeys(Vault, vault).ReadAsync(Harness, CancellationToken.None);
+
+        await Assert.That(read).IsEqualTo("the harness's key");
+        await Assert.That(vault.ValuesRead).IsEqualTo(1);
     }
 
     [Test]

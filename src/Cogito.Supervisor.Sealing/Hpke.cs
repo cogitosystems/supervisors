@@ -62,6 +62,13 @@ public static class Hpke
         return Open(recipient, info, aad, sealedValue, Aes256Gcm);
     }
 
+    /// <summary>
+    /// Whether <paramref name="point"/> is an uncompressed P-256 point on the curve: a key
+    /// <see cref="Seal(ReadOnlySpan{byte}, ReadOnlySpan{byte}, ReadOnlySpan{byte}, ReadOnlySpan{byte})"/> seals to.
+    /// </summary>
+    public static bool IsPoint(ReadOnlySpan<byte> point) =>
+        point.Length == PointSize && point[0] == 0x04 && IsOnCurve(point.Slice(1, 32), point.Slice(33, 32));
+
     /// <summary>The uncompressed point of <paramref name="key"/>'s public half: what a recipient gives a sender.</summary>
     public static byte[] PointOf(ECDiffieHellman key)
     {
