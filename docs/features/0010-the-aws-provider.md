@@ -1341,6 +1341,7 @@ cloud. Each step leaves `./build.sh default` green and is committed (`#10 …`).
 | Make `ghcr.io/cogitosystems/supervisor-aws` public after its first push | Owner | To do (first tag after session 2) |
 | Open the provisional issue for an operator-given subnet (ADR-0051), and add it to the epic | Refinement | Done: #34 |
 | Release notes: `KeySource=keyvault` removed (ADR-0055); `vault.bicep`'s role dropped (R23) | Implementer | Session 1 |
+| Carry AWS's next SSM Agent signing key in `AwsCloudInit` before the current one expires on 2027-11-25 | Owner | To do (before 2027-11) |
 
 ## Open Questions
 
@@ -1349,7 +1350,8 @@ None blocking. Procedures A and B must confirm:
 - **AWS** (`SdkAwsCloud` and the policy): Debian's SSM parameter names; `ssm:resourceTag` on `SendCommand`; that tags
   on create need no `CreateTags` beyond `ec2:CreateAction`; the conditions `CopyImage` and `RegisterImage` accept; that
   a copied Debian AMI's snapshot registers with UEFI and NitroTPM and boots; which current types (`t4g` and `t3`
-  included) report NitroTPM `2.0`; and the fingerprint of AWS's signing key for the SSM Agent.
+  included) report NitroTPM `2.0`; and that the SSM Agent's package installs on Debian 13 once `gpgv` has checked it
+  (the key's fingerprint is checked: Implementation Notes, session 2).
 - **Azure:** Debian's `debian-13` Gen2 image names for x64 and Arm64, and that it boots under Trusted Launch with Secure
   Boot.
 
@@ -1398,7 +1400,13 @@ Not blocking:
 ## Implementation Notes
 
 **Session 1: done (2026-12-06).** R18, R20, R21 (its tests), R23 and R24 are implemented and tested, and the whole
-suite passes. Sessions 2 and 3 remain. The spec stays Ready until Procedures A and B are recorded.
+suite passes.
+
+**Session 2: done (2026-12-06).** R1 to R17, R19 and R25 are implemented and tested against fakes (`FakeAwsCloud`, and
+`FakeInstances`, a fake Setup that makes real P-256 install keys), and the whole suite passes. `SdkAwsCloud` is built and
+has never run. All three variants archive, and `supervisor-aws`'s image builds and refuses bad settings as R2 and R19
+say. `smoke` wasn't run (it needs Linux; the image was run by hand in its place). Session 3 remains: `deploy/aws/` (R22,
+whose policy `AwsPreflight.Actions` lists), and Procedures A and B. The spec stays Ready until they are recorded.
 
 Where session 1 departs from *Design*:
 
@@ -1424,6 +1432,52 @@ Where session 1 departs from *Design*:
   install keys and opens the values sealed to them: `Providers.Tests`' `FakeLauncher` and `Providers.Azure.Tests`'
   `FakeVms`. An end-to-end proof waits for a real Setup at `2.4` (Procedure B).
 
+Where session 2 departs from *Design*:
+
+- `IAwsCloud`, as built: `FindAsync` answers the instance tagged as the group's and the harness's, else one named for
+  the harness however tagged, for the provider to refuse. `InstanceRequest` carries the `HarnessNetwork`, which says
+  whether anything was made; `HarnessInstance` has no ARN. `AgentOnlineAsync` takes a `since`, so that a reboot waits
+  for a ping after it. Secrets are `CreateSecretAsync` (not `Put`) and `DeleteSecretAsync`, always with 30 days'
+  recovery, `false` for a secret missing or already scheduled.
+- Images: `RegisterTpmImageAsync` is three calls. `CopyImageAsync` makes `<name>-copy`, and `RegisterTpmImageAsync`
+  registers from its root snapshot; then `DeregisterImageAsync(copy, deleteSnapshot: false)`. A copy left by an earlier
+  attempt is found and carried on from, and one 20-minute limit covers the copy and the image. `ImageInUseAsync` is
+  new. Clean-up deletes a snapshot only when no image kept has it, since a copy and its image share one. It runs only
+  where a group image is used: Debian's AMI with `TpmSupport` needs none.
+- R8's check is `gpgv --keyring`, not `gpg`: `gpgv` comes with apt on every Debian image, and needs no key import.
+  `AwsCloudInit` carries AWS's key unarmored, in base64, and `base64 -d` writes it as the keyring. The key was taken
+  from AWS's page *Verifying the signature of SSM Agent* on 2026-12-06. Its fingerprint, `1C5B 395C BE5E 74E2 F1CA 2159
+  2784 DBF3 88D1 9D46`, matches that page, and a test pins it. `gpgv` verified the current `debian_arm64` package
+  against it, and refused a tampered copy. **The key expires 2027-11-25**: AWS publishes the next one before then, and
+  `AwsCloudInit` must carry it (Non-Development Tasks).
+- The launcher sends `exec /usr/local/sbin/cogito-gateway-setup <arguments> < /dev/null`. A script's environment is
+  sent as `export NAME='value'` lines before the script (`AwsScripts`). R9 runs `cloud-init status --wait --long`, as
+  `azure` does.
+- An action whose assignment names no environment, and any machine work, looks for the instance in every region of the
+  catalogue.
+- `aws-sizes` passes when a type lacks NitroTPM, and names it as a weak host in its message: a `Passed`, not a
+  `Warning`.
+- `aws-permissions` simulates the role the task's session is (`SdkAwsCloud.RoleOf`, which assumes a role with no path,
+  as the template's will be). It passes the context the policy's conditions read: the group as `aws:RequestTag`,
+  `ec2:ResourceTag` and `ssm:resourceTag`, `ec2:CreateAction=RunInstances`, `iam:PassedToService=ec2.amazonaws.com`.
+- The build's check that no variant carries another cloud's SDK is `build/CloudSdks.cs`. Run by `Archive.PublishAsync`
+  after each publish, it reads the variant's `obj/project.assets.json`: `Azure.*` packages only in `azure`, `AWSSDK.*`
+  only in `aws`.
+- With no credentials, the store's refusal carries the SDK's own message, which lists every credential source it tried:
+  long, but it says what was looked for.
+
+**What Procedure A must check in `SdkAwsCloud`**, beside the Open Questions:
+
+- `SendCommand` with `commands` as one element per line (heredocs included), `executionTimeout` in seconds, and a
+  delivery `TimeoutSeconds` of 120. An invocation's `ResponseCode` is Setup's exit code. A delivery failure (no
+  `ResponseCode`) fails the action, quoting SSM's `StatusDetails`.
+- `RunInstances` with `IamInstanceProfile` by name, IMDSv2 required with one hop, a public address on the interface, and
+  the root device name read from the image. Its tags on create need nothing beyond the `ec2:CreateAction` condition.
+- `CopyImage` with `TagSpecifications` on the image and its snapshot, and `RegisterImage` from the copy's snapshot with
+  `BootMode=uefi`, `TpmSupport=v2.0` and `ImdsSupport=v2.0`. `InvalidAMIName.Duplicate` is the code a taken name gives.
+- `DescribeInstanceInformation`'s `LastPingDateTime` after a reboot is later than the reboot.
+- The simulation's context keys satisfy the template's conditions, so that `aws-permissions` passes a correct role.
+
 **For the release notes** (the releases repository writes them):
 
 - *Breaking:* the key source `keyvault` is removed (ADR-0055). A supervisor started with `--key-source keyvault` stops
@@ -1433,6 +1487,8 @@ Where session 1 departs from *Design*:
   vault deployed before keeps that assignment until it is removed (`deploy/azure/README.md` says how).
 - `azure` makes new VMs Debian 13 with Trusted Launch, with no identity, and seals a held key to the VM. Needs a harness
   release whose Setup speaks launcher contract `2.4` as rewritten (cogitosystems/cogito2#285).
+- *New:* the variant `aws` and its image `ghcr.io/cogitosystems/supervisor-aws` (feature 0010), with the store
+  `secretsmanager`. Its template, `deploy/aws/`, comes with session 3: until then it is stood up by hand.
 
 **What Procedure B must check in `ArmAzureCloud`**, which is built but has never run:
 
