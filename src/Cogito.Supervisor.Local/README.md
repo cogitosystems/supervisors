@@ -116,7 +116,6 @@ guessed, and found nothing, would make a new, empty store.
 |---|---|---|
 | `systemd` | the systemd credential `store-key` (`$CREDENTIALS_DIRECTORY/store-key`), which the unit loads with `LoadCredentialEncrypted=` | Linux, as a service: [Installing on Linux](#installing-on-linux) sets it up |
 | `dpapi` | made on the first start and kept as `secrets.key` in the data folder, protected by DPAPI for the current Windows user | Windows, for development |
-| `keyvault` | an Azure Key Vault secret, named with `--key-source-uri`, read as the workload identity | a container or VM in [Azure](#azure) |
 | `configuration` | the configuration value `StoreKey`, the base64 of 32 bytes | development (user secrets), and orchestrators that inject secrets as environment variables |
 | `cogito2` | held by Cogito² and released to the supervisor at every start | a host with nothing to seal a key with: [A weak host](#a-weak-host) |
 
@@ -267,7 +266,7 @@ platform refused it ([Kind, and being refused](#kind-and-being-refused)).
 sealed: `hardware` with the TPM, `disk` without. The supervisor can't tell from the credential, so it reports what
 the unit says, with enrolment and its heartbeat, for its owner to see on the platform
 ([ADR-0039](../../docs/architecture/0039-the-installer-records-how-it-sealed-the-store-key.md)); it is read only with
-`--key-source systemd`. Every other source says what protects it itself: `keyvault` a vault, `cogito2` the platform,
+`--key-source systemd`. Every other source says what protects it itself: `cogito2` the platform,
 `dpapi` the account, `configuration` the configuration
 ([ADR-0038](../../docs/architecture/0038-a-supervisor-reports-its-key-source-and-what-it-means.md)). Any other value
 is a warning, not a stop. A unit installed before the switch reports `systemd` and no protection: reinstall it, or add
@@ -363,28 +362,14 @@ sudo ./supervisor.sh install --data /var/lib/cogito/supervisor --key <new connec
 Its data folder holds only its identity, its saved connection, logs and a bundle cache, so nothing is lost: it is the
 same supervisor on the platform, with a new identity, and the harnesses' gateways on the machine are untouched.
 
-### Azure
+### `keyvault`, removed
 
-A container has no systemd and no TPM; its anchor is its managed identity. Keep the key in a Key Vault of your own
-(cogito2 ADR-0265):
-
-```bash
-cogito-supervisor --data /data --key-source keyvault --key-source-uri https://<vault>.vault.azure.net/secrets/<name>
-```
-
-(or the environment variables `KeySource` and `KeySourceUri`). The supervisor signs in with
-`DefaultAzureCredential`: the managed identity in Azure, your Azure CLI sign-in on your own machine, and never an
-interactive prompt. You make the vault and grant the identity a role on it; the supervisor creates no vaults and
-assigns no roles. Either:
-
-- grant **Key Vault Secrets Officer**, and on its first start, with no store yet, the supervisor makes a key and
-  creates the secret; or
-- create the secret yourself, its value the base64 of 32 random bytes, and grant **Key Vault Secrets User**.
-
-The secret is read at every start, and nothing is kept beside `secrets.dat`: the volume alone opens nothing, and
-the vault alone holds no secrets. So a start needs the vault: if Key Vault or the identity cannot be reached, or the
-secret is missing while a store exists, the supervisor exits with code 2, naming the vault and the secret. Anyone
-who can read the secret can open the store.
+The key source `keyvault`, a store key in an Azure Key Vault secret, is gone
+([ADR-0055](../../docs/architecture/0055-a-variant-gives-the-host-its-stores-and-the-host-carries-no-cloud.md)): no
+executable carries a cloud's code but its own provider's. A supervisor started with `--key-source keyvault` stops with
+exit code **2**, saying so. Reinstall it with `--key-source systemd` (or `cogito2` where nothing can seal a key) and a
+new connection key from the web app. For a supervisor in Azure, run the `azure` variant, whose store is the vault
+itself ([deploy/azure](../../deploy/azure/README.md)).
 
 ## Its preflight
 

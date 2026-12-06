@@ -1394,3 +1394,49 @@ Not blocking:
   ADR-0540, ADR-0541, ADR-0543, ADR-0544.
 - RFC 9180 (HPKE); Debian's cloud images (wiki.debian.org/Cloud/AmazonEC2Image); AWS's SSM Agent on Debian and its
   signature; Canonical's and AWS's NitroTPM guides.
+
+## Implementation Notes
+
+**Session 1: done (2026-12-06).** R18, R20, R21 (its tests), R23 and R24 are implemented and tested, and the whole
+suite passes. Sessions 2 and 3 remain. The spec stays Ready until Procedures A and B are recorded.
+
+Where session 1 departs from *Design*:
+
+- `SecretsStoreKind` and `StoreChoice` are in `Cogito.Supervisor.Secrets`, not `Cogito.Supervisor.Providers`, beside
+  `ISecretsStore` and `StoreKeyException`, so that `Cogito.Supervisor.Secrets.Azure` (and later `.Aws`) needs no
+  reference to the providers. `ProviderRegistration.Stores` names them. `SecretsStoreKind` also has an `Address`
+  (what its `StoreUri` looks like), which the refusals quote. `StoreOptions.Resolve(configuration, kinds)` refuses a
+  store the variant lacks, naming `file` and the kinds it has.
+- `VmBundles` runs its script through `IMachineScripts` (one fixed script and its non-secret environment), which `azure`
+  implements over managed Run Command as `AzureScripts`. `aws` will implement it over `SendCommand`.
+- `SetupActions.Installs(status, version)` tells a provider whether a deploy will install, so that a held key is read
+  only for an install. `upgrade` reads none, and neither does a deploy that finds the gateway at its version.
+- `install-key` runs after the bundle is fetched, and the connection key is fetched only once it has answered, so that
+  a Setup too old to seal to retires no key. Either way the bundle is deleted.
+- `Hpke.IsPoint` is new and public. `InstallKey.Parse` refuses anything that isn't an uncompressed P-256 point on the
+  curve.
+- `azure`'s sizes come with whether they allow Trusted Launch (`AzureSize`). `AzureSizes.TrustedLaunchAsync` answers
+  it from the same daily read. The provisioning reference is `harness-<id> (<region>, <size>, TPM|no TPM)`.
+- The provider's `azure-vault` check asks for `Microsoft.KeyVault/vaults/read` and the secret data actions, with
+  `getSecret` added, since the supervisor now reads each held key.
+- *Plan step 4's stand-in Setup:* the end-to-end variant (`echo-test`) never drives Setup through a launcher, so it
+  has no stand-in Setup to teach `install-key`. A sealed install is proven against a fake Setup that makes real P-256
+  install keys and opens the values sealed to them: `Providers.Tests`' `FakeLauncher` and `Providers.Azure.Tests`'
+  `FakeVms`. An end-to-end proof waits for a real Setup at `2.4` (Procedure B).
+
+**For the release notes** (the releases repository writes them):
+
+- *Breaking:* the key source `keyvault` is removed (ADR-0055). A supervisor started with `--key-source keyvault` stops
+  with exit code 2, saying so. Reinstall it with `--key-source systemd` or `cogito2` and a new connection key. Run a
+  supervisor in Azure as the `azure` variant, whose store is the vault.
+- `deploy/azure/vault.bicep` no longer gives the supervisor *Role Based Access Control Administrator* on the vault. A
+  vault deployed before keeps that assignment until it is removed (`deploy/azure/README.md` says how).
+- `azure` makes new VMs Debian 13 with Trusted Launch, with no identity, and seals a held key to the VM. Needs a harness
+  release whose Setup speaks launcher contract `2.4` as rewritten (cogitosystems/cogito2#285).
+
+**What Procedure B must check in `ArmAzureCloud`**, which is built but has never run:
+
+- Debian's image names: `Debian:debian-13:13-gen2` and `13-arm64`. The architecture is still inferred from the SKU
+  (`arm64` in it).
+- `SecurityProfile` with `TrustedLaunch`, vTPM and Secure Boot boots Debian 13 on both architectures.
+- `TrustedLaunchDisabled` is the capability's name and value (`True`) in Resource SKUs.

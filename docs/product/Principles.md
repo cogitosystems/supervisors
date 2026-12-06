@@ -3,7 +3,8 @@
 The fixed points a supervisor design is argued against. A spec that breaks one says so up front, with an ADR.
 
 1. **No plaintext secrets at rest.** A supervisor's identity key and saved connection are held encrypted, under a store
-   key from a key source (`systemd`, `dpapi`, `keyvault`, …), never in a readable file.
+   key from a key source (`systemd`, `dpapi`, `cogito2`, …), or in a cloud's vault (ADR-0035, ADR-0053), never in a
+   readable file. A harness's key its supervisor holds reaches its machine only sealed to it (ADR-0056).
 2. **Non-breaking evolution.** A supervisor that has connected keeps working across an upgrade: its stored data, its
    command line and exit codes, and the protocol it speaks. Breaking one is a versioned, stated change.
 3. **The platform trusts nothing a supervisor reports for authorization.** What it reports (its host, its version, its

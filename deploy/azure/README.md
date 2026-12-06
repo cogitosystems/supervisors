@@ -22,18 +22,33 @@ In the resource group you deploy it to:
   organization made: one vault holds every supervisor's store and every harness's key (ADR-0046). The supervisor's
   identity key and connection are its secrets `<name>-supervisor-private-key`, `<name>-supervisor-platform-url`,
   `<name>-supervisor-node-id` and `<name>-supervisor-enrollment-token`; a harness whose owner chose *Its supervisor's
-  vault* has its store key in `harness-<id>`, which its VM's identity alone may read;
-- on the vault, for the identity: *Key Vault Secrets Officer*; *Reader*, so it finds the vault by its name; and *Role
-  Based Access Control Administrator*, conditioned so that it may add and remove *Key Vault Secrets User* alone, which it
-  grants each such harness's VM on that harness's key (ADR-0047);
+  vault* has its store key in `harness-<id>`, which the supervisor alone reads, and seals to the harness's VM at each
+  install (ADR-0056);
+- on the vault, for the identity: *Key Vault Secrets Officer*, and *Reader*, so it finds the vault by its name;
 - a **Container Apps environment** (Consumption) and an **app** of exactly one replica, with no ingress, `Store=keyvault`,
   `StoreUri` the vault and `StoreName` its name, and two secrets: `settings` (mounted at `/settings`) and `initial-key`
   (`Connection__InitialKey`).
 
 In the harnesses' group: *Contributor* for the identity. The supervisor makes everything else there itself, as it
 deploys harnesses: a virtual network per region (`cogito-<region>`, kept), and per harness a VM `harness-<id>` with its
-disk, network interface, public address and system-assigned identity, deleted with it, with its key in the vault if it
-has one.
+disk, network interface and public address, deleted with it, with its key in the vault if it has one. Each VM is Debian
+13 with Trusted Launch, whose vTPM seals the harness's store key (ADR-0057, ADR-0058); a size that can't have Trusted
+Launch makes a weak host, said so in the work's reference (`no TPM`) and the log. A VM has no identity and is granted
+nothing.
+
+### A vault deployed before ADR-0056
+
+A vault deployed with this template before ADR-0056 gave the identity *Role Based Access Control Administrator* on it,
+conditioned to *Key Vault Secrets User*, which nothing uses now. Redeploying doesn't take it away. Remove it:
+
+```bash
+principal=$(az identity show -g supervisor -n supervisor --query principalId -o tsv)
+az role assignment delete --assignee "$principal" --role "Role Based Access Control Administrator" \
+  --scope "$(az keyvault show -n <vault> --query id -o tsv)"
+```
+
+A VM made then keeps its system-assigned identity, and its grant on its harness's key until the harness is removed,
+which takes it.
 
 What it costs, roughly: an idle one-replica app (mostly inside Container Apps' monthly free grant) and a vault (cents
 a month). Each harness is its VM, a 64 GiB Standard SSD and a Standard public IPv4; deallocated while it is disabled,
