@@ -167,13 +167,19 @@ internal sealed class AzureProvider(
 
     // R4, R5, R10, R11: a VM made when there is none, else found and started; then Setup's deploy; then deallocated when
     // the target is stopped. Under supervisor custody (feature 0031 R6, feature 0010 R23): the key first, then the VM;
-    // the key is read only for an install, and sealed to the VM there.
+    // the key is read only for an install, and sealed to the VM there. A restore reads another harness's key, which must
+    // be there before the VM is made, and makes none (feature 0036 R5).
     private async Task DeployOnVmAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var harness = SetupActions.HarnessOf(work);
+        var key = SetupActions.KeyNameOf(work);
         var version = SetupActions.RequireVersion(work);
         var held = work.Assignment.Custody == WorkAssignment.SupervisorCustody;
-        if (held)
+        if (held && key != harness)
+        {
+            await this.UseKeyAsync(work, harness, key, cancellationToken);
+        }
+        else if (held)
         {
             await this.KeepKeyAsync(work, harness, cancellationToken);
         }
@@ -191,7 +197,7 @@ internal sealed class AzureProvider(
         var actions = this.Actions(vm);
         await this.ReadyAsync(work, vm, actions, cancellationToken);
         var status = await actions.StatusAsync(harness, cancellationToken);
-        var storeKey = held && SetupActions.Installs(status, version) ? new HeldKey(await keys.ReadAsync(harness, cancellationToken)) : null;
+        var storeKey = held && SetupActions.Installs(status, version) ? new HeldKey(await keys.ReadAsync(harness, key, cancellationToken)) : null;
         await actions.DeployAsync(work, status, cancellationToken, storeKey);
         await this.LeaveAsync(work, vm, cancellationToken);
     }
@@ -202,6 +208,15 @@ internal sealed class AzureProvider(
         await work.ReportAsync(WorkPhases.Provisioning, $"Keeping harness {harness}'s store key in {keys.VaultName}.", cancellationToken: cancellationToken);
         var key = await keys.EnsureAsync(harness, cancellationToken);
         logger.LogInformation("{Key} harness {Harness}'s store key, {Secret}, in {Vault}.", key, harness, IHarnessKeys.NameOf(harness), keys.VaultName);
+    }
+
+    // Feature 0036 R5: another harness's key, which this one reads, found in the vault; never made or recovered.
+    private async Task UseKeyAsync(IWorkReporter work, string harness, string key, CancellationToken cancellationToken)
+    {
+        await keys.RequireAsync(harness, key, cancellationToken);
+        await work.ReportAsync(
+            WorkPhases.Provisioning, $"Using harness {harness}'s store key, {IHarnessKeys.NameOf(key)}, in {keys.VaultName}; none is made.", cancellationToken: cancellationToken);
+        logger.LogInformation("Harness {Harness} reads the store key {Secret} in {Vault}.", harness, IHarnessKeys.NameOf(key), keys.VaultName);
     }
 
     // R5: the vault's resource id, found by name in the subscription once.
@@ -253,34 +268,44 @@ internal sealed class AzureProvider(
     }
 
     // R12: the VM deleted, its disk, NIC and address with it, whatever KeepData says; the region's network stays. Then the
-    // harness's key, if it has one, and its grants (feature 0031 R10), whatever its custody.
+    // harness's key, if it has one, and its grants (feature 0031 R10), whatever its custody; the key by its key name, and
+    // kept when the assignment says (feature 0036 R7).
     private async Task RemoveOnVmAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var harness = SetupActions.HarnessOf(work);
         if (await this.FindAsync(harness, cancellationToken) is not { } vm)
         {
-            var noKey = await this.ForgetKeyAsync(harness, cancellationToken) ? ", and its store key is deleted" : string.Empty;
+            var noKey = await this.ForgetKeyAsync(work, harness, cancellationToken);
             await work.ReportAsync(WorkPhases.Gone, $"There is no VM for harness {harness} in {options.ResourceGroup}{noKey}.", cancellationToken: cancellationToken);
             return;
         }
 
         await work.ReportAsync(WorkPhases.Removing, $"Deleting {vm.Name}, with its disk, network interface and address.", Reference(vm), cancellationToken);
         await this.DeleteAsync(vm, cancellationToken);
-        var key = await this.ForgetKeyAsync(harness, cancellationToken) ? ", and its store key" : string.Empty;
+        var key = await this.ForgetKeyAsync(work, harness, cancellationToken);
         await work.ReportAsync(WorkPhases.Gone, $"{vm.Name} is deleted, with its disk, network interface and address{key}.", cancellationToken: cancellationToken);
     }
 
-    // R10: the grants on the harness's key taken (#31's VMs had them), then the key deleted; whether there was one.
-    private async Task<bool> ForgetKeyAsync(string harness, CancellationToken cancellationToken)
+    // R10: the grants on the harness's key taken (#31's VMs had them), then the key deleted, unless the assignment keeps it
+    // (feature 0036 R7); what the gone report adds.
+    private async Task<string> ForgetKeyAsync(IWorkReporter work, string harness, CancellationToken cancellationToken)
     {
-        await cloud.RevokeSecretAsync(await this.VaultAsync(cancellationToken), IHarnessKeys.NameOf(harness), cancellationToken);
-        if (!await keys.DeleteAsync(harness, cancellationToken))
+        var key = SetupActions.KeyNameOf(work);
+        var secret = IHarnessKeys.NameOf(key);
+        await cloud.RevokeSecretAsync(await this.VaultAsync(cancellationToken), secret, cancellationToken);
+        if (work.Assignment.KeepKey)
         {
-            return false;
+            logger.LogInformation("Kept harness {Harness}'s store key, {Secret}, in {Vault}.", harness, secret, keys.VaultName);
+            return $", and its store key, {secret}, is kept";
         }
 
-        logger.LogInformation("Deleted harness {Harness}'s store key, {Secret}, from {Vault}.", harness, IHarnessKeys.NameOf(harness), keys.VaultName);
-        return true;
+        if (!await keys.DeleteAsync(key, cancellationToken))
+        {
+            return string.Empty;
+        }
+
+        logger.LogInformation("Deleted harness {Harness}'s store key, {Secret}, from {Vault}.", harness, secret, keys.VaultName);
+        return $", and its store key, {secret}, is deleted";
     }
 
     // An action, under its harness's VM's lock.

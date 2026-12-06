@@ -37,6 +37,31 @@ public sealed class WorkClientTests : IDisposable
         await Assert.That(assignment.Target.Run).IsEqualTo("absent");
     }
 
+    // Feature 0036 R1: keep_key and key_of read from the wire (protocol 1.8)
+    [Test]
+    public async Task AnAssignmentCarriesKeepKeyAndKeyOf()
+    {
+        var keyOf = Guid.NewGuid().ToString("N");
+        this.platform.Assign(new FakeAssignment(Harness, 3, WorkAssignment.Remove, Custody: WorkAssignment.SupervisorCustody, KeepKey: true, KeyOf: keyOf));
+
+        var assignment = (await this.client.GetWorkAsync(NodeId, CancellationToken.None))!.Assignments!.Single();
+
+        await Assert.That(assignment.KeepKey).IsTrue();
+        await Assert.That(assignment.KeyOf).IsEqualTo(keyOf);
+    }
+
+    // Feature 0036: a platform before 1.8 sends neither, read as false and none
+    [Test]
+    public async Task AnAssignmentWithoutKeepKeyOrKeyOfReadsAsBefore()
+    {
+        this.platform.Assign(new FakeAssignment(Harness, 3, WorkAssignment.Remove));
+
+        var assignment = (await this.client.GetWorkAsync(NodeId, CancellationToken.None))!.Assignments!.Single();
+
+        await Assert.That(assignment.KeepKey).IsFalse();
+        await Assert.That(assignment.KeyOf).IsNull();
+    }
+
     [Test]
     public async Task AReportAtTheEpochIsTaken()
     {

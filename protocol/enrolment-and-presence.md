@@ -81,9 +81,10 @@ and the names decide.
 
 Since `1.7` ([ADR-0047](../docs/architecture/0047-a-supervisor-held-key-is-made-before-provisioning-and-read-by-the-vms-own-identity.md)), a supervisor that can hold its harnesses' store keys sends `holds_keys: true`: given
 an assignment whose `custody` is `supervisor` ([work.md](work.md)), it makes the harness's key in a vault of its own,
-gives the harness's machine access to it alone, and names it to Setup's `install` (launcher `2.4`). Its registration
-says so (`ProviderRegistration.HoldsKeys`): `azure` sends it, `local` doesn't. A supervisor that doesn't hold keys
-leaves it out.
+seals it to the harness's machine at each `install` (launcher `2.4`, ADR-0056). Its registration
+says so (`ProviderRegistration.HoldsKeys`): `azure` and `aws` send it, `local` doesn't. A supervisor that doesn't hold
+keys leaves it out. From `1.8` it also means the supervisor honours `keep_key` and `key_of` ([work.md](work.md),
+[ADR-0059](../docs/architecture/0059-a-harnesss-key-is-kept-while-the-platform-says-and-a-restore-reads-the-key-it-names.md)).
 
 The platform adopts it with the kind and `machine_bound`, from an environment's first supervisor, and offers a harness's
 owner `supervisor` custody only where the environment holds keys (cogito2 ADR-0543). A later supervisor of the

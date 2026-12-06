@@ -7,8 +7,9 @@ using Azure.Security.KeyVault.Secrets;
 namespace Cogito.Supervisor.Providers.Azure;
 
 // The store keys of harnesses whose owners chose their supervisor's vault (feature 0031 R6, R10, ADR-0047): each the
-// secret harness-<id> of the vault the supervisor's store is in (ADR-0046), made by the supervisor, read by it alone, and
-// sealed to the harness's machine at each install (ADR-0056).
+// secret harness-<key name> of the vault the supervisor's store is in (ADR-0046), made by the supervisor, read by it
+// alone, and sealed to the harness's machine at each install (ADR-0056). A key name is the harness, or the harness whose
+// key a restored one reads (feature 0036, ADR-0059): 32 hexadecimal digits either way.
 internal interface IHarnessKeys
 {
     // The vault: https://<vault>.vault.azure.net/.
@@ -17,17 +18,21 @@ internal interface IHarnessKeys
     // The vault's name, the first label of its address.
     string VaultName => this.Vault.Host.Split('.')[0];
 
-    // The secret a harness's key is (harness: 32 hexadecimal digits).
-    static string NameOf(string harness) => $"harness-{harness}";
+    // The secret a key name's key is (key: 32 hexadecimal digits).
+    static string NameOf(string key) => $"harness-{key}";
 
     // The harness's key kept as it is when there is one, recovered when it was deleted, or made: never overwritten.
     Task<HarnessKey> EnsureAsync(string harness, CancellationToken ct);
 
-    // The harness's key's value, for one install, to be sealed and forgotten; never logged.
-    Task<string> ReadAsync(string harness, CancellationToken ct);
+    // Another harness's key, which harness reads (feature 0036 R5): there, or the work fails naming it; one deleted is
+    // never recovered, and none is made.
+    Task RequireAsync(string harness, string key, CancellationToken ct);
 
-    // The harness's key deleted (the vault keeps it, soft-deleted, for its retention); false: there was none.
-    Task<bool> DeleteAsync(string harness, CancellationToken ct);
+    // The key's value, for one install of harness, to be sealed and forgotten; never logged.
+    Task<string> ReadAsync(string harness, string key, CancellationToken ct);
+
+    // The key deleted (the vault keeps it, soft-deleted, for its retention); false: there was none.
+    Task<bool> DeleteAsync(string key, CancellationToken ct);
 }
 
 // What EnsureAsync found.
@@ -77,26 +82,41 @@ internal sealed class KeyVaultHarnessKeys(Uri vault, SecretClient client) : IHar
             return HarnessKey.Made;
         });
 
-    public Task<string> ReadAsync(string harness, CancellationToken ct) =>
+    public Task RequireAsync(string harness, string key, CancellationToken ct) =>
+        this.AskAsync($"find harness {harness}'s store key", async () =>
+        {
+            var name = IHarnessKeys.NameOf(key);
+            if (await this.HasAsync(name, ct))
+            {
+                return true;
+            }
+
+            throw await this.DeletedAsync(name, ct)
+                ? new WorkFailedException($"Harness {harness}'s store key, {name}, is deleted from the vault {vault}: recover it to restore from it, and the platform's next attempt deploys.")
+                : new WorkFailedException($"Harness {harness}'s store key, {name}, is not in the vault {vault}: copy it there under that name, and the platform's next attempt deploys.");
+        });
+
+    public Task<string> ReadAsync(string harness, string key, CancellationToken ct) =>
         this.AskAsync($"read harness {harness}'s store key", async () =>
         {
             try
             {
-                return (await client.GetSecretAsync(IHarnessKeys.NameOf(harness), version: null, ct)).Value.Value;
+                return (await client.GetSecretAsync(IHarnessKeys.NameOf(key), version: null, ct)).Value.Value;
             }
             catch (RequestFailedException exception) when (exception.Status == 404)
             {
-                throw new WorkFailedException($"Harness {harness}'s store key, {IHarnessKeys.NameOf(harness)}, is not in the vault {vault}: the next deploy makes it again.", exception);
+                var then = key == harness ? "the next deploy makes it again" : "copy it there under that name, and the platform's next attempt deploys";
+                throw new WorkFailedException($"Harness {harness}'s store key, {IHarnessKeys.NameOf(key)}, is not in the vault {vault}: {then}.", exception);
             }
         });
 
-    public Task<bool> DeleteAsync(string harness, CancellationToken ct) =>
-        this.AskAsync($"delete harness {harness}'s store key", async () =>
+    public Task<bool> DeleteAsync(string key, CancellationToken ct) =>
+        this.AskAsync($"delete the store key {IHarnessKeys.NameOf(key)}", async () =>
         {
             try
             {
                 // started and not waited for: the secret is gone from reads at once
-                await client.StartDeleteSecretAsync(IHarnessKeys.NameOf(harness), ct);
+                await client.StartDeleteSecretAsync(IHarnessKeys.NameOf(key), ct);
                 return true;
             }
             catch (RequestFailedException exception) when (exception.Status == 404)

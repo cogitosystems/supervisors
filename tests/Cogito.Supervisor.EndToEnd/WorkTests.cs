@@ -38,6 +38,24 @@ public sealed class WorkTests : EndToEndTest
         await Assert.That(this.GatewaySent(harness, "enroll")).IsEmpty();
     }
 
+    // Scenario: key_of under cogito2 custody is refused (feature 0036 R2)
+    [Test]
+    public async Task KeyOfUnderCogito2CustodyIsRefused()
+    {
+        this.Platform.Release(EchoBundle.Version, await EchoBundle.PathAsync(), EchoBundle.Sha256);
+        this.Start();
+
+        var harness = this.Platform.NewHarness();
+        var archived = Guid.NewGuid().ToString("N");
+        var ended = await this.EndedAsync(this.Platform.Assign(harness, "deploy", EchoBundle.Version, custody: "cogito2", keyOf: archived));
+
+        await Assert.That(ended.GetProperty("outcome").GetString()).IsEqualTo("failed");
+        await Assert.That(ended.GetProperty("message").GetString())
+            .IsEqualTo($"Harness {harness}'s key_of names a key its supervisor holds, but its custody is cogito2; nothing was done.");
+        await Assert.That(this.SupervisorSent("work/key")).IsEmpty();
+        await Assert.That(this.GatewaySent(harness, "enroll")).IsEmpty();
+    }
+
     // Scenario: No custody is Cogito²'s; and cogito2 named is the same
     [Test]
     public async Task Cogito2CustodyDeploysAsBefore()

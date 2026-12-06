@@ -41,13 +41,15 @@ public sealed partial class StandInPlatform
     /// <summary>
     /// Assigns <paramref name="harness"/> to its supervisor at a new epoch, replacing any live assignment of it, and says
     /// <c>work</c> on its stream. The bundle is the one released for <paramref name="version"/>, if any; the custody, if
-    /// given, who holds the harness's store key (protocol 1.7).
+    /// given, who holds the harness's store key (protocol 1.7); keep_key and key_of, if given, whether a removal keeps the
+    /// key and whose key the harness reads (protocol 1.8).
     /// </summary>
-    public StandInAssignment Assign(string harness, string action, string? version, int generation = 1, string run = "running", string? custody = null)
+    public StandInAssignment Assign(
+        string harness, string action, string? version, int generation = 1, string run = "running", string? custody = null, bool keepKey = false, string? keyOf = null)
     {
         var bundle = version is null ? null : this.ReleaseOf(version);
         var assignment = new StandInAssignment(
-            harness, Interlocked.Increment(ref this.epochs), action, version, generation, run, bundle?.Address, bundle?.Sha256, custody);
+            harness, Interlocked.Increment(ref this.epochs), action, version, generation, run, bundle?.Address, bundle?.Sha256, custody, keepKey, keyOf);
         this.assignments[harness] = assignment;
         this.Supervisor.Raise(EventNames.Work);
         return assignment;
@@ -116,6 +118,8 @@ public sealed partial class StandInPlatform
                 ["environment"] = Environment,
                 ["size"] = Environment,
                 ["custody"] = assignment.Custody,
+                ["keep_key"] = assignment.KeepKey,
+                ["key_of"] = assignment.KeyOf,
             });
         }
 

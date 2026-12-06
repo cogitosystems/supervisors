@@ -46,6 +46,11 @@ public sealed class AwsProviderTests
 
     private static string Name => $"harness-{Assignments.Harness}";
 
+    // A removed harness whose archive a restore reads the key of (feature 0036).
+    private const string Archived = "5e0b9a7c3d2f41e8b6a4c2d0e8f6a4b2";
+
+    private const string ArchivedSecret = "harness-" + Archived;
+
     private static string ImageName => "cogito-eu-debian-13-arm64-ami-d13";
 
     // Scenario: A first deploy makes the harness's instance and installs its gateway
@@ -383,6 +388,76 @@ public sealed class AwsProviderTests
         await Assert.That(failed!.Message).IsEqualTo($"There is no instance for harness {Assignments.Harness}: deploy it first.");
     }
 
+    // Feature 0036 R7. Scenario: A removal told to keep the key keeps it, whatever keep_data says
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ARemovalToldToKeepTheKeyKeepsIt(bool keepData)
+    {
+        this.cloud.Add(Assignments.Harness);
+        this.cloud.Secrets[Name] = ("the-held-key", new Dictionary<string, string>(), SecretState.Present);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Remove, keepData: keepData, custody: WorkAssignment.SupervisorCustody, keepKey: true));
+
+        await this.Pumped(this.Provider().RemoveAsync(work, CancellationToken.None));
+
+        await Assert.That(this.cloud.Instances).IsEmpty();
+        await Assert.That(this.cloud.Secrets[Name].State).IsEqualTo(SecretState.Present);
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.DeleteSecretAsync));
+        await Assert.That(work.Reports[^1].Message).EndsWith($", and its store key, {Name}, is kept.");
+    }
+
+    // Feature 0036 R7. Scenario: Removing a restored harness deletes the key it read
+    [Test]
+    public async Task RemovingARestoredHarnessDeletesTheKeyItRead()
+    {
+        this.cloud.Secrets[ArchivedSecret] = ("the-archived-key", new Dictionary<string, string>(), SecretState.Present);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Remove, custody: WorkAssignment.SupervisorCustody, keyOf: Archived));
+
+        await this.Pumped(this.Provider().RemoveAsync(work, CancellationToken.None));
+
+        await Assert.That(this.cloud.Secrets[ArchivedSecret].State).IsEqualTo(SecretState.ScheduledForDeletion);
+        await Assert.That(this.cloud.Secrets.ContainsKey(Name)).IsFalse();
+        await Assert.That(work.Reports.Single().Message).EndsWith($", and its store key, {ArchivedSecret}, is scheduled for deletion.");
+    }
+
+    // Feature 0036 R5, R6. Scenario: A restore reads the key it names and makes none
+    [Test]
+    public async Task ARestoreReadsTheKeyItNamesAndMakesNone()
+    {
+        this.cloud.Secrets[ArchivedSecret] = ("the-archived-key", new Dictionary<string, string>(), SecretState.Present);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody, keyOf: Archived));
+
+        await this.Pumped(this.Provider().DeployAsync(work, CancellationToken.None));
+
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.CreateSecretAsync));
+        await Assert.That(this.cloud.Secrets.Keys).IsEquivalentTo([ArchivedSecret]);
+        await Assert.That(this.cloud.SecretsRead).IsEquivalentTo([ArchivedSecret]);
+        await Assert.That(this.instances.StoreKeys[this.cloud.Instances.Values.Single().Id]).IsEqualTo("the-archived-key");
+        await Assert.That(work.Reports.Any(report => report.Phase == WorkPhases.Provisioning
+            && report.Message == $"Using harness {Assignments.Harness}'s store key, {ArchivedSecret}, in Secrets Manager in eu-west-1; none is made.")).IsTrue();
+    }
+
+    // Feature 0036 R5. Scenarios: A restore whose key is absent, or deleted, fails before an instance is made
+    [Test]
+    [Arguments(false, "is not in Secrets Manager in eu-west-1: copy it there under that name")]
+    [Arguments(true, "is deleted from Secrets Manager in eu-west-1: recover it to restore from it")]
+    public async Task ARestoreWhoseKeyIsNotThereFailsBeforeAnInstanceIsMade(bool deleted, string why)
+    {
+        if (deleted)
+        {
+            this.cloud.Secrets[ArchivedSecret] = ("the-archived-key", new Dictionary<string, string>(), SecretState.ScheduledForDeletion);
+        }
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Pumped(this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody, keyOf: Archived)), CancellationToken.None)));
+
+        await Assert.That(failed!.Message).IsEqualTo($"Harness {Assignments.Harness}'s store key, {ArchivedSecret}, {why}, and the platform's next attempt deploys.");
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.RestoreSecretAsync));
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.CreateSecretAsync));
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.RunAsync));
+        await Assert.That(this.cloud.Instances).IsEmpty();
+    }
+
     // Scenario: Removing a harness terminates its instance and deletes its key
     [Test]
     public async Task RemovingAHarnessTerminatesItsInstanceAndDeletesItsKey()
@@ -398,7 +473,7 @@ public sealed class AwsProviderTests
         await Assert.That(work.Reports.Select(report => report.Phase)).IsEquivalentTo([WorkPhases.Removing, WorkPhases.Gone], CollectionOrdering.Matching);
         await Assert.That(this.cloud.Instances).IsEmpty();
         await Assert.That(this.cloud.Secrets[$"harness-{Assignments.Harness}"].State).IsEqualTo(SecretState.ScheduledForDeletion);
-        await Assert.That(work.Reports[^1].Message).Contains("and its store key is scheduled for deletion");
+        await Assert.That(work.Reports[^1].Message).EndsWith($", and its store key, harness-{Assignments.Harness}, is scheduled for deletion.");
         await Assert.That(this.cloud.Networks).IsEquivalentTo(["eu-west-1"]);
         await Assert.That(this.cloud.Images.ContainsKey(image.ImageId)).IsTrue();
         await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Information: Terminated {Name} ({instance.Id})", StringComparison.Ordinal))).IsTrue();

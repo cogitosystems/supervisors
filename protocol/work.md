@@ -42,6 +42,8 @@ every live assignment of this supervisor.
 | `bundles` | The version's bundles, one per runtime identifier: `rid`, `address` to download it from, and its `sha256` (lower-case hexadecimal). `null` when no version is targeted. |
 | `environment`, `size` | The keys, of the supervisor's catalogue, of the environment and size the harness is placed on. |
 | `custody` | Who holds the harness's store key: `cogito2`, the platform, or `supervisor`, the supervisor's vault (below). Absent: `cogito2`. Since `1.7`. |
+| `keep_key` | On `remove`: whether the harness's store key stays in the supervisor's vault (below). Absent: `false`. Since `1.8`. |
+| `key_of` | The harness, 32 hexadecimal digits, whose store key this harness reads: set for a harness restored from another's archive, on every assignment of it (below). Absent: the harness itself. Since `1.8`. |
 
 Since `1.6` the answer also holds `machines`: the supervisor's live machine work, a machine's `configure`, `update` or
 `reboot`, carried out beside the assignments under the same rules ([machines.md](machines.md#machine-work)). A platform
@@ -68,6 +70,22 @@ in its vault, and seals it to the machine at every `install` (`--store-key-seale
 [ADR-0056](../docs/architecture/0056-a-harnesss-keys-are-sealed-to-its-machine-by-its-supervisor-and-setup-knows-no-cloud.md));
 a `remove` deletes it. A supervisor that doesn't hold keys, given
 `supervisor`, or one given a `custody` it doesn't know, fails the work, saying why, and does nothing.
+
+Since `1.8` ([ADR-0059](../docs/architecture/0059-a-harnesss-key-is-kept-while-the-platform-says-and-a-restore-reads-the-key-it-names.md)), a harness's *key name* is `key_of`, or the harness itself when there is none, and its key is
+the secret `harness-<key name>` for every action. The platform sends `key_of` for a harness restored from another's
+archive (cogito2 ADR-0549), so that the restore reads the key the archive was made under:
+
+- **`deploy` with `key_of`** makes no key. Before the machine is made, the supervisor finds `harness-<key_of>`: one
+  there is used as it is; one deleted, though still recoverable, fails the work naming it (a deletion is the owner's,
+  and is not undone); none fails the work, naming the secret and the vault to copy it into.
+- **`remove` with `keep_key`** leaves `harness-<key name>` in the vault, whatever `keep_data` says. The platform sets
+  it while an archive made under that key is kept, or another live harness reads it, and never asks for a kept key
+  to be deleted: the owner does that.
+- **`key_of` that isn't 32 hexadecimal digits, or `key_of` without `supervisor` custody,** fails the work before
+  anything is done. `key_of` naming the harness itself is read as absent. `keep_key` is honoured under any custody.
+
+A supervisor reporting `holds_keys` honours both. A provider of a fork that holds keys names its key by the key name
+(`SetupActions.KeyNameOf`) and honours `keep_key`.
 
 Any answer but `200` (or a body that doesn't parse) means the platform wouldn't say: read again at the next event.
 

@@ -4,7 +4,8 @@ namespace Cogito.Supervisor.Providers.Aws;
 
 // The store keys of harnesses whose owners chose their supervisor's custody (R14, ADR-0047 step 1, ADR-0053): each the
 // secret harness-<id> in the store's region, made by the supervisor with no resource policy, read by it alone, and
-// sealed to the harness's instance at each install (ADR-0056). No instance's role may read it.
+// sealed to the harness's instance at each install (ADR-0056). No instance's role may read it. A key name is the harness,
+// or the harness whose key a restored one reads (feature 0036, ADR-0059): 32 hexadecimal digits either way.
 internal sealed class SecretsManagerHarnessKeys(IAwsCloud cloud, AwsOptions options, string region)
 {
     // How many random bytes a key is (cogito2 ADR-0544): base64, as Setup's --store-key-sealed opens to (ADR-0056).
@@ -13,8 +14,8 @@ internal sealed class SecretsManagerHarnessKeys(IAwsCloud cloud, AwsOptions opti
     // The region the keys are kept in: the store's.
     public string Region => region;
 
-    // The secret a harness's key is (harness: 32 hexadecimal digits).
-    public static string NameOf(string harness) => $"harness-{harness}";
+    // The secret a key name's key is (key: 32 hexadecimal digits).
+    public static string NameOf(string key) => $"harness-{key}";
 
     // The harness's key kept as it is when there is one, restored when it was scheduled for deletion, or made: never
     // overwritten.
@@ -38,19 +39,38 @@ internal sealed class SecretsManagerHarnessKeys(IAwsCloud cloud, AwsOptions opti
         return HarnessKey.Made;
     }
 
-    // The harness's key's value, for one install, to be sealed and forgotten; never logged.
-    public async Task<string> ReadAsync(string harness, CancellationToken cancellationToken)
+    // Another harness's key, which harness reads (feature 0036 R5): there, or the work fails naming it; one scheduled for
+    // deletion is never restored, and none is made.
+    public async Task RequireAsync(string harness, string key, CancellationToken cancellationToken)
     {
-        if (await cloud.SecretAsync(NameOf(harness), cancellationToken) != SecretState.Present)
+        var name = NameOf(key);
+        switch (await cloud.SecretAsync(name, cancellationToken))
         {
-            throw new WorkFailedException($"Harness {harness}'s store key, {NameOf(harness)}, is not in Secrets Manager in {region}: the next deploy makes it again.");
+            case SecretState.Present:
+                return;
+            case SecretState.ScheduledForDeletion:
+                throw new WorkFailedException(
+                    $"Harness {harness}'s store key, {name}, is deleted from Secrets Manager in {region}: recover it to restore from it, and the platform's next attempt deploys.");
+            default:
+                throw new WorkFailedException(
+                    $"Harness {harness}'s store key, {name}, is not in Secrets Manager in {region}: copy it there under that name, and the platform's next attempt deploys.");
         }
-
-        return await cloud.ReadSecretAsync(NameOf(harness), cancellationToken);
     }
 
-    // The harness's key scheduled for deletion, with 30 days' recovery; false: there was none.
-    public Task<bool> DeleteAsync(string harness, CancellationToken cancellationToken) => cloud.DeleteSecretAsync(NameOf(harness), cancellationToken);
+    // The key's value, for one install of harness, to be sealed and forgotten; never logged.
+    public async Task<string> ReadAsync(string harness, string key, CancellationToken cancellationToken)
+    {
+        if (await cloud.SecretAsync(NameOf(key), cancellationToken) != SecretState.Present)
+        {
+            var then = key == harness ? "the next deploy makes it again" : "copy it there under that name, and the platform's next attempt deploys";
+            throw new WorkFailedException($"Harness {harness}'s store key, {NameOf(key)}, is not in Secrets Manager in {region}: {then}.");
+        }
+
+        return await cloud.ReadSecretAsync(NameOf(key), cancellationToken);
+    }
+
+    // The key scheduled for deletion, with 30 days' recovery; false: there was none.
+    public Task<bool> DeleteAsync(string key, CancellationToken cancellationToken) => cloud.DeleteSecretAsync(NameOf(key), cancellationToken);
 }
 
 // What EnsureAsync found.

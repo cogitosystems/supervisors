@@ -22,7 +22,9 @@ public abstract class ProviderRegistration
 
     /// <summary>
     /// Whether it holds its harnesses' store keys when their owners choose (feature 0031, cogito2 ADR-0543): makes each in
-    /// a vault of its own, and seals it to the harness's machine at each install (ADR-0056).
+    /// a vault of its own, and seals it to the harness's machine at each install (ADR-0056). From protocol <c>1.8</c>
+    /// (feature 0036, ADR-0059) it also names each key by <see cref="Setup.SetupActions.KeyNameOf"/>, makes none for a harness
+    /// that reads another's, and keeps the key on a removal whose <c>KeepKey</c> is set.
     /// </summary>
     public virtual bool HoldsKeys => false;
 
