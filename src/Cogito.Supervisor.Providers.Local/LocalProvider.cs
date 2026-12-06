@@ -1,3 +1,4 @@
+using Cogito.Supervisor.Bundles;
 using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Providers.Local;
@@ -256,6 +257,14 @@ public sealed class LocalProvider(
         if (check.RefusedBySudo)
         {
             return PreflightCheck.Failed(SetupCheck, SudoRefused);
+        }
+
+        // a new machine: the launcher runs, and holds no Setup to check with until a harness is deployed (ADR-0061)
+        if (check.ExitCode == 2 && check.Lines.LastOrDefault() is { } refused
+            && refused.StartsWith(SetupActions.LauncherPrefix + LauncherContracts.NothingRun, StringComparison.Ordinal))
+        {
+            return PreflightCheck.Passed(
+                SetupCheck, $"sudo runs {launcher.Path}; {LauncherContracts.NothingRun}, so Setup's check runs once a harness is deployed.");
         }
 
         var failing = check.Lines.Where(line => !line.StartsWith("ok:", StringComparison.Ordinal)).ToList();

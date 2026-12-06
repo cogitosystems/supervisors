@@ -15,6 +15,8 @@
 
   <ItemGroup>
     <ProjectReference Include="../Cogito.Supervisor.Connection/Cogito.Supervisor.Connection.csproj" />
+    <!-- the launcher contract a bundle's Setup states, read by the rule local's launcher reads too (ADR-0062) -->
+    <ProjectReference Include="../Cogito.Supervisor.Bundles/Cogito.Supervisor.Bundles.csproj" />
   </ItemGroup>
 
   <ItemGroup>

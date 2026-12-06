@@ -10,6 +10,8 @@ namespace Build;
 /// supervisor, given a data folder and no settings, must refuse within a minute, printing why, with exit code 2 (no key
 /// source) or 1 (its provider refused its options). Either proves it starts on this machine: the runtime loaded, and the
 /// program ran, read its settings and refused them as it would anywhere. Any other code, no reason, or no exit fails.
+/// An archive carrying the launcher (feature 0040) has it run with no target too, which must refuse with exit code 2 and
+/// its usage: it started here, and asks for nothing to say how it is run.
 /// </summary>
 internal static class Smoke
 {
@@ -18,6 +20,11 @@ internal static class Smoke
 
     // SupervisorProgram.BadArgument: its provider, which checks its options before the key source, refused them
     private const int ProviderRefused = 1;
+
+    // the launcher's refusal, with no target, of a run it can't make, and how its usage starts
+    private const int LauncherRefused = 2;
+
+    private const string LauncherUsage = "Usage: cogito-launcher <target>";
 
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(1);
 

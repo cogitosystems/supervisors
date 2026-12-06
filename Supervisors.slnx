@@ -9,6 +9,7 @@
     <Project Path="src/Cogito.Supervisor.Host/Cogito.Supervisor.Host.csproj" />
     <Project Path="src/Cogito.Supervisor.Aws/Cogito.Supervisor.Aws.csproj" />
     <Project Path="src/Cogito.Supervisor.Azure/Cogito.Supervisor.Azure.csproj" />
+    <Project Path="src/Cogito.Supervisor.Launcher/Cogito.Supervisor.Launcher.csproj" />
     <Project Path="src/Cogito.Supervisor.Local/Cogito.Supervisor.Local.csproj" />
     <Project Path="src/Cogito.Supervisor.Providers/Cogito.Supervisor.Providers.csproj" />
     <Project Path="src/Cogito.Supervisor.Providers.Local/Cogito.Supervisor.Providers.Local.csproj" />
@@ -25,6 +26,7 @@
     <Project Path="tests/Cogito.Supervisor.Host.Tests/Cogito.Supervisor.Host.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Image.Tests/Cogito.Supervisor.Image.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Install.Tests/Cogito.Supervisor.Install.Tests.csproj" />
+    <Project Path="tests/Cogito.Supervisor.Launcher.Tests/Cogito.Supervisor.Launcher.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Protocol.Tests/Cogito.Supervisor.Protocol.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Providers.Tests/Cogito.Supervisor.Providers.Tests.csproj" />
     <Project Path="tests/Cogito.Supervisor.Providers.Local.Tests/Cogito.Supervisor.Providers.Local.Tests.csproj" />

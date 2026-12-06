@@ -12,8 +12,8 @@ namespace Cogito.Supervisor.Providers.Local.Installation;
 /// Installs a <c>local</c> supervisor as a Linux service, and removes it (ADR-0264): its own user, its connection saved
 /// in its store, the store's key sealed by <c>systemd-creds</c> (with the TPM where there is one) and a hardened unit
 /// that loads it. The key reaches <c>systemd-creds</c> on standard input and is written nowhere by this program. It also
-/// places the launcher (the archive's Setup, ADR-0020) when there is none and the one sudoers rule naming it, and the
-/// unit may reach root through them (ADR-0340, ADR-0341). Install is <c>local</c>'s own (#3, D5).
+/// places the launcher (<c>cogito-launcher</c>, the archive's own, ADR-0061) and the one sudoers rule naming it, and the
+/// unit may reach root through them (ADR-0341). Install is <c>local</c>'s own (#3, D5).
 /// <para>
 /// By default, on every machine, it installs a weak host (ADR-0040, ADR-0045): the supervisor is connected at install, as
 /// a gateway's <c>connect</c> connects it, so that the platform holds its store key and releases it at every start, and
@@ -47,14 +47,19 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
     /// <summary><c>0440</c>: what sudo asks of a file in <c>/etc/sudoers.d</c>.</summary>
     private const UnixFileMode SudoersMode = UnixFileMode.UserRead | UnixFileMode.GroupRead;
 
-    /// <summary>The Setup an official supervisor archive carries beside the supervisor (ADR-0020).</summary>
-    private const string SetupBeside = "setup/Cogito2.Gateway.Setup";
+    /// <summary>The launcher every <c>local</c> archive carries beside the supervisor (ADR-0061).</summary>
+    private const string LauncherBeside = "cogito-launcher";
 
     /// <summary>
     /// Where Setup keeps its state, a folder per harness whose gateway is installed (launcher contract <c>2.0</c>): a
-    /// <c>setup.json</c> in any of them says a gateway is installed, whose Setup then owns the launcher (ADR-0340).
+    /// <c>setup.json</c> in any of them says a gateway is installed, which keeps the launcher on uninstall.
     /// </summary>
     private const string GatewayStates = "/etc/cogito/gateway";
+
+    /// <summary>What the launcher keeps: its resident Setup, and the record of its version, which a 0.1.x machine has not.</summary>
+    private const string LauncherState = "/var/lib/cogito/launcher";
+
+    private const string LauncherRecord = LauncherState + "/launcher.json";
 
     /// <summary>The folders a unit with <c>ProtectHome=yes</c> cannot see, and so cannot be started from.</summary>
     private static readonly string[] Homes = ["/home/", "/root/", "/run/user/"];
@@ -193,7 +198,7 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
             await this.Run("useradd", ["--system", "--user-group", "--no-create-home", "--shell", "/usr/sbin/nologin", service]);
         }
 
-        // 6. The launcher and the one sudoers rule naming it, before the preflight that runs them (ADR-0340).
+        // 6. The launcher and the one sudoers rule naming it, before the preflight that runs them (ADR-0061).
         await this.LauncherAsync(binary);
         await this.SudoersRuleAsync(name);
 
@@ -351,14 +356,14 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
 
     /// <summary>
     /// Refused before anything is made when this machine cannot run <c>local</c>: it needs <c>sudo</c>, <c>visudo</c>,
-    /// <c>/etc/sudoers.d</c>, and a launcher, placed already or from the Setup an official archive carries beside the
-    /// supervisor (ADR-0020).
+    /// <c>/etc/sudoers.d</c>, and the launcher the archive carries beside the supervisor (ADR-0061). A machine set up by
+    /// local 0.1.x, whose gateways were installed through a gateway's Setup as the launcher, is reinstalled.
     /// </summary>
     private async Task RequireLocalAsync(string binary)
     {
         if (!(await host.RunAsync("sudo", ["--version"])).Succeeded || !(await host.RunAsync("visudo", ["--version"])).Succeeded)
         {
-            throw Refuse("install needs sudo and visudo: the supervisor reaches root through one sudoers rule naming Setup's launcher. Install sudo.");
+            throw Refuse("install needs sudo and visudo: the supervisor reaches root through one sudoers rule naming its launcher. Install sudo.");
         }
 
         if (!host.DirectoryExists(SystemdUnit.SudoersDirectory))
@@ -366,34 +371,36 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
             throw Refuse($"install needs {SystemdUnit.SudoersDirectory}, where its sudoers rule is written: this sudo reads no such folder.");
         }
 
-        if (!host.FileExists(SetupBesideOf(binary)) && !host.FileExists(Launcher.DefaultPath))
+        if (!host.FileExists(LauncherBesideOf(binary)))
         {
             throw Refuse(
-                $"This archive carries no Setup, so it can't place the launcher. Install an official archive from downloads.cogito2.ai, or place Setup at {Launcher.DefaultPath} (root, 0755) and install again.");
+                $"This archive carries no launcher ({LauncherBesideOf(binary)}), so it can't place one. Install an official archive from downloads.cogito2.ai, which carries {LauncherBeside} beside cogito-supervisor.");
+        }
+
+        // a gateway installed while a gateway's Setup was the launcher, which this launcher holds no Setup to answer for
+        var harnesses = this.InstalledHarnesses();
+        if (harnesses.Count > 0 && !host.FileExists(LauncherRecord))
+        {
+            throw Refuse(
+                $"This machine was set up by local 0.1.x: harness{(harnesses.Count > 1 ? "es" : string.Empty)} {string.Join(", ", harnesses)} {(harnesses.Count > 1 ? "were" : "was")} installed through a gateway's Setup as the launcher, and {Launcher.DefaultPath} has no Setup to answer for {(harnesses.Count > 1 ? "them" : "it")}. Reinstall: remove each harness from this machine in the web app, without keeping its data (or 'sudo /usr/local/sbin/cogito-gateway-setup purge --harness <id>'), uninstall the old supervisor ('sudo ./supervisor.sh uninstall' from its folder), then install this one again. Nothing was changed.");
         }
     }
 
-    /// <summary>The archive's Setup, in <c>setup/</c> beside the supervisor's own binary.</summary>
-    private static string SetupBesideOf(string binary) => $"{binary[..(binary.LastIndexOf('/') + 1)]}{SetupBeside}";
+    /// <summary>The archive's launcher, beside the supervisor's own binary.</summary>
+    private static string LauncherBesideOf(string binary) => $"{binary[..(binary.LastIndexOf('/') + 1)]}{LauncherBeside}";
 
     /// <summary>
-    /// The launcher, the archive's Setup copied to <c>/usr/local/sbin/cogito-gateway-setup</c>, root's and <c>0755</c>,
-    /// written under another name and renamed; only when there is none, since one there was placed by hand or by an installed
-    /// version, which outranks the archive (ADR-0282, ADR-0340, ADR-0020).
+    /// The launcher, the archive's <c>cogito-launcher</c> copied to <c>/usr/local/sbin/cogito-launcher</c>, root's and
+    /// <c>0755</c>, written under another name and renamed; every time, replacing one placed before, since it is the
+    /// supervisor's and moves with it (ADR-0061).
     /// </summary>
     private async Task LauncherAsync(string binary)
     {
-        if (host.FileExists(Launcher.DefaultPath))
-        {
-            output.WriteLine($"{Launcher.DefaultPath} is there already, placed by hand or by an installed version, and is kept.");
-            return;
-        }
-
         var temporary = Launcher.DefaultPath + ".new";
-        host.CopyFile(SetupBesideOf(binary), temporary, LauncherMode);
+        host.CopyFile(LauncherBesideOf(binary), temporary, LauncherMode);
         await this.Run("chown", ["root:root", temporary]);
         host.MoveFile(temporary, Launcher.DefaultPath);
-        output.WriteLine($"Placed {Launcher.DefaultPath}, the Setup this archive carries.");
+        output.WriteLine($"Placed {Launcher.DefaultPath}, the launcher this archive carries.");
     }
 
     /// <summary>
@@ -471,14 +478,15 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
             _ => $"Removed {service}.service.",
         });
 
-        // a local supervisor's rule goes with it; the launcher too, unless a gateway is installed, whose own Setup owns it
-        // from then on (ADR-0340). The gateway itself is never touched.
+        // a local supervisor's rule goes with it; the launcher and what it keeps too, unless a gateway is installed, which
+        // its resident Setup answers for (ADR-0061). The gateway itself, and a gateway's Setup at
+        // /usr/local/sbin/cogito-gateway-setup, are never touched.
         if (hasRule)
         {
             host.DeleteFile(sudoersPath);
-            if (this.AnyGatewayInstalled())
+            if (this.InstalledHarnesses().Count > 0)
             {
-                output.WriteLine($"Removed {sudoersPath}. A gateway is installed here, so {Launcher.DefaultPath} and the gateway are kept.");
+                output.WriteLine($"Removed {sudoersPath}. A gateway is installed here, so {Launcher.DefaultPath}, {LauncherState} and the gateway are kept.");
             }
             else
             {
@@ -487,7 +495,12 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
                     host.DeleteFile(Launcher.DefaultPath);
                 }
 
-                output.WriteLine($"Removed {sudoersPath} and {Launcher.DefaultPath}.");
+                if (host.DirectoryExists(LauncherState))
+                {
+                    host.DeleteDirectory(LauncherState);
+                }
+
+                output.WriteLine($"Removed {sudoersPath}, {Launcher.DefaultPath} and {LauncherState}.");
             }
         }
 
@@ -650,9 +663,12 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         }
     }
 
-    // whether Setup holds a gateway for any harness: /etc/cogito/gateway/*/setup.json
-    private bool AnyGatewayInstalled() =>
-        host.DirectoriesIn(GatewayStates).Any(folder => host.FileExists($"{folder.TrimEnd('/')}/setup.json"));
+    // the harnesses Setup holds a gateway for: /etc/cogito/gateway/*/setup.json
+    private List<string> InstalledHarnesses() =>
+        [.. host.DirectoriesIn(GatewayStates)
+            .Where(folder => host.FileExists($"{folder.TrimEnd('/')}/setup.json"))
+            .Select(folder => folder.TrimEnd('/')[(folder.TrimEnd('/').LastIndexOf('/') + 1)..])
+            .Order(StringComparer.Ordinal)];
 
     /// <summary>The key in hand, given to the store's composition as a source: a copy, since the composition zeroes what it reads.</summary>
     private sealed class InstallersKey(byte[] key) : IStoreKeySource

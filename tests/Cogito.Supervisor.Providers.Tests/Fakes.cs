@@ -38,7 +38,11 @@ internal sealed class FakeBundles : IBundleSource
 {
     public List<string> Deleted { get; } = [];
 
-    public Task<Bundle> GetAsync(IWorkReporter work, string version, CancellationToken cancellationToken) => Task.FromResult(new Bundle($"/bundles/{version}.tar.gz"));
+    // What each bundle's manifest says its Setup speaks (ADR-0062): none, by default, as every bundle before the field.
+    public IReadOnlyList<string>? LauncherContracts { get; set; }
+
+    public Task<Bundle> GetAsync(IWorkReporter work, string version, CancellationToken cancellationToken) =>
+        Task.FromResult(new Bundle($"/bundles/{version}.tar.gz", this.LauncherContracts));
 
     public Task InstalledAsync(Bundle bundle, CancellationToken cancellationToken)
     {

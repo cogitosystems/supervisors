@@ -5,7 +5,7 @@ gateway itself: it runs **Setup**, the program released with every harness versi
 (cogito2 ADR-0277), through the one path a sudoers rule lets it run as root (cogito2 ADR-0278). This page is what a
 supervisor expects of Setup. It is owned here, on the same terms as the platform protocol
 ([ADR-0010](../docs/architecture/0010-the-protocol-is-written-down-here.md)): Setup, which is cogito2's, checks itself
-against a copy. It is version `2.4`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
+against a copy. It is version `2.5`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
 and no target or option is removed or changes meaning within a major version. Its version, and the supervisor
 protocol's, are also in [`versions.json`](versions.json)
 ([ADR-0042](../docs/architecture/0042-the-contracts-versions-are-in-protocol-versions-json.md)).
@@ -38,22 +38,66 @@ was first written ([ADR-0047](../docs/architecture/0047-a-supervisor-held-key-is
 as `install`'s `--key-source keyvault|secretsmanager`, which neither side released; ADR-0056 rewrote it in place, and
 Setup and the gateway read no cloud.
 
+`2.5` ([ADR-0062](../docs/architecture/0062-a-bundle-states-the-launcher-contracts-its-setup-speaks.md)) adds
+`launcher` to a bundle's `manifest.json`: the contracts its Setup speaks ([below](#the-bundles-manifest)). A supervisor
+refuses a bundle stating none of its major before it runs the launcher. It is additive: a bundle without the field is
+driven as before, and a Setup ignores what it doesn't write. With it, `local`'s launcher is the supervisor's own
+`cogito-launcher` ([ADR-0061](../docs/architecture/0061-local-runs-bundles-through-a-launcher-of-its-own.md)), which runs
+a verified bundle's Setup; Setup's targets, options, output and exit codes are unchanged.
+
 ## The launcher
 
-- **Path:** `/usr/local/sbin/cogito-gateway-setup`, owned by root, `0755`. It is a Setup: the supervisor's install
-  places the one its archive carries when there is none, and Setup keeps it current as versions are installed, never
-  replacing it with an older version's. Whichever Setup the launcher is, it runs the target with the Setup of the version
-  installed for the harness named, or of the bundle given.
-- **The sudoers rule:** one file, `/etc/sudoers.d/cogito-{name}`, `0440`, owned by root, holding one rule: the
-  supervisor's own user may run the launcher as root, and nothing else.
+The launcher is the one program a supervisor runs as root on a harness's machine. Whichever it is, it runs each target
+with a Setup: the bundle's, given `--bundle`, or one that answers for the gateways already installed.
+
+- **`local`'s launcher** ([ADR-0061](../docs/architecture/0061-local-runs-bundles-through-a-launcher-of-its-own.md)):
+  `/usr/local/sbin/cogito-launcher`, owned by root, `0755`, the supervisor's own program, which every `local` archive
+  carries and its install places, replacing one placed before. It isn't a Setup:
+  - given `--bundle <path>`, it extracts the bundle into `/var/lib/cogito/launcher/staging/<guid>/`, verifies its
+    signature against the supervisor's bundle keys, and refuses (`2`) a bundle that doesn't verify, isn't built for the
+    machine's runtime identifier, or states no launcher contract of its major ([below](#the-bundles-manifest)); then runs
+    the bundle's own Setup with the target and every other option, standard input passed through, which stages the
+    bundle as it does from any extracted bundle. It keeps that Setup as its **resident**,
+    `/var/lib/cogito/launcher/setup/Cogito2.Gateway.Setup`, when it is newer in SemVer order than the one it holds, and
+    deletes what it extracted.
+  - without `--bundle`, it runs the resident Setup with the target, which answers as Setup's launcher does. On a machine
+    where no bundle has been run through it, it answers `status` itself, nothing installed
+    ([below](#status)), and refuses (`2`) every other target, its last line saying no harness bundle has been run on
+    this machine yet.
+  - it refuses (`2`) to run unless it is root, and its own file, the resident and every folder above them are root's and
+    writable by no one else.
+  - Setup's output and exit code are its own; its own lines start `cogito-launcher:`, and never `sudo:`.
+- **`azure`'s and `aws`'s launcher**: `/usr/local/sbin/cogito-gateway-setup`, owned by root, `0755`. It is a Setup,
+  placed on the VM from the first bundle it is given, and Setup keeps it current as versions are installed, never
+  replacing it with an older version's. It runs the target with the Setup of the version installed for the harness
+  named, or of the bundle given.
+- **The sudoers rule** (`local`): one file, `/etc/sudoers.d/cogito-{name}`, `0440`, owned by root, holding one rule:
+  the supervisor's own user may run the launcher as root, and nothing else.
 
   ```
-  cogito-{name} ALL=(root) NOPASSWD: /usr/local/sbin/cogito-gateway-setup
+  cogito-{name} ALL=(root) NOPASSWD: /usr/local/sbin/cogito-launcher
   ```
 
   `{name}` is the supervisor's installed name (`cogito-{name}` is also its user and its service).
-- **How it is run:** `sudo -n /usr/local/sbin/cogito-gateway-setup {target} [options]`, never prompting for a password.
-  Standard output and standard error are read together.
+- **How it is run** (`local`): `sudo -n /usr/local/sbin/cogito-launcher {target} [options]`, never prompting for a
+  password. Standard output and standard error are read together.
+
+## The bundle's manifest
+
+A harness bundle's `manifest.json` names its `version` and `rid`, and since `2.5` the launcher contracts its Setup
+speaks, one `MAJOR.MINOR` per major:
+
+```json
+{ "version": "1.4.0", "rid": "linux-x64", "launcher": ["2.5"] }
+```
+
+A supervisor that holds the bundle (`local`, which downloads it) reads `launcher` before it runs the launcher, and fails
+the action when no entry shares its own major, naming the release and both contracts: `Harness release echo 1.4.0's
+Setup speaks launcher contract 3.0, and this supervisor speaks 2.5: a supervisor release that speaks 3 installs it.`
+The bundle is deleted, and the harness keeps the version it has. A bundle without `launcher`, or one that isn't a list
+of `MAJOR.MINOR`, is driven as before. A lower or higher minor of the same major is driven: each target added in a minor
+fails by name on a Setup before it. `local`'s launcher checks the same, refusing (`2`) in the same words. `azure` and
+`aws` don't hold the bundle, and don't read it.
 
 ## Gateways
 
@@ -68,8 +112,8 @@ A machine holds a **gateway per harness**, each acted on alone. Each has its own
 
 The versions under `/opt/cogito/gateway/<version>/` are shared: each gateway runs the version installed for it, and a
 version stays while any gateway runs it. While a gateway is installed, Setup's state for it is at
-`/etc/cogito/gateway/<id>/setup.json`; a supervisor reads nothing in it, but its uninstall keeps the launcher while any
-such file exists.
+`/etc/cogito/gateway/<id>/setup.json`; a supervisor reads nothing in it, but its uninstall keeps the launcher (and
+`local`'s, what it keeps) while any such file exists.
 
 `<id>` is the harness's id as the platform gives it, 32 hexadecimal digits.
 
@@ -108,7 +152,8 @@ waits for it to end before the next.
   whose key on standard input names another harness.
 - **`--bundle <path>`**: a harness bundle (`.tar.gz`) on the machine, downloaded by the supervisor and checked against
   the assignment's `sha256` ([work.md](work.md)). Setup verifies the bundle's signature, stages it, and runs that
-  version's Setup with the target.
+  version's Setup with the target. `local`'s launcher verifies it first, and runs the bundle's own Setup without the
+  option ([above](#the-launcher)).
 - **`--key -`**: a connection key is on standard input, and nothing else is: the key alone, which the supervisor fetched
   for this install ([work.md](work.md#post-supervisorsidworkharnesskey)). `--key` takes nothing but `-`: a key is never
   an argument, a file or a log line. Setup refuses (`2`) anything else.
@@ -253,7 +298,8 @@ for a password. It then exits `1`, the same as a Setup failure, so the code alon
 **refusal by `sudo`** when:
 
 - the exit code is `127`: `sudo` itself couldn't be run; or
-- any line of the output starts with `sudo:` (or `sudo-rs:`), which Setup never writes.
+- any line of the output starts with `sudo:` (or `sudo-rs:`), which neither Setup nor `local`'s launcher writes.
 
 A supervisor reports a refusal by `sudo` with its provider's remedy (for `local`: install the supervisor again, which
-writes the rule), not as Setup's failure.
+writes the rule), not as Setup's failure. A refusal by `local`'s launcher itself is exit `2`, its last line starting
+`cogito-launcher:`, and is reported with that line.

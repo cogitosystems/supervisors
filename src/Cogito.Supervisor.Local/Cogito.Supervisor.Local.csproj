@@ -23,12 +23,28 @@
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- the launcher is referenced to be built, not run in this process: it is published self-contained of its own below -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="../Cogito.Supervisor.Host/Cogito.Supervisor.Host.csproj" />
     <ProjectReference Include="../Cogito.Supervisor.Providers.Local/Cogito.Supervisor.Providers.Local.csproj" />
   </ItemGroup>
+
+  <!-- local's launcher, cogito-launcher (feature 0040, ADR-0061), is published beside the supervisor for the same runtime
+       identifier, and so is in its archive. Referenced here, without its assembly, so that it is restored and built with
+       this project; a fork's variant built on local declares the same in its own project (ADR-0024). -->
+  <ItemGroup>
+    <ProjectReference Include="../Cogito.Supervisor.Launcher/Cogito.Supervisor.Launcher.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+
+  <Target Name="PublishLauncher" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' != ''">
+    <MSBuild
+      Projects="../Cogito.Supervisor.Launcher/Cogito.Supervisor.Launcher.csproj"
+      Targets="Publish"
+      Properties="RuntimeIdentifier=$(RuntimeIdentifier);Configuration=$(Configuration);PublishDir=$([MSBuild]::EnsureTrailingSlash('$(PublishDir)'))" />
+  </Target>
 
   <ItemGroup>
     <None Update="appsettings.Development.json">

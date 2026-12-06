@@ -174,6 +174,51 @@ public sealed class AssignmentBundlesTests : IDisposable
         await Assert.That(AssignmentBundles.RidOf(linux: false, Architecture.X64)).IsNull();
     }
 
+    // Feature 0040, R6: the manifest is read from the bundle as downloaded, for the launcher contracts its Setup speaks
+    [Test]
+    [Arguments("""{ "version": "1.4.0", "rid": "linux-x64", "launcher": ["3.0"] }""", "3.0")]
+    [Arguments("""{ "version": "1.4.0", "rid": "linux-x64", "launcher": ["2.6", "3.0"] }""", "2.6 3.0")]
+    [Arguments("""{ "version": "1.4.0", "rid": "linux-x64" }""", null)]
+    public async Task TheBundlesLauncherContractsAreReadFromItsManifest(string manifest, string? contracts)
+    {
+        this.downloads.Replaced = TarGz(("./manifest.json", manifest), ("./setup/Cogito2.Gateway.Setup", "setup"));
+        var address = EchoRelease.Address("1.4.0", "linux-x64");
+        var work = Work([new WorkBundle("linux-x64", address, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(this.downloads.Replaced)))]);
+
+        var bundle = await this.Bundles("linux-x64").GetAsync(work, "1.4.0", CancellationToken.None);
+
+        await Assert.That(bundle.LauncherContracts is null ? null : string.Join(' ', bundle.LauncherContracts)).IsEqualTo(contracts);
+        await Assert.That(File.Exists(bundle.Path)).IsTrue();
+    }
+
+    [Test]
+    public async Task ABundleWhoseManifestCantBeReadStatesNone()
+    {
+        var work = Work(EchoRelease.Bundles("1.0.0", "linux-x64"));
+
+        var bundle = await this.Bundles("linux-x64").GetAsync(work, "1.0.0", CancellationToken.None);
+
+        await Assert.That(bundle.LauncherContracts).IsNull();
+    }
+
+    private static byte[] TarGz(params (string Name, string Contents)[] files)
+    {
+        using var buffer = new MemoryStream();
+        using (var gzip = new System.IO.Compression.GZipStream(buffer, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true))
+        using (var tar = new System.Formats.Tar.TarWriter(gzip, System.Formats.Tar.TarEntryFormat.Pax))
+        {
+            foreach (var (name, contents) in files)
+            {
+                tar.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, name)
+                {
+                    DataStream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(contents)),
+                });
+            }
+        }
+
+        return buffer.ToArray();
+    }
+
     private static FakeReporter Work(IReadOnlyList<WorkBundle>? bundles) =>
         new(new WorkAssignment(
             Guid.NewGuid().ToString("N"),

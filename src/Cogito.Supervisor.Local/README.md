@@ -49,9 +49,14 @@ With `local` (cogito2 feature 0171), the machine holds **a gateway per harness**
 ([ADR-0028](../../docs/architecture/0028-setup-holds-a-gateway-per-harness.md)), each set up by Setup, the program
 released with every harness version (cogito2's `gateway/README.md`, *Setting up a machine*), with its own service
 (`cogito-gateway-<harness>`), user, data folder (`/var/lib/cogito/gateway/<harness>`), sealed credential and loopback
-ports. The supervisor reaches root only by running the **launcher**, `/usr/local/sbin/cogito-gateway-setup`, with
-`sudo -n`, through the one sudoers rule its install writes (cogito2 ADR-0340), and names the assignment's harness to every
-target (`--harness <id>`, 32 hexadecimal digits; [launcher contract `2.0`](../../protocol/launcher.md)). Every action
+ports. The supervisor reaches root only by running its **launcher**, `/usr/local/sbin/cogito-launcher`, with
+`sudo -n`, through the one sudoers rule its install writes, and names the assignment's harness to every target
+(`--harness <id>`, 32 hexadecimal digits; [launcher contract `2.5`](../../protocol/launcher.md)). The launcher is the
+supervisor's own, not a gateway's Setup
+([ADR-0061](../../docs/architecture/0061-local-runs-bundles-through-a-launcher-of-its-own.md)): given a bundle, it
+verifies its signature against the supervisor's bundle keys and runs that bundle's own Setup, and it keeps the newest
+Setup it has so run to run the targets given no bundle. On a machine where no bundle has been run yet, it answers
+`status` (nothing installed) and refuses the rest. Every action
 first runs `status --harness`, which says what Setup holds of that harness (the version installed, whether its data
 folder holds a connection, whether its gateway runs; cogito2 ADR-0343), and decides each step from that, so each is
 safe to repeat:
@@ -82,12 +87,16 @@ release's bundles come with the assignment, each with its runtime identifier, ad
 the supervisor takes the one for this machine (`linux-x64` or `linux-arm64`), downloads it to
 `<data>/bundles/<sha256>.tar.gz.part`, checks its SHA-256 and renames it to `<sha256>.tar.gz`. The work fails, naming
 the release, when there is no bundle for this machine (`echo 1.0.0 has no bundle for linux-arm64`), the download fails
-(its address and status), or the SHA-256 differs (both digests), and Setup is given nothing. Once Setup has installed
-or upgraded from it, whether it succeeded or not, `<data>/bundles/` is emptied, so a redeploy downloads it again. The
-supervisor checks nothing else in a bundle: the launcher checks its signature before anything in it runs (cogito2
-ADR-0282).
+(its address and status), or the SHA-256 differs (both digests), and Setup is given nothing. It then reads the bundle's
+`manifest.json`, nothing extracted or run, and fails the work when its Setup states no launcher contract this supervisor
+speaks ([ADR-0062](../../docs/architecture/0062-a-bundle-states-the-launcher-contracts-its-setup-speaks.md): `Harness
+release echo 1.4.0's Setup speaks launcher contract 3.0, and this supervisor speaks 2.5: a supervisor release that speaks
+3 installs it.`); the harness keeps the version it has. A bundle stating none is driven as before. Once Setup has
+installed or upgraded from it, whether it succeeded or not, `<data>/bundles/` is emptied, so a redeploy downloads it
+again. The launcher checks its signature before anything in it runs, and Setup checks it again (cogito2 ADR-0282).
 
-Its preflight has one check of its own: `setup` (`sudo -n` runs the launcher's `check`, which passes).
+Its preflight has one check of its own: `setup` (`sudo -n` runs the launcher's `check`, which passes; on a machine where
+no bundle has been run, that `sudo` runs the launcher, whose Setup checks the machine once a harness is deployed).
 
 An environment of kind `local` is **one machine** (cogito2 ADR-0339):
 the first supervisor to enrol with that kind holds it, a second supervisor is refused when it is added and when it
@@ -98,9 +107,12 @@ refuses a harness beyond it, and it is unlimited until set. Set it to what the m
 the supervisor checks neither. Deleting the supervisor frees the machine, and one added in its place deploys its
 harnesses afresh.
 
-**From launcher `1.0`.** A machine set up by a Setup that speaks launcher contract `1.0` (one gateway, its state at
-`/etc/cogito/gateway/setup.json`) is not upgraded in place: remove its harness, uninstall its gateway
-(`sudo cogito-gateway-setup purge`) and the supervisor, and install again from an archive whose Setup speaks `2.0`.
+**From local 0.1.x.** A machine set up by local 0.1.x, whose launcher was a gateway's Setup at
+`/usr/local/sbin/cogito-gateway-setup`, is reinstalled ([ADR-0061](../../docs/architecture/0061-local-runs-bundles-through-a-launcher-of-its-own.md)):
+`install` refuses it (exit 2, nothing changed), naming its harnesses, while any `/etc/cogito/gateway/<harness>/setup.json`
+exists and `/var/lib/cogito/launcher/launcher.json` doesn't. Remove each harness from the machine without keeping its
+data, uninstall the old supervisor, and install again. A machine set up by a Setup that speaks launcher contract `1.0`
+(one gateway, its state at `/etc/cogito/gateway/setup.json`) is reinstalled the same way.
 
 
 ## The store key
@@ -208,7 +220,8 @@ A folder built by hand rather than extracted from a supervisor archive needs `ch
 first.
 
 Without `--key` it asks for the connection key. It first refuses (exit 2, nothing written) a machine without `sudo`,
-`visudo` or `/etc/sudoers.d`, and a folder without `setup/Cogito2.Gateway.Setup` on a machine with no launcher.
+`visudo` or `/etc/sudoers.d`, a folder without `cogito-launcher` beside `cogito-supervisor`, and a machine set up by
+local 0.1.x ([above](#the-provider-local)).
 
 **The key source is `cogito2` unless you name `systemd`**
 ([ADR-0045](../../docs/architecture/0045-a-weak-hosts-identity-is-sealed-and-cogito2-is-the-default.md), superseding
@@ -219,11 +232,9 @@ systemd` seals the store key to the machine instead, for a machine that must sta
 Install asks `systemd-creds has-tpm2` whether systemd has a TPM, and seals with it where it has, whichever it seals. Any
 other `--key-source` is refused (exit 2) before anything is made.
 
-**Setup.** The official archive carries Setup in `setup/`, added by the releases repository
-([ADR-0020](../../docs/architecture/0020-the-official-local-archive-carries-setup.md)). An archive built here, or by a
-fork, carries none: install from an official archive from `downloads.cogito2.ai`, or place Setup (from `setup/` in any
-bundle of the harness you will deploy) at `/usr/local/sbin/cogito-gateway-setup` yourself, root's and `0755`, then
-install. As root it:
+**The launcher.** Every `local` archive, official or built here (`./build.sh archive`), carries `cogito-launcher` beside
+`cogito-supervisor` ([ADR-0061](../../docs/architecture/0061-local-runs-bundles-through-a-launcher-of-its-own.md)); no
+archive carries a gateway's Setup, and no supervisor release names a gateway. As root it:
 
 1. with `systemd`, makes a store key, opens the store in the data folder with it and saves the connection there, and
    seals the key with `systemd-creds` to `/etc/credstore.encrypted/cogito-supervisor-store-key`: with
@@ -233,11 +244,12 @@ install. As root it:
    with `cogito2`, connects the supervisor instead and seals its identity to
    `/etc/credstore.encrypted/cogito-supervisor-identity` the same way ([Weak hosts, the default](#weak-hosts-the-default));
 2. creates the system user `cogito-supervisor`;
-3. places the launcher `/usr/local/sbin/cogito-gateway-setup` (root's, `0755`) from `setup/`, **only when
-   there is none**, since one there was placed by hand or by an installed version, which outranks the archive; and writes
-   `/etc/sudoers.d/cogito-supervisor` (`0440`), checked with `visudo -cf` before it is moved into place, holding the one
-   rule `cogito-supervisor ALL=(root) NOPASSWD: /usr/local/sbin/cogito-gateway-setup`: the supervisor's user may run
-   that one root-owned program, which runs only root-owned versions staged from signed bundles, and nothing else;
+3. places the launcher `/usr/local/sbin/cogito-launcher` (root's, `0755`) from beside the supervisor, every time,
+   replacing one an older supervisor placed; and writes `/etc/sudoers.d/cogito-supervisor` (`0440`), checked with
+   `visudo -cf` before it is moved into place, holding the one rule
+   `cogito-supervisor ALL=(root) NOPASSWD: /usr/local/sbin/cogito-launcher`: the supervisor's user may run that one
+   root-owned program, which runs only a Setup from a bundle it has verified, or the one it kept from one, and nothing
+   else;
 4. writes `/etc/systemd/system/cogito-supervisor.service`, which runs the supervisor as that user with
    `--key-source systemd --key-protection hardware` (or `disk`, [below](#weak-hosts-the-default)) and the credential
    `store-key`, or with `--key-source cogito2` and the credential `identity`, confined to its data folder, and not
@@ -297,9 +309,10 @@ stops and disables the service and deletes its unit and its sealed key, or a wea
 folder is kept unless `--delete-data` is given; without the key it opens nothing, so keep it only if you hold the key
 yourself. A weak host's folder opens again only through a new install with a connection key for the same supervisor,
 whose key the platform holds. A `local`
-supervisor's sudoers rule goes too, and the launcher with it unless any gateway is installed
-(`/etc/cogito/gateway/<harness>/setup.json`), whose own Setup owns the launcher from then on. No gateway is touched:
-`sudo cogito-gateway-setup uninstall --harness <id>` or `purge --harness <id>` removes one.
+supervisor's sudoers rule goes too, and the launcher and what it keeps (`/var/lib/cogito/launcher/`) with it unless any
+gateway is installed (`/etc/cogito/gateway/<harness>/setup.json`), which its kept Setup answers for. No gateway is
+touched: `sudo cogito-launcher uninstall --harness <id>` or `purge --harness <id>` removes one. A
+`/usr/local/sbin/cogito-gateway-setup` that a gateway's Setup placed is Setup's, and is never touched.
 
 #### Weak hosts, the default
 

@@ -78,7 +78,7 @@ public sealed class UninstallTests : InstallerTestBase
 
         await Assert.That(exitCode).IsEqualTo(0);
         await Assert.That(this.Host.Lines).Contains("systemctl disable --now cogito-edge-2");
-        await Assert.That(this.Host.Files.Keys.Order().ToArray()).IsEquivalentTo(new[] { CredentialPath, Setup, Sudoers, UnitPath });
+        await Assert.That(this.Host.Files.Keys.Order().ToArray()).IsEquivalentTo(new[] { CredentialPath, LauncherBeside, Sudoers, UnitPath });
         await Assert.That(Directory.Exists(edge)).IsFalse();
         await Assert.That(File.Exists(this.StorePath)).IsTrue();
     }

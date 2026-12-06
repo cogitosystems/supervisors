@@ -1,3 +1,4 @@
+using Cogito.Supervisor.Bundles;
 using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Providers.Setup;
@@ -28,6 +29,13 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
 
     // The launcher contract that added install-key, and install's --key-sealed and --store-key-sealed (ADR-0056).
     public const string SealingContract = "2.4";
+
+    // The launcher contract this supervisor speaks (protocol/versions.json's launcher): a bundle whose manifest states
+    // none of its major is refused before the launcher is run (ADR-0062, launcher contract 2.5).
+    public const string LauncherContract = LauncherContracts.Current;
+
+    // How a line local's launcher writes itself starts (feature 0040): never Setup's, nor sudo's.
+    public const string LauncherPrefix = "cogito-launcher: ";
 
     // The levels machine-configure takes (--maintenance).
     public static readonly IReadOnlyList<string> MaintenanceLevels = ["off", "security", "managed"];
@@ -332,6 +340,12 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
         }
 
         var said = result.Lines.LastOrDefault() ?? "it said nothing";
+        if (result.ExitCode == 2 && said.StartsWith(LauncherPrefix, StringComparison.Ordinal))
+        {
+            // local's launcher refused it itself, before any Setup ran (feature 0040): no bundle has been run, say
+            throw new WorkFailedException($"The launcher refused {target}: {said[LauncherPrefix.Length..]}");
+        }
+
         if (result.ExitCode == 2 && MachineTargets.TryGetValue(target, out var known))
         {
             throw new WorkFailedException(
@@ -440,9 +454,19 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
         }
     }
 
+    // The bundle, refused when its manifest states no launcher contract of this supervisor's major (ADR-0062): before the
+    // launcher is run, so the harness keeps what it has, and deleted as on any failure.
     private async Task<Bundle> FetchAsync(IWorkReporter work, string version, CancellationToken cancellationToken)
     {
         await work.ReportAsync(WorkPhases.Provisioning, $"Downloading {version}.", cancellationToken: cancellationToken);
-        return await bundles.GetAsync(work, version, cancellationToken);
+        var bundle = await bundles.GetAsync(work, version, cancellationToken);
+        if (LauncherContracts.Speaks(bundle.LauncherContracts, LauncherContract))
+        {
+            return bundle;
+        }
+
+        await bundles.InstalledAsync(bundle, CancellationToken.None);
+        var release = work.Assignment.Runtime is { } runtime ? $"{runtime} {version}" : version;
+        throw new WorkFailedException(LauncherContracts.Refusal(release, bundle.LauncherContracts!, LauncherContract));
     }
 }
