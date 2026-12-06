@@ -37,7 +37,7 @@ public sealed partial class LocalProviderTests : IDisposable
     public LocalProviderTests()
     {
         Directory.CreateDirectory(this.data);
-        this.launcher = new FakeLauncher(Path.Combine(this.data, "cogito-gateway-setup"));
+        this.launcher = new FakeLauncher(Path.Combine(this.data, "cogito-launcher"));
     }
 
     public void Dispose()
@@ -485,6 +485,20 @@ public sealed partial class LocalProviderTests : IDisposable
         await Assert.That(checks.All(check => check.Status == PreflightStatus.Passed)).IsTrue();
         await Assert.That(this.launcher.Runs.Single().Arguments).IsEquivalentTo(["check"]);
         await Assert.That(this.downloads.Requested).IsEmpty();
+    }
+
+    // Feature 0040, Scenario: no resident: the launcher runs, and has no Setup to check with until a harness is deployed
+    [Test]
+    public async Task OnAMachineWhereNoBundleHasBeenRunThePreflightPasses()
+    {
+        this.launcher.Failing["check"] = new LauncherResult(
+            2, "cogito-launcher: no harness bundle has been run on this machine yet, so there is no Setup to run check with: deploying a harness brings one.");
+
+        var setup = (await this.Provider().PreflightAsync(CancellationToken.None)).Single(check => check.Name == LocalProvider.SetupCheck);
+
+        await Assert.That(setup.Status).IsEqualTo(PreflightStatus.Passed);
+        await Assert.That(setup.Message).IsEqualTo(
+            $"sudo runs {this.launcher.Path}; no harness bundle has been run on this machine yet, so Setup's check runs once a harness is deployed.");
     }
 
     [Test]

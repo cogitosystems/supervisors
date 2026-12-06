@@ -5,15 +5,16 @@ using Microsoft.Extensions.Logging;
 namespace Cogito.Supervisor.Providers.Local;
 
 /// <summary>
-/// <c>sudo -n /usr/local/sbin/cogito-gateway-setup …</c> (ADR-0278, ADR-0340): the launcher, run as root through the one
-/// sudoers rule the supervisor's install wrote, never prompting for a password. Each run is logged with its target, the
+/// <c>sudo -n /usr/local/sbin/cogito-launcher …</c> (ADR-0061): <c>local</c>'s own launcher, run as root through the one
+/// sudoers rule the supervisor's install wrote, never prompting for a password, which runs a verified bundle's Setup or the
+/// newest it has kept. Each run is logged with its target, the
 /// harness it names, its exit code and duration, and what Setup wrote at Debug; Setup writes no key, and the key given
 /// goes to its standard input.
 /// </summary>
 public sealed class Launcher(IProcesses processes, string workingDirectory, ILogger<Launcher> logger, string path = Launcher.DefaultPath) : ILauncher
 {
-    /// <summary>Where the supervisor's install and Setup itself place the launcher (ADR-0278).</summary>
-    public const string DefaultPath = SetupActions.LauncherPath;
+    /// <summary>Where the supervisor's install places its launcher (ADR-0061): not a gateway's Setup, as azure's and aws's machines have.</summary>
+    public const string DefaultPath = "/usr/local/sbin/cogito-launcher";
 
     public string Path => path;
 

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using Cogito.Supervisor.Bundles;
 using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Providers.Local;
@@ -9,8 +10,10 @@ namespace Cogito.Supervisor.Providers.Local;
 /// The assignment's bundle for this machine (ADR-0019): the one of its release's bundles whose runtime identifier is this
 /// machine's, downloaded from the address the assignment names to <c>&lt;data&gt;/bundles/&lt;sha256&gt;.tar.gz.part</c>,
 /// its SHA-256 checked against the assignment's, then renamed to <c>&lt;sha256&gt;.tar.gz</c>, so that a download cut
-/// short or not the one assigned is never given to Setup. Setup checks its signature before anything in it runs (cogito2
-/// ADR-0282). Once Setup has installed or upgraded from it, it is deleted, with anything else in the folder (#7, D3).
+/// short or not the one assigned is never given to Setup. Its manifest is then read from it, nothing extracted or run, for
+/// the launcher contracts its Setup speaks (ADR-0062). The launcher checks its signature before anything in it runs
+/// (ADR-0061, cogito2 ADR-0282). Once Setup has installed or upgraded from it, it is deleted, with anything else in the
+/// folder (#7, D3).
 /// </summary>
 public sealed partial class AssignmentBundles(string dataDirectory, HttpClient http, ILogger<AssignmentBundles> logger, string? rid) : IBundleSource
 {
@@ -102,7 +105,25 @@ public sealed partial class AssignmentBundles(string dataDirectory, HttpClient h
         }
 
         logger.LogInformation("Downloaded {Release}'s bundle for {Rid} from {Address}: {Bytes} bytes, SHA-256 {Sha256}.", release, machine, address.AbsoluteUri, new FileInfo(path).Length, expected);
-        return new Bundle(path);
+        return new Bundle(path, this.LauncherContractsOf(release, path));
+    }
+
+    // What the bundle's manifest says its Setup speaks; none when it says nothing readable, as a bundle before the field:
+    // the launcher refuses a bundle that isn't one, by its signature, before anything in it runs
+    private IReadOnlyList<string>? LauncherContractsOf(string release, string path)
+    {
+        try
+        {
+            var contracts = BundleArchive.ReadManifest(path)?.LauncherContracts;
+            logger.LogDebug(
+                "{Release}'s Setup speaks launcher contract {Contracts}.", release, contracts is null ? "unstated" : string.Join(", ", contracts));
+            return contracts;
+        }
+        catch (Exception exception) when (exception is BundleException or IOException)
+        {
+            logger.LogWarning("{Release}'s bundle's manifest could not be read: {Reason} The launcher checks the bundle before anything in it runs.", release, exception.Message);
+            return null;
+        }
     }
 
     /// <summary>

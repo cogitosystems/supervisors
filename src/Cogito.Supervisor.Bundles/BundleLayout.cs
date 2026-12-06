@@ -1,6 +1,7 @@
 // Copied from cogitosystems/cogito2@54d2323a6b8548e1a123d0b34d4f39c22a0c1aff,
 // gateway/src/Cogito2.Gateway.Setup/Bundles/BundleLayout.cs (feature 0001, ADR-0007), over System.IO rather than Setup's
-// host, refusing with a BundleException, and less Current and SetupLocation, which are where the running Setup is.
+// host, refusing with a BundleException, and less Current and SetupLocation, which are where the running Setup is; and
+// reading the manifest's launcher, which this repository's ADR-0062 adds.
 // The ADRs it names are cogito2's.
 
 using System.Text.Json;
@@ -38,6 +39,12 @@ public sealed partial record BundleLayout(string Root, string Version, string Ri
     /// <summary>This version's Setup.</summary>
     public string SetupExecutable => Path.Join(this.SetupPath, this.Executable(SetupProgram));
 
+    /// <summary>
+    /// The launcher contracts its Setup speaks, as its manifest's <c>launcher</c> states them (this repository's
+    /// ADR-0062), or <see langword="null"/> when it states none it can be read as.
+    /// </summary>
+    public IReadOnlyList<string>? LauncherContracts { get; init; }
+
     /// <summary>The program's file name for this bundle's system.</summary>
     public string Executable(string program) => this.ForWindows ? program + ".exe" : program;
 
@@ -51,24 +58,16 @@ public sealed partial record BundleLayout(string Root, string Version, string Ri
             throw new BundleException($"{root} is not a bundle: it has no {ManifestName}.");
         }
 
-        ManifestDocument? manifest;
-        try
-        {
-            manifest = JsonSerializer.Deserialize(File.ReadAllText(path), BundleJsonContext.Default.ManifestDocument);
-        }
-        catch (JsonException ex)
-        {
-            throw new BundleException($"{path} is not a bundle's manifest: {ex.Message}", ex);
-        }
+        var manifest = BundleManifest.Parse(path, File.ReadAllText(path));
 
         // the version becomes a folder's name, so it is held to what a version is made of
-        if (manifest?.Version is not { } version || !VersionPattern().IsMatch(version))
+        if (manifest.Version is not { } version || !VersionPattern().IsMatch(version))
         {
             throw new BundleException($"{path} names no version Setup can use.");
         }
 
         return manifest.Rid is { Length: > 0 } rid
-            ? new BundleLayout(root, version, rid)
+            ? new BundleLayout(root, version, rid) { LauncherContracts = manifest.LauncherContracts }
             : throw new BundleException($"{path} names no runtime identifier.");
     }
 
@@ -76,8 +75,8 @@ public sealed partial record BundleLayout(string Root, string Version, string Ri
     private static partial Regex VersionPattern();
 }
 
-/// <summary>A bundle's <c>manifest.json</c>: the harness version it holds, and the runtime identifier it was built for.</summary>
-internal sealed record ManifestDocument(string? Version, string? Rid);
+/// <summary>A bundle's <c>manifest.json</c>, as written: the harness version, its runtime identifier, and the launcher contracts its Setup speaks.</summary>
+internal sealed record ManifestDocument(string? Version, string? Rid, JsonElement? Launcher);
 
 /// <summary>The manifest, snake_case like every wire (cogito2 ADR-0098).</summary>
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]

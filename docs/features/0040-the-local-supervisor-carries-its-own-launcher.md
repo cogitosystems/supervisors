@@ -2,7 +2,7 @@
 
 | Field  | Value  |
 |--------|--------|
-| Status | Ready  |
+| Status | Complete |
 | Issue  | #40    |
 | ADRs   | ADR-0061, ADR-0062 |
 

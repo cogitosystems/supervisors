@@ -20,12 +20,15 @@ public abstract class InstallerTestBase : IDisposable
     /// <summary>A weak host's sealed identity (Feature 0030, ADR-0045).</summary>
     private protected const string IdentityPath = "/etc/credstore.encrypted/cogito-supervisor-identity";
 
-    private protected const string Launcher = "/usr/local/sbin/cogito-gateway-setup";
+    private protected const string Launcher = "/usr/local/sbin/cogito-launcher";
 
     private protected const string Sudoers = "/etc/sudoers.d/cogito-supervisor";
 
-    /// <summary>The Setup the supervisor archive carries beside it, which <c>local</c> installs as the launcher.</summary>
-    private protected const string Setup = "/opt/cogito/supervisor/setup/Cogito2.Gateway.Setup";
+    /// <summary>The launcher the supervisor archive carries beside it, which <c>local</c> installs (feature 0040).</summary>
+    private protected const string LauncherBeside = "/opt/cogito/supervisor/cogito-launcher";
+
+    /// <summary>What the launcher keeps, its resident Setup's version recorded, once a bundle has been run through it.</summary>
+    private protected const string LauncherRecord = "/var/lib/cogito/launcher/launcher.json";
 
     private readonly string folder = Path.Combine(Path.GetTempPath(), "cogito-supervisor-" + Guid.NewGuid().ToString("N"));
 
@@ -33,8 +36,8 @@ public abstract class InstallerTestBase : IDisposable
     {
         Directory.CreateDirectory(this.folder);
 
-        // the archive's Setup beside the supervisor, and a sudo that reads /etc/sudoers.d: what local needs to install
-        this.Host.Files[Setup] = "setup, 1.2.0";
+        // the archive's launcher beside the supervisor, and a sudo that reads /etc/sudoers.d: what local needs to install
+        this.Host.Files[LauncherBeside] = "the launcher, 0.2.0";
         this.Host.Directories.Add("/etc/sudoers.d");
     }
 
@@ -50,8 +53,8 @@ public abstract class InstallerTestBase : IDisposable
 
     protected string StorePath => Path.Combine(this.Data, "secrets.dat");
 
-    /// <summary>The files on the machine besides the archive's Setup, which every test starts with.</summary>
-    private protected IEnumerable<string> Written => this.Host.Files.Keys.Where(path => path != Setup);
+    /// <summary>The files on the machine besides the archive's launcher, which every test starts with.</summary>
+    private protected IEnumerable<string> Written => this.Host.Files.Keys.Where(path => path != LauncherBeside);
 
     /// <summary>
     /// A connection key as the web app shows one. Its id is a GUID by default, as the platform's routes take it, so that a

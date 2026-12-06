@@ -10,6 +10,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Cogito.Supervisor.Bundles.Tests" />
+    <!-- the launcher's tests verify bundles they sign with keys of their own (feature 0040) -->
+    <InternalsVisibleTo Include="Cogito.Supervisor.Launcher.Tests" />
     <!-- the build program writes the bundle keys into the installer (feature 0012 R4) -->
     <InternalsVisibleTo Include="Build" />
   </ItemGroup>

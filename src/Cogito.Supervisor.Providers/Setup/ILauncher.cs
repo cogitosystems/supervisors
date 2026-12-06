@@ -21,9 +21,10 @@ public sealed record LauncherResult(int ExitCode, string Output)
 }
 
 /// <summary>
-/// The one way the <c>local</c> provider reaches root (ADR-0278, ADR-0340): <c>sudo -n</c> running the launcher,
-/// <c>/usr/local/sbin/cogito-gateway-setup</c>, the installed Setup, with a target and its options. A connection key goes
-/// on its standard input alone.
+/// The one way a provider reaches root on a harness's machine: for <c>local</c>, <c>sudo -n</c> running its own launcher,
+/// <c>/usr/local/sbin/cogito-launcher</c> (ADR-0061); for <c>azure</c> and <c>aws</c>, the VM's run command running a
+/// gateway's Setup at <c>/usr/local/sbin/cogito-gateway-setup</c> (ADR-0278); each with a target and its options. A
+/// connection key goes on its standard input alone.
 /// </summary>
 public interface ILauncher
 {

@@ -33,6 +33,14 @@ public sealed partial class VersionsTests
         await Assert.That(disagreement).IsNull();
     }
 
+    // Feature 0040, R10 (ADR-0062): the launcher contract the supervisor and local's launcher speak is the one it holds
+    [Test]
+    public async Task TheSupervisorSpeaksTheLauncherContractItHolds()
+    {
+        await Assert.That(Cogito.Supervisor.Providers.Setup.SetupActions.LauncherContract).IsEqualTo(Versions()["launcher"]);
+        await Assert.That(Cogito.Supervisor.Bundles.LauncherContracts.Current).IsEqualTo(Versions()["launcher"]);
+    }
+
     // Scenario: A version moved in the prose alone
     [Test]
     public async Task AVersionMovedInTheProseAloneFailsNamingThePageAndBoth()
