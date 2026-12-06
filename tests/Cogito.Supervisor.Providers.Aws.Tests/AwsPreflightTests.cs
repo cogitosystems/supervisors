@@ -57,7 +57,24 @@ public sealed class AwsPreflightTests
 
     [Test]
     public async Task EveryActionThePolicyGivesIsChecked() =>
-        await Assert.That(AwsPreflight.Actions).Contains("ec2:RegisterImage").And.Contains("ssm:SendCommand").And.Contains("iam:PassRole").And.Contains("secretsmanager:GetSecretValue");
+        await Assert.That(AwsPreflight.Actions).Contains("ec2:RegisterImage").And.Contains("ssm:SendCommand").And.Contains("iam:PassRole").And.Contains("secretsmanager:GetSecretValue").And.Contains("secretsmanager:PutSecretValue");
+
+    // R22: the template's policy names every action aws-permissions asks about, as a list item or an Action of its own
+    // (ec2's Describe actions by its wildcard), so that a supervisor deployed with it passes the check.
+    [Test]
+    public async Task TheTemplatesPolicyAllowsEveryActionChecked()
+    {
+        var lines = File.ReadAllLines(Path.Join(AppContext.BaseDirectory, "deploy", "aws", "supervisor.yaml"))
+            .Select(line => line.Trim())
+            .ToHashSet(StringComparer.Ordinal);
+
+        var missing = AwsPreflight.Actions
+            .Where(action => !lines.Contains($"- {action}") && !lines.Contains($"Action: {action}"))
+            .Where(action => !(action.StartsWith("ec2:Describe", StringComparison.Ordinal) && lines.Contains("- ec2:Describe*")))
+            .ToList();
+
+        await Assert.That(missing).IsEmpty();
+    }
 
     [Test]
     public async Task NoCredentialsFailEveryCheckAndAskNoMore()

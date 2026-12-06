@@ -15,8 +15,8 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
     // What the provider does in the account (Design's policy, ADR-0050): run, power and terminate its instances, make its
-    // regions' networks and its images, run commands on its instances, read Debian's AMI, keep its harnesses' keys, and
-    // pass its harnesses' role. The template's policy allows them all, scoped by the group's tag.
+    // regions' networks and its images, run commands on its instances, read Debian's AMI, keep its store and its harnesses'
+    // keys, and pass its harnesses' role. The template's policy allows them all, scoped by the group's tag.
     public static readonly IReadOnlyList<string> Actions =
     [
         "ec2:RunInstances",
@@ -47,7 +47,10 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
         "ssm:DescribeInstanceInformation",
         "ssm:GetParameter",
         "secretsmanager:CreateSecret",
+        "secretsmanager:TagResource",
         "secretsmanager:GetSecretValue",
+        "secretsmanager:PutSecretValue",
+        "secretsmanager:ListSecrets",
         "secretsmanager:DescribeSecret",
         "secretsmanager:RestoreSecret",
         "secretsmanager:DeleteSecret",

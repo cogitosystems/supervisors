@@ -5,7 +5,8 @@ its signed event stream, and carries out each harness's work through its **provi
 machine's own harnesses under systemd, `azure`, which runs each harness on a VM of its own in Azure, and `aws`, which
 runs each harness on an EC2 instance of its own in AWS. How the
 supervisor runs, installs and is configured is in [src/Cogito.Supervisor.Local/README.md](src/Cogito.Supervisor.Local/README.md);
-how an `azure` supervisor is stood up in Azure, in [deploy/azure/](deploy/azure/README.md). What a supervisor and the
+how an `azure` supervisor is stood up in Azure, in [deploy/azure/](deploy/azure/README.md), and an `aws` one in AWS, in
+[deploy/aws/](deploy/aws/README.md). What a supervisor and the
 platform say to each other, and what it expects of the Setup it drives, is the [protocol](protocol/README.md), version
 1.3.
 
@@ -71,6 +72,7 @@ otherwise, as a fork's or a local build's is. The label is for people: it grants
 | `install/` | the installer, `install.sh`, which the build writes the bundle keys and the download host into |
 | `deploy/container/` | a worked example of a container variant's supervisor, run unattended with Docker Compose |
 | `deploy/azure/` | a template that stands an `azure` supervisor up in Azure Container Apps, its store in a Key Vault of its own |
+| `deploy/aws/` | a CloudFormation template that stands an `aws` supervisor up on ECS Fargate, its store in Secrets Manager |
 | `tests/` | their unit tests; `Cogito.Supervisor.Protocol.Tests` checks the client against `protocol/`; `Cogito.Supervisor.EndToEnd` runs the supervisor end to end against a stand-in platform (below); `Cogito.Supervisor.Install.Tests` runs the installer in a container against a stand-in download host; `Cogito.Supervisor.Image.Tests` runs the test variant's image against the stand-in platform |
 | `build/` | the build program, and `container/Dockerfile`, every container variant's image |
 

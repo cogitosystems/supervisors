@@ -1299,8 +1299,8 @@ cloud. Each step leaves `./build.sh default` green and is committed (`#10 …`).
 3. `aws cloudformation deploy --stack-name sv-test --template-file deploy/aws/supervisor.yaml --capabilities
    CAPABILITY_NAMED_IAM --parameter-overrides Group=sv-test Version=<tag> ConnectionKey=<key>
    SettingsParameter=/sv-test/settings`. Within 5 minutes: present in the web app; both sizes with AWS's figures; the
-   log in CloudWatch; `check` (the image run locally with the task role's credentials) passes every `aws-*` check,
-   naming `small` a weak host.
+   log in CloudWatch; `check` (the stack's check task, run with `aws ecs run-task` as `deploy/aws/README.md` says)
+   passes every `aws-*` check, naming `small` a weak host.
 4. Deploy a harness at `arm` with custody `supervisor`. In the console:
    - the group's image `cogito-sv-test-debian-13-arm64-…` with `TpmSupport` `v2.0`;
    - the instance from it, tagged, a public IPv4, no inbound rule, IMDSv2 required.
@@ -1466,6 +1466,31 @@ Where session 2 departs from *Design*:
 - With no credentials, the store's refusal carries the SDK's own message, which lists every credential source it tried:
   long, but it says what was looked for.
 
+**Session 3, step 1: done (2026-12-06).** `deploy/aws/` is written and `cfn-lint` (1.61) passes it. Procedures A and
+B remain, and need the test account and subscription, staging, and a Setup at launcher `2.4` as rewritten
+(cogitosystems/cogito2#285).
+
+Where session 3 departs from *Design* and R22:
+
+- `ConnectionKey` reaches the task from a secret the stack makes, `/cogito/<stack>/connection-key`, through ECS's
+  `secrets`, not as a plain environment variable: a task definition's environment is readable by anyone who may describe
+  it. The slash keeps it from ever being one of the store's `<StoreName>-` entries. It costs $0.40 a month.
+- A parameter R22 doesn't name, `MakesHarnessRole` (default `true`): IAM is the account's, so a second stack of a group
+  (another supervisor of the environment, in any region) would collide on `cogito-<group>-harness`. It gives `false`.
+- A second task definition, `cogito-<stack>-check`, whose entry point is `check`: the image has no shell, and ECS
+  overrides a command but not an entry point. It runs as the task role, which is what `aws-permissions` must be run as.
+  Procedure A's step 3 uses it.
+- The policy splits Design's rows where one statement would let a request's tag stand for a resource's: `CreateSubnet`,
+  `CreateRouteTable` and `CreateSecurityGroup` in a VPC need the VPC's tag (`ec2:ResourceTag`), not only the new
+  resource's (`aws:RequestTag`). `RegisterImage` is also allowed on a snapshot carrying the group's tag, in case EC2
+  reads `aws:RequestTag` per resource. `ssm:GetParameter` is scoped to `/aws/service/debian/*`, and the
+  `AWS-RunShellScript` document has a statement of its own, without the instance's tag condition.
+- `AwsPreflight.Actions` gains the store's `secretsmanager:PutSecretValue`, `ListSecrets` and `TagResource` (which
+  `CreateSecret` with tags needs). A test (`TheTemplatesPolicyAllowsEveryActionChecked`) reads the template and fails if
+  its policy doesn't name every action the check asks about.
+- The template doesn't take an operator's subnet for the task (ADR-0052 allows it); #34 is where an operator's subnets
+  are taken up.
+
 **What Procedure A must check in `SdkAwsCloud`**, beside the Open Questions:
 
 - `SendCommand` with `commands` as one element per line (heredocs included), `executionTimeout` in seconds, and a
@@ -1477,6 +1502,10 @@ Where session 2 departs from *Design*:
   `BootMode=uefi`, `TpmSupport=v2.0` and `ImdsSupport=v2.0`. `InvalidAMIName.Duplicate` is the code a taken name gives.
 - `DescribeInstanceInformation`'s `LastPingDateTime` after a reboot is later than the reboot.
 - The simulation's context keys satisfy the template's conditions, so that `aws-permissions` passes a correct role.
+  It simulates against the resource `*`, which must match the policy's statements whose resources are ARN patterns.
+- In the template: that the `settings` container's file is readable by the image's user `1654` on the shared volume;
+  that `AWS::IAM::RolePolicy` attaches before the service's first task starts; and that `CopyImage` and `RegisterImage`
+  are allowed by `MakeImages`, or else by `RegisterFromGroupsSnapshot`, with no wider grant.
 
 **For the release notes** (the releases repository writes them):
 
@@ -1488,7 +1517,7 @@ Where session 2 departs from *Design*:
 - `azure` makes new VMs Debian 13 with Trusted Launch, with no identity, and seals a held key to the VM. Needs a harness
   release whose Setup speaks launcher contract `2.4` as rewritten (cogitosystems/cogito2#285).
 - *New:* the variant `aws` and its image `ghcr.io/cogitosystems/supervisor-aws` (feature 0010), with the store
-  `secretsmanager`. Its template, `deploy/aws/`, comes with session 3: until then it is stood up by hand.
+  `secretsmanager`, and its CloudFormation template, `deploy/aws/supervisor.yaml`.
 
 **What Procedure B must check in `ArmAzureCloud`**, which is built but has never run:
 

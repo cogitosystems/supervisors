@@ -1,0 +1,176 @@
+# An aws supervisor in AWS
+
+A worked example of standing up one supervisor of the `aws` variant (feature 0010, ADR-0052): one SSM parameter and one
+`aws cloudformation deploy`. It runs `ghcr.io/cogitosystems/supervisor-aws:<version>` as one ECS task on Fargate, as a
+task role that may act only on what carries its group's tag (ADR-0050), with its store and its harnesses' keys in
+Secrets Manager (ADR-0053, ADR-0046) and its log in CloudWatch Logs (ADR-0037). The template is an example, not the
+only way: the image runs anywhere a role reaches AWS ([the container README](../container/README.md)), given the same
+policy.
+
+| File | What |
+|---|---|
+| [`supervisor.yaml`](supervisor.yaml) | The roles and the policy, the group's harness role, the task's network, the log group, the cluster, the task definitions and the service. |
+| [`appsettings.json`](appsettings.json) | The supervisor's settings, put in an SSM parameter and written to `/settings/appsettings.json` as the task starts. An example: edit it. |
+
+## What it makes
+
+In the region you deploy it to:
+
+- a **task role**, which the supervisor reads AWS as. Its policy lets it:
+  - run instances only when the request tags the instance, its volume and its interface `cogito-group=<Group>`, in a
+    subnet and security group carrying that tag; tag nothing but what it is making;
+  - start, stop, reboot and terminate, and run `AWS-RunShellScript` on, only instances tagged with the group;
+  - make each region's network (a VPC, an internet gateway, a route table, a subnet and a security group with no
+    inbound rule), tagged with the group as it is made, and put together only from the group's parts (ADR-0051);
+  - copy Debian's image and register the group's NitroTPM image from it, and remove only the group's images (ADR-0058);
+  - keep its store, the secrets `<StoreName>-…`, and its harnesses' keys, `harness-<id>`, in this region's Secrets
+    Manager;
+  - pass the group's harness role to EC2, and simulate its own policies (`aws-permissions`);
+  - describe anything in EC2, and read command results, agents' states and Debian's image parameter, which IAM can't
+    scope by tag.
+- the group's **harness role and instance profile**, `cogito-<Group>-harness`: `AmazonSSMManagedInstanceCore` alone, so
+  that Systems Manager reaches each instance. It reads no secret: the supervisor reads a harness's key and seals it to
+  the instance at each install (ADR-0056). IAM is the account's, not a region's, so only the group's first stack makes
+  it (`MakesHarnessRole`);
+- an **execution role**, with which ECS pulls the images, writes the log, and reads the settings parameter and the
+  connection key;
+- a **VPC** (`10.0.0.0/24`) with one public subnet and a security group with no inbound rule, for the task alone;
+- a **log group**, `/cogito/supervisor/<stack>`, kept 30 days;
+- a **secret**, `/cogito/<stack>/connection-key`, holding `ConnectionKey`, so that the key is in no task definition;
+- an **ECS cluster**, a **task definition** (0.25 vCPU, 0.5 GiB, Arm64) of two containers, and a **service** of exactly
+  one task with a public address. The first container, `settings` (`busybox`), writes the parameter to
+  `/settings/appsettings.json` and exits; `supervisor` starts once it has, with `Store=secretsmanager`, `StoreUri`
+  this region's Secrets Manager, `StoreName`, and `Connection__InitialKey` from the secret. A deployment stops the old
+  task before starting the new one: two would be the same supervisor twice;
+- a second task definition, `cogito-<stack>-check`, which runs the supervisor's checks ([below](#its-checks)).
+
+The supervisor makes everything else itself, as it deploys harnesses, each tagged `cogito-group=<Group>`: a network
+per region (`cogito-<Group>-<region>`, kept); where Debian's image has no NitroTPM, the group's image per region and
+architecture (`cogito-<Group>-debian-13-<arch>-<source AMI>`, kept while current or used); and per harness an instance
+`harness-<id>`, with its volume and interface, terminated with it, and its key `harness-<id>` if it has one. Its secrets
+are `<StoreName>-supervisor-private-key`, `-supervisor-platform-url`, `-supervisor-node-id` and
+`-supervisor-enrollment-token`.
+
+An instance whose type has NitroTPM 2.0 seals the harness's store key to its TPM; one without is a weak host, said so in
+the work's reference (`no TPM`), the log and `aws-sizes`.
+
+What it costs, roughly: the task (about $9 a month) and its public address ($3.65), the log, and Secrets Manager at
+$0.40 a month a secret: five for the supervisor, one per harness that keeps its key there. Each harness is its instance,
+a 64 GiB gp3 volume and a public IPv4; while it is disabled, only the volume. Each of the group's images is a snapshot,
+under $0.50 a month. There is no NAT gateway, load balancer or EFS.
+
+## Before
+
+1. **The AWS CLI**, signed in to the account as someone who may make IAM roles.
+
+2. **A group**: a name for the harnesses of one environment, 1 to 32 lower-case letters, digits and hyphens. Every
+   supervisor of the environment is given the same one; it plays the part of `azure`'s resource group (ADR-0050).
+
+3. **A supervisor in the web app**, added to a new environment of kind `aws`. Copy the connection key it shows.
+
+4. **The settings**: edit `appsettings.json` beside the template.
+
+   | Setting | What |
+   |---|---|
+   | `Aws:Group` | The group: the same as `Group` below. |
+   | `Catalogue:Environments` | Each a region (`Key`, as `eu-west-1`) and the instance types it offers, each by your name (`Key`) and AWS's (`Type`, as `t4g.medium`); one is the `Default`. Every environment lists at least one size (ADR-0034). AWS says what each type is: its vCPUs, memory and architecture, x64 or Arm64. A harness's region needn't be the supervisor's. |
+
+   Then put them in a parameter, in the region you'll deploy to (a String, up to 4 KB):
+
+   ```bash
+   aws ssm put-parameter --name /harnesses/settings --type String --value file://deploy/aws/appsettings.json
+   ```
+
+## Deploying it
+
+```bash
+aws cloudformation deploy --stack-name eu-1 --template-file deploy/aws/supervisor.yaml \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides Group=harnesses Version=<version> ConnectionKey=<connection key> \
+    SettingsParameter=/harnesses/settings
+```
+
+The stack's name is the supervisor's: its resources', and what its secrets begin with (`StoreName`, unless you give
+one). It is then a store name too: 1 to 24 lower-case letters, digits and single hyphens, and not `harness`. Within a
+few minutes the web app shows the supervisor present, and its catalogue the regions and sizes the settings list.
+
+**Another supervisor of the group**, in this account (of this region or another), gives `MakesHarnessRole=false`: the
+first stack's role and profile serve the group. Delete it before the first.
+
+```bash
+aws cloudformation deploy --stack-name eu-2 --template-file deploy/aws/supervisor.yaml \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides Group=harnesses Version=<version> ConnectionKey=<its connection key> \
+    SettingsParameter=/harnesses/settings MakesHarnessRole=false
+```
+
+The supervisors of a region's Secrets Manager can read every harness's key there: they are one organization's, each
+already able to run commands on its group's instances. Another group in the account gets its own stacks, and IAM keeps
+each group's instances apart.
+
+A new version is the same command with another `Version` (`ConnectionKey` is then not read: the store holds the
+connection). **Changed settings** are a `put-parameter --overwrite`, then a new deployment:
+
+```bash
+aws ssm put-parameter --name /harnesses/settings --type String --overwrite --value file://deploy/aws/appsettings.json
+aws ecs update-service --cluster <Cluster> --service <Service> --force-new-deployment
+```
+
+Either way the old task stops before the new one starts, and the new one is the same supervisor, from its store.
+
+## Its log
+
+```bash
+aws logs tail /cogito/supervisor/eu-1 --follow
+```
+
+## Its checks
+
+The image has no shell, so the checks run as a task of their own, as the same role, beside the supervisor (they change
+nothing). With the stack's outputs:
+
+```bash
+aws ecs run-task --cluster <Cluster> --task-definition <CheckTask> --launch-type FARGATE \
+  --network-configuration '<Network>'
+aws logs tail /cogito/supervisor/eu-1 --log-stream-name-prefix check --since 10m
+```
+
+`aws-permissions` simulates the task role over every action the provider needs, in the group's context: a policy
+changed by hand that no longer allows one is named there.
+
+## Giving it a new key
+
+`Connection__InitialKey` is read only while the store holds no connection (ADR-0023). To give it a new identity and
+connection, delete its four secrets now, then deploy again with the new key, and start a new task:
+
+```bash
+for secret in supervisor-private-key supervisor-platform-url supervisor-node-id supervisor-enrollment-token; do
+  aws secretsmanager delete-secret --secret-id eu-1-$secret --force-delete-without-recovery
+done
+aws cloudformation deploy --stack-name eu-1 --template-file deploy/aws/supervisor.yaml \
+  --capabilities CAPABILITY_NAMED_IAM --parameter-overrides ConnectionKey=<new connection key> \
+  Group=harnesses Version=<version> SettingsParameter=/harnesses/settings
+aws ecs update-service --cluster <Cluster> --service <Service> --force-new-deployment
+```
+
+## When it's refused
+
+As any container variant ([the container README](../container/README.md#when-its-refused)): refused, it stays up and
+asks again every hour, and its log says why. It exits, and ECS starts it again, only with `1`, a setting it doesn't
+take; `2`, a store it can't open (no role yet, or Secrets Manager refusing it), or a platform it couldn't reach for a
+minute as it started; or `4`, an environment of another kind than its own.
+
+## Removing it
+
+1. Remove its harnesses in the web app (each removal terminates its instance and schedules its key's deletion), then
+   delete the supervisor there.
+2. Delete the stack:
+
+   ```bash
+   aws cloudformation delete-stack --stack-name eu-1
+   ```
+
+   Then its four secrets (`eu-1-…`, as above) and the parameter, which the supervisor and you made, not the stack. A
+   stack that made the group's harness role takes it with it: delete it last of the group's.
+3. Once no supervisor of the group is left: in each region it used, the network `cogito-<Group>-<region>` (its subnet,
+   security group, route table, internet gateway and VPC), and the group's images and their snapshots.
