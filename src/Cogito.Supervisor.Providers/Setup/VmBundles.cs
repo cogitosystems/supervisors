@@ -4,11 +4,15 @@ using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Providers.Setup;
 
-// The assignment's bundle for a harness's machine in a cloud (feature 0009 R9, ADR-0030; feature 0010 R11, ADR-0048): of
-// its release's bundles, the one for the machine's runtime identifier, fetched by the machine itself through a fixed
-// script run by the cloud's command channel (IMachineScripts) into /var/lib/cogito/bundles/<sha256>.tar.gz, its
-// SHA-256 checked, one already there and whole used as it is; deleted once Setup has installed from it. The supervisor
-// never holds the bundle: Setup checks its signature before anything in it runs (cogito2 ADR-0282).
+// The assignment's bundle for a harness's machine the supervisor reaches by its provider's scripts (feature 0009 R9,
+// ADR-0030; feature 0010 R11, ADR-0048): of its release's bundles, the one for the machine's runtime identifier, fetched
+// by the machine itself through a fixed script the provider runs (IMachineScripts, ADR-0063) into
+// /var/lib/cogito/bundles/<sha256>.tar.gz, its SHA-256 checked, one already there and whole used as it is; deleted once
+// Setup has installed from it. The supervisor never holds the bundle: the launcher checks its signature before anything
+// in it runs (cogito2 ADR-0282).
+// What it needs of the machine: /var/lib/cogito/bundles writable by whoever runs its script (made theirs when the
+// provider sets the machine up, unless they are root), and curl and sha256sum. A fetch by a runner that can't write the
+// folder is refused (exit 2) before anything is downloaded, naming the folder and the runner.
 public sealed partial class VmBundles(IMachineScripts scripts, string rid, ILogger logger) : IBundleSource
 {
     public const string Folder = "/var/lib/cogito/bundles";
@@ -19,7 +23,8 @@ public sealed partial class VmBundles(IMachineScripts scripts, string rid, ILogg
 
     public const string AddressParameter = "BUNDLE_URL";
 
-    // The only script fetching or deleting runs: a download cut short, or not the bundle assigned, is removed and fails.
+    // The only script fetching or deleting runs: a folder its runner can't write is refused before anything is downloaded,
+    // and a download cut short, or not the bundle assigned, is removed and fails.
     public static readonly string Script =
         """
         set -eu
@@ -27,7 +32,9 @@ public sealed partial class VmBundles(IMachineScripts scripts, string rid, ILogg
         case "$BUNDLE_ACTION" in
         fetch)
           if [ -f "$file" ] && echo "$BUNDLE_SHA256  $file" | sha256sum -c --status; then echo "$file"; exit 0; fi
-          mkdir -p "$dir"; chmod 0700 "$dir"; part="$file.part"; rm -f "$part"
+          mkdir -p "$dir" 2>/dev/null || true
+          if [ ! -d "$dir" ] || [ ! -w "$dir" ]; then echo "$dir is not writable by $(id -un): the provider makes it its runner's when it sets the machine up."; exit 2; fi
+          chmod 0700 "$dir"; part="$file.part"; rm -f "$part"
           if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$part" "$BUNDLE_URL"; then
             rm -f "$part"; echo "The bundle could not be downloaded from $BUNDLE_URL."; exit 1
           fi
