@@ -149,7 +149,7 @@ public sealed class KeyVaultSecretsStore : ISecretsStore
     }
 
     /// <summary>
-    /// What the client throws when the vault or the identity cannot be used, as <see cref="KeyVaultStoreKey"/> takes it:
+    /// What the client throws when the vault or the identity cannot be used, as a vault store takes it:
     /// a refused request (401, 403, 404 among them), a failed credential, or a vault it cannot reach.
     /// </summary>
     private static bool IsUnavailable(Exception ex) =>

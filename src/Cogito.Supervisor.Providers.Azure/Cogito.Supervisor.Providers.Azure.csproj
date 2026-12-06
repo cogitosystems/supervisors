@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../Cogito.Supervisor.Providers/Cogito.Supervisor.Providers.csproj" />
+    <ProjectReference Include="../Cogito.Supervisor.Secrets.Azure/Cogito.Supervisor.Secrets.Azure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -18,7 +18,7 @@ public sealed class StoreKeyOptionsTests : DataFolderTest
         var refusal = Refusal(() => this.Resolve(Configuration(("KeySource", named))));
 
         await Assert.That(refusal.Message).Contains("--key-source");
-        await Assert.That(refusal.Message).Contains("systemd, dpapi, keyvault, configuration, cogito2");
+        await Assert.That(refusal.Message).Contains("systemd, dpapi, configuration, cogito2");
     }
 
     [Test]
@@ -29,7 +29,7 @@ public sealed class StoreKeyOptionsTests : DataFolderTest
     {
         var refusal = Refusal(() => this.Resolve(Configuration(("KeySource", named))));
 
-        await Assert.That(refusal.Message).Contains("systemd, dpapi, keyvault, configuration, cogito2");
+        await Assert.That(refusal.Message).Contains("systemd, dpapi, configuration, cogito2");
     }
 
     [Test]
@@ -96,21 +96,33 @@ public sealed class StoreKeyOptionsTests : DataFolderTest
     }
 
     [Test]
-    public async Task KeyVaultIsTheHostsToAdd()
+    public async Task Cogito2IsTheHostsToAdd()
     {
         var added = new FixedStoreKey(Key(0x63));
 
-        var source = this.Resolve(Configuration(("KeySource", "keyvault")), extra: named => named == StoreKeySource.KeyVault ? added : null);
+        var source = this.Resolve(Configuration(("KeySource", "cogito2")), extra: named => named == StoreKeySource.Cogito2 ? added : null);
 
         await Assert.That(source).IsSameReferenceAs(added);
     }
 
     [Test]
-    public async Task KeyVaultInAProgramBuiltWithoutItIsRefused()
+    public async Task Cogito2InAProgramBuiltWithoutItIsRefused()
     {
-        var refusal = Refusal(() => this.Resolve(Configuration(("KeySource", "keyvault"))));
+        var refusal = Refusal(() => this.Resolve(Configuration(("KeySource", "cogito2"))));
 
-        await Assert.That(refusal.Message).Contains("keyvault");
+        await Assert.That(refusal.Message).Contains("cogito2");
+    }
+
+    // Scenario: The key source keyvault is gone (feature 0010 R20, ADR-0055)
+    [Test]
+    [Arguments("keyvault")]
+    [Arguments(" KeyVault ")]
+    public async Task TheKeySourceKeyVaultIsNoLongerSupported(string named)
+    {
+        var refusal = Refusal(() => this.Resolve(Configuration(("KeySource", named)), extra: _ => new FixedStoreKey(Key(0x63))));
+
+        await Assert.That(refusal.Message).IsEqualTo(
+            "The key source keyvault is no longer supported (ADR-0055). Reinstall with --key-source cogito2 or systemd and a new connection key.");
     }
 
     [Test]
@@ -196,7 +208,7 @@ public sealed class StoreKeyOptionsTests : DataFolderTest
     [Test]
     public async Task ASourceThatDoesNotSayIsProtectedByNothingKnown()
     {
-        var source = this.Resolve(Configuration(("KeySource", "keyvault")), extra: _ => new FixedStoreKey(Key(0x68)));
+        var source = this.Resolve(Configuration(("KeySource", "cogito2")), extra: _ => new FixedStoreKey(Key(0x68)));
 
         await Assert.That(source.Protection).IsNull();
     }
@@ -212,7 +224,7 @@ public sealed class StoreKeyOptionsTests : DataFolderTest
 
     [Test]
     [Arguments("systemd", "systemd")]
-    [Arguments(" KeyVault ", "keyvault")]
+    [Arguments(" KeyVault ", null)]
     [Arguments("Cogito2", "cogito2")]
     [Arguments("tpm", null)]
     [Arguments("", null)]

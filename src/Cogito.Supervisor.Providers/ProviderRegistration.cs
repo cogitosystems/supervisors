@@ -1,4 +1,5 @@
 using Cogito.Supervisor.Connection;
+using Cogito.Supervisor.Secrets;
 using Microsoft.Extensions.Configuration;
 
 namespace Cogito.Supervisor.Providers;
@@ -21,9 +22,15 @@ public abstract class ProviderRegistration
 
     /// <summary>
     /// Whether it holds its harnesses' store keys when their owners choose (feature 0031, cogito2 ADR-0543): makes each in
-    /// a vault of its own, gives the harness's machine access to it alone, and names it to Setup.
+    /// a vault of its own, and seals it to the harness's machine at each install (ADR-0056).
     /// </summary>
     public virtual bool HoldsKeys => false;
+
+    /// <summary>
+    /// The stores its variant opens besides the file (ADR-0055): <c>Store</c> names one of them, or the file. The host
+    /// carries no cloud's code, so a store is a cloud's only through the registration of its provider.
+    /// </summary>
+    public virtual IReadOnlyList<SecretsStoreKind> Stores => [];
 
     /// <summary>How its supervisor connects: as a supervisor, reporting its kind and what the kind means (ADR-0254, ADR-0012, ADR-0047).</summary>
     public Connector Connector => Connector.Supervisor with { Provider = this.Kind, MachineBound = this.MachineBound, HoldsKeys = this.HoldsKeys };

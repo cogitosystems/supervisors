@@ -10,7 +10,7 @@ public static class KeyProtection
     /// <summary>Sealed with this machine's TPM: the disk alone doesn't give it away (<c>systemd</c>, ADR-0039).</summary>
     public const string Hardware = "hardware";
 
-    /// <summary>Held in a cloud vault, read through the workload identity (<c>keyvault</c>, or <c>Store=keyvault</c>).</summary>
+    /// <summary>Held in a cloud vault, read through the workload identity (a store such as <c>Store=keyvault</c> or <c>Store=secretsmanager</c>).</summary>
     public const string Vault = "vault";
 
     /// <summary>Released by Cogito² at every start (<c>cogito2</c>); disabling the node stops it.</summary>
