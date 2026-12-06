@@ -32,15 +32,15 @@ In the region you deploy it to:
   that Systems Manager reaches each instance. It reads no secret: the supervisor reads a harness's key and seals it to
   the instance at each install (ADR-0056). IAM is the account's, not a region's, so only the group's first stack makes
   it (`MakesHarnessRole`);
-- an **execution role**, with which ECS pulls the images, writes the log, and reads the settings parameter and the
-  connection key;
+- an **execution role**, with which ECS pulls the images, writes the log, and reads the settings parameter;
 - a **VPC** (`10.0.0.0/24`) with one public subnet and a security group with no inbound rule, for the task alone;
 - a **log group**, `/cogito/supervisor/<stack>`, kept 30 days;
-- a **secret**, `/cogito/<stack>/connection-key`, holding `ConnectionKey`, so that the key is in no task definition;
 - an **ECS cluster**, a **task definition** (0.25 vCPU, 0.5 GiB, Arm64) of two containers, and a **service** of exactly
   one task with a public address. The first container, `settings` (`busybox`), writes the parameter to
   `/settings/appsettings.json` and exits; `supervisor` starts once it has, with `Store=secretsmanager`, `StoreUri`
-  this region's Secrets Manager, `StoreName`, and `Connection__InitialKey` from the secret. A deployment stops the old
+  this region's Secrets Manager, `StoreName`, and `Connection__InitialKey`.
+  The connection key is a plain environment variable, which anyone who may describe the task definition can read: it
+  enrols the supervisor once, and is spent once it has connected (ADR-0023). A deployment stops the old
   task before starting the new one: two would be the same supervisor twice;
 - a second task definition, `cogito-<stack>-check`, which runs the supervisor's checks ([below](#its-checks)).
 
@@ -55,7 +55,7 @@ An instance whose type has NitroTPM 2.0 seals the harness's store key to its TPM
 the work's reference (`no TPM`), the log and `aws-sizes`.
 
 What it costs, roughly: the task (about $9 a month) and its public address ($3.65), the log, and Secrets Manager at
-$0.40 a month a secret: five for the supervisor, one per harness that keeps its key there. Each harness is its instance,
+$0.40 a month a secret: four for the supervisor, one per harness that keeps its key there. Each harness is its instance,
 a 64 GiB gp3 volume and a public IPv4; while it is disabled, only the volume. Each of the group's images is a snapshot,
 under $0.50 a month. There is no NAT gateway, load balancer or EFS.
 

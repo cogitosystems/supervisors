@@ -1472,9 +1472,10 @@ B remain, and need the test account and subscription, staging, and a Setup at la
 
 Where session 3 departs from *Design* and R22:
 
-- `ConnectionKey` reaches the task from a secret the stack makes, `/cogito/<stack>/connection-key`, through ECS's
-  `secrets`, not as a plain environment variable: a task definition's environment is readable by anyone who may describe
-  it. The slash keeps it from ever being one of the store's `<StoreName>-` entries. It costs $0.40 a month.
+- `ConnectionKey` is the task's plain environment variable `Connection__InitialKey`, not a secret (owner,
+  2026-12-06): a connection key enrols once and is spent once the supervisor has connected (ADR-0023), so a secret would
+  cost $0.40 a month to guard a key that is no use to anyone. `azure`'s template was changed to match: its
+  `initial-key` Container Apps secret is gone, and the key is the app's environment variable.
 - A parameter R22 doesn't name, `MakesHarnessRole` (default `true`): IAM is the account's, so a second stack of a group
   (another supervisor of the environment, in any region) would collide on `cogito-<group>-harness`. It gives `false`.
 - A second task definition, `cogito-<stack>-check`, whose entry point is `check`: the image has no shell, and ECS

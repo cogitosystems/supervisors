@@ -123,10 +123,6 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
           #disable-next-line use-secure-value-for-secure-inputs
           value: settings
         }
-        {
-          name: 'initial-key'
-          value: connectionKey
-        }
       ]
     }
     template: {
@@ -140,8 +136,9 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
           }
           env: [
             {
+              // not a secret: a connection key enrols once, and is spent once the supervisor has connected (ADR-0023)
               name: 'Connection__InitialKey'
-              secretRef: 'initial-key'
+              value: connectionKey
             }
             {
               name: 'Store'

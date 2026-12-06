@@ -128,16 +128,7 @@ Resources:
       LogGroupName: !Sub "/cogito/supervisor/${AWS::StackName}"
       RetentionInDays: 30
 
-  # A secret, so that the key is in no task definition; named with a slash, so that it is never one of the store's
-  # <StoreName>- entries.
-  ConnectionKeySecret:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Name: !Sub "/cogito/${AWS::StackName}/connection-key"
-      Description: The supervisor's first connection key, read only while its store holds no connection (ADR-0023).
-      SecretString: !Ref ConnectionKey
-
-  # What ECS itself needs to start the task: the images, its log, its settings and its connection key.
+  # What ECS itself needs to start the task: the images, its log and its settings.
   ExecutionRole:
     Type: AWS::IAM::Role
     Properties:
@@ -162,9 +153,6 @@ Resources:
                   - SettingsSlashed
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SettingsParameter}"
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${SettingsParameter}"
-              - Effect: Allow
-                Action: secretsmanager:GetSecretValue
-                Resource: !Ref ConnectionKeySecret
 
   # The supervisor's identity in AWS: the SDK's default credentials in the task. No path: aws-permissions simulates the
   # role its session is (SdkAwsCloud.RoleOf).
@@ -442,8 +430,8 @@ Resources:
             # its secrets begin <StoreName>- (ADR-0053)
             - { Name: StoreName, Value: !If [StoreNamed, !Ref StoreName, !Ref AWS::StackName] }
             - { Name: AWS_REGION, Value: !Ref AWS::Region }
-          Secrets:
-            - { Name: Connection__InitialKey, ValueFrom: !Ref ConnectionKeySecret }
+            # Not a secret: a connection key enrols once, and is spent once the supervisor has connected (ADR-0023).
+            - { Name: Connection__InitialKey, Value: !Ref ConnectionKey }
           MountPoints:
             - { SourceVolume: settings, ContainerPath: /settings, ReadOnly: true }
           LogConfiguration:

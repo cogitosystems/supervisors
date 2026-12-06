@@ -26,8 +26,9 @@ In the resource group you deploy it to:
   install (ADR-0056);
 - on the vault, for the identity: *Key Vault Secrets Officer*, and *Reader*, so it finds the vault by its name;
 - a **Container Apps environment** (Consumption) and an **app** of exactly one replica, with no ingress, `Store=keyvault`,
-  `StoreUri` the vault and `StoreName` its name, and two secrets: `settings` (mounted at `/settings`) and `initial-key`
-  (`Connection__InitialKey`).
+  `StoreUri` the vault and `StoreName` its name, the secret `settings` (mounted at `/settings`), and
+  `Connection__InitialKey`. The connection key is a plain environment variable, which anyone who may read the app can
+  see: it enrols the supervisor once, and is spent once it has connected (ADR-0023).
 
 In the harnesses' group: *Contributor* for the identity. The supervisor makes everything else there itself, as it
 deploys harnesses: a virtual network per region (`cogito-<region>`, kept), and per harness a VM `harness-<id>` with its
