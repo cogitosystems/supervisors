@@ -77,6 +77,12 @@ public sealed class AwsPreflightTests
     public async Task CopyingIsCheckedFromAnUntaggedImageDebianOwns() =>
         await Assert.That(AwsPreflight.Probes.Any(probe => probe is { Action: "ec2:CopyImage", Tagged: false, Owner: AwsPreflight.DebianOwner } && probe.Resource.Contains(":image/", StringComparison.Ordinal))).IsTrue();
 
+    // AWS checks the source image alone, and IAM's simulator does not apply ec2:Owner to a snapshot, so a probe of
+    // Debian's snapshot would fail under any policy.
+    [Test]
+    public async Task NoProbeAsksAboutDebiansSnapshot() =>
+        await Assert.That(AwsPreflight.Probes.Any(probe => probe.Owner is not null && probe.Resource.Contains(":snapshot/", StringComparison.Ordinal))).IsFalse();
+
     [Test]
     public async Task TheTemplatesPolicyAllowsCopyingFromDebiansImages()
     {
