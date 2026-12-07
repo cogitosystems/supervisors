@@ -34,8 +34,8 @@ internal sealed class FakeAwsCloud : IAwsCloud
 
     public ConcurrentDictionary<string, int> TypesAsked { get; } = new();
 
-    // Of the actions, those the role is denied.
-    public List<string> Denied { get; } = [];
+    // Of the probes, those the role is denied.
+    public List<PermissionProbe> Denied { get; } = [];
 
     // How a command answers; by default, it succeeds and says nothing.
     public Func<SentCommand, RunResult> Runner { get; set; } = _ => new RunResult(0, string.Empty, false);
@@ -171,8 +171,8 @@ internal sealed class FakeAwsCloud : IAwsCloud
             return this.Runner(sent);
         });
 
-    public Task<IReadOnlyList<string>> DeniedAsync(IReadOnlyList<string> actions, CancellationToken ct) =>
-        this.Call(nameof(this.DeniedAsync), ct, () => (IReadOnlyList<string>)[.. actions.Where(this.Denied.Contains)]);
+    public Task<IReadOnlyList<PermissionProbe>> DeniedAsync(IReadOnlyList<PermissionProbe> probes, CancellationToken ct) =>
+        this.Call(nameof(this.DeniedAsync), ct, () => (IReadOnlyList<PermissionProbe>)[.. probes.Where(this.Denied.Contains)]);
 
     public Task<SourceImage> DebianImageAsync(string region, string arch, CancellationToken ct) =>
         this.Call(nameof(this.DebianImageAsync), ct, () => this.Debian[(region, arch)]);

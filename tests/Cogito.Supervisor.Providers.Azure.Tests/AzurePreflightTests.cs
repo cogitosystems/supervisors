@@ -30,7 +30,7 @@ public sealed class AzurePreflightTests
         var checks = await this.Preflight(Catalogue).RunAsync(CancellationToken.None);
 
         await Assert.That(checks.Select(check => check.Name)).IsEquivalentTo(
-            [AzurePreflight.Identity, AzurePreflight.Group, AzurePreflight.Regions, AzurePreflight.Sizes, AzurePreflight.Vault], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            [AzurePreflight.Identity, AzurePreflight.Providers, AzurePreflight.Group, AzurePreflight.Regions, AzurePreflight.Sizes, AzurePreflight.Quota, AzurePreflight.Vault], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(checks.All(check => check.Status == PreflightStatus.Passed)).IsTrue();
         await Assert.That(this.cloud.Calls.Any(call => call is nameof(IAzureCloud.CreateAsync) or nameof(IAzureCloud.EnsureNetworkAsync) or nameof(IAzureCloud.RunAsync)
             or nameof(IAzureCloud.RevokeSecretAsync) || call.StartsWith("Keys.", StringComparison.Ordinal))).IsFalse();
@@ -89,6 +89,72 @@ public sealed class AzurePreflightTests
         await Assert.That(group.Status).IsEqualTo(PreflightStatus.Failed);
         await Assert.That(group.Message).Contains("Microsoft.Compute/virtualMachines/write, Microsoft.Compute/virtualMachines/runCommands/write");
         await Assert.That(checks.Where(check => check.Name != AzurePreflight.Group).All(check => check.Status == PreflightStatus.Passed)).IsTrue();
+    }
+
+    [Test]
+    public async Task ASubscriptionNotRegisteredForComputeAndNetworkFailsTheProvidersCheckNamingThem()
+    {
+        this.cloud.Unregistered.AddRange(["Microsoft.Compute", "Microsoft.Network"]);
+
+        var checks = await this.Preflight(Catalogue).RunAsync(CancellationToken.None);
+
+        var providers = checks.Single(check => check.Name == AzurePreflight.Providers);
+        await Assert.That(providers.Status).IsEqualTo(PreflightStatus.Failed);
+        await Assert.That(providers.Message).Contains("isn't registered for Microsoft.Compute, Microsoft.Network");
+        await Assert.That(providers.Message).Contains("az provider register");
+        await Assert.That(checks.Where(check => check.Name != AzurePreflight.Providers).All(check => check.Status == PreflightStatus.Passed)).IsTrue();
+    }
+
+    [Test]
+    public async Task AProviderAzureRefusesToReadFailsTheProvidersCheckWithAzuresMessage()
+    {
+        this.cloud.ProvidersFailure = new WorkFailedException("Azure refused to read the subscription's resource providers: AuthorizationFailed: The client does not have authorization.");
+
+        var providers = (await this.Preflight(Catalogue).RunAsync(CancellationToken.None)).Single(check => check.Name == AzurePreflight.Providers);
+
+        await Assert.That(providers.Status).IsEqualTo(PreflightStatus.Failed);
+        await Assert.That(providers.Message).Contains("AuthorizationFailed");
+    }
+
+    [Test]
+    public async Task AFamilyWithNoRoomForASizeFailsTheQuotaCheckNamingTheSizeAndTheQuota()
+    {
+        this.cloud.Families["Standard_B2s"] = "standardBSFamily";
+        this.cloud.Families["Standard_D4s_v5"] = "standardDSv5Family";
+        this.cloud.Quotas["westeurope"] = [new("cores", 0, 10), new("standardBSFamily", 0, 0), new("standardDSv5Family", 0, 4)];
+
+        var checks = await this.Preflight(Catalogue).RunAsync(CancellationToken.None);
+
+        var quota = checks.Single(check => check.Name == AzurePreflight.Quota);
+        await Assert.That(quota.Status).IsEqualTo(PreflightStatus.Failed);
+        await Assert.That(quota.Message).Contains("Standard_B2s in westeurope (2 vCPUs; standardBSFamily: 0 of 0 used)");
+        await Assert.That(quota.Message).DoesNotContain("Standard_D4s_v5");
+        await Assert.That(checks.Where(check => check.Name != AzurePreflight.Quota).All(check => check.Status == PreflightStatus.Passed)).IsTrue();
+    }
+
+    [Test]
+    public async Task ARegionWhoseTotalIsUsedUpFailsTheQuotaCheckEvenWhereTheFamilyHasRoom()
+    {
+        this.cloud.Families["Standard_B2s"] = "standardBSFamily";
+        this.cloud.Quotas["westeurope"] = [new("cores", 9, 10), new("standardBSFamily", 0, 10)];
+
+        var quota = (await this.Preflight(Catalogue).RunAsync(CancellationToken.None)).Single(check => check.Name == AzurePreflight.Quota);
+
+        await Assert.That(quota.Status).IsEqualTo(PreflightStatus.Failed);
+        await Assert.That(quota.Message).Contains("Standard_B2s in westeurope (2 vCPUs; cores: 9 of 10 used)");
+        await Assert.That(quota.Message).Contains("Standard_D4s_v5 in westeurope (4 vCPUs; cores: 9 of 10 used)");
+    }
+
+    [Test]
+    public async Task QuotasWithRoomForEverySizePassTheQuotaCheck()
+    {
+        this.cloud.Families["Standard_B2s"] = "standardBSFamily";
+        this.cloud.Families["Standard_D4s_v5"] = "standardDSv5Family";
+        this.cloud.Quotas["westeurope"] = [new("cores", 4, 10), new("standardBSFamily", 2, 4), new("standardDSv5Family", 0, 4)];
+
+        var quota = (await this.Preflight(Catalogue).RunAsync(CancellationToken.None)).Single(check => check.Name == AzurePreflight.Quota);
+
+        await Assert.That(quota.Status).IsEqualTo(PreflightStatus.Passed);
     }
 
     [Test]

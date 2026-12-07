@@ -29,6 +29,8 @@ public enum PreflightReportOutcome
 /// <summary>A supervisor's preflight report (ADR-0329), a request signed for <see cref="Purposes.Preflight"/>.</summary>
 public sealed partial class ConnectionClient
 {
+    /// <summary>The longest message the platform takes; it refuses a report holding a longer one (ADR-0329).</summary>
+    public const int MaxPreflightMessageLength = 500;
     /// <summary>Reports the supervisor's preflight: every check it ran, which the platform keeps as its latest.</summary>
     public async Task<PreflightReportOutcome> ReportPreflightAsync(string nodeId, IReadOnlyList<PreflightCheckBody> checks, CancellationToken cancellationToken)
     {
@@ -41,7 +43,7 @@ public sealed partial class ConnectionClient
                 HttpMethod.Post,
                 $"{this.segment}/{nodeId}/preflight",
                 Purposes.Preflight,
-                JsonSerializer.SerializeToUtf8Bytes(new PreflightReport(checks), ConnectionJsonContext.Default.PreflightReport),
+                JsonSerializer.SerializeToUtf8Bytes(new PreflightReport([.. checks.Select(Shortened)]), ConnectionJsonContext.Default.PreflightReport),
                 HttpCompletionOption.ResponseContentRead,
                 cancellationToken);
         }
@@ -68,5 +70,22 @@ public sealed partial class ConnectionClient
                     _ => PreflightReportOutcome.Rejected,
                 };
         }
+    }
+
+    // A message too long for the platform loses its end, not the whole report: the supervisor's log keeps all of it.
+    private static PreflightCheckBody Shortened(PreflightCheckBody check)
+    {
+        if (check.Message.Length <= MaxPreflightMessageLength)
+        {
+            return check;
+        }
+
+        var length = MaxPreflightMessageLength - 1;
+        if (char.IsHighSurrogate(check.Message[length - 1]))
+        {
+            length--;
+        }
+
+        return check with { Message = string.Concat(check.Message.AsSpan(0, length), "…") };
     }
 }

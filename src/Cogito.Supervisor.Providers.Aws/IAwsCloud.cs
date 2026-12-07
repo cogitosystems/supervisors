@@ -49,8 +49,9 @@ internal interface IAwsCloud
     // run out (R7). Whatever is sent is kept in the account's command history: never a secret.
     Task<RunResult> SendAsync(HarnessInstance instance, string commands, TimeSpan timeout, CancellationToken ct);
 
-    // Of the actions given, those the task role's policies deny it (iam:SimulatePrincipalPolicy, in the group's context).
-    Task<IReadOnlyList<string>> DeniedAsync(IReadOnlyList<string> actions, CancellationToken ct);
+    // Of the probes given, those the task role's policies deny it (iam:SimulatePrincipalPolicy, each on its resource and in
+    // its context).
+    Task<IReadOnlyList<PermissionProbe>> DeniedAsync(IReadOnlyList<PermissionProbe> probes, CancellationToken ct);
 
     // Images (R25)
 
@@ -152,3 +153,9 @@ internal enum SecretState
 
 // What a command did: its exit code, what it wrote (both streams), and whether it ran out of its time.
 internal sealed record RunResult(int ExitCode, string Output, bool TimedOut);
+
+// An action the role must be allowed, on an example of the resource the policy scopes it to: an ARN in which the cloud
+// puts {partition}, {account}, {region} (the supervisor's own) and {group}, or * for an action no resource scopes. It is
+// asked with the group's tags on the request and the resource when Tagged, as the provider acts on what it made, and with
+// the resource's owner when given, as for Debian's image, which carries no tag of the group's.
+internal sealed record PermissionProbe(string Action, string Resource, bool Tagged = true, string? Owner = null);

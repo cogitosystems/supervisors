@@ -37,6 +37,18 @@ internal sealed class FakeAzureCloud : IAzureCloud
 
     public List<string> Missing { get; } = [];
 
+    // The resource provider namespaces the subscription isn't registered for.
+    public List<string> Unregistered { get; } = [];
+
+    // What UnregisteredProvidersAsync throws: Azure refused to read them.
+    public Exception? ProvidersFailure { get; set; }
+
+    // Each size's family, by its type; none: Azure names no family.
+    public Dictionary<string, string> Families { get; } = [];
+
+    // The vCPU quotas of each region, by the region; none: no quota is reported, and none is held to.
+    public Dictionary<string, List<AzureQuota>> Quotas { get; } = [];
+
     // How a run command answers; by default, it succeeds and says nothing.
     public Func<RunCall, RunResult> Runner { get; set; } = _ => new RunResult(0, string.Empty, false);
 
@@ -77,10 +89,17 @@ internal sealed class FakeAzureCloud : IAzureCloud
         this.Call(nameof(this.SizesAsync), ct, () =>
         {
             this.SizesAsked.AddOrUpdate(region, 1, (_, asked) => asked + 1);
-            return (IReadOnlyList<AzureSize>)[.. (this.Sizes.GetValueOrDefault(region) ?? []).Select(size => new AzureSize(size, !this.NoTrustedLaunch.Contains(size.Type)))];
+            return (IReadOnlyList<AzureSize>)[.. (this.Sizes.GetValueOrDefault(region) ?? []).Select(size => new AzureSize(size, !this.NoTrustedLaunch.Contains(size.Type), this.Families.GetValueOrDefault(size.Type)))];
         });
 
     public Task<bool> IsRegionAsync(string region, CancellationToken ct) => this.Call(nameof(this.IsRegionAsync), ct, () => this.Regions.Contains(region));
+
+    public Task<IReadOnlyList<string>> UnregisteredProvidersAsync(IReadOnlyList<string> namespaces, CancellationToken ct) =>
+        this.Call(nameof(this.UnregisteredProvidersAsync), ct, () =>
+            this.ProvidersFailure is { } failure ? throw failure : (IReadOnlyList<string>)[.. namespaces.Where(this.Unregistered.Contains)]);
+
+    public Task<IReadOnlyList<AzureQuota>> QuotasAsync(string region, CancellationToken ct) =>
+        this.Call(nameof(this.QuotasAsync), ct, () => (IReadOnlyList<AzureQuota>)[.. this.Quotas.GetValueOrDefault(region) ?? []]);
 
     public Task<HarnessVm?> FindAsync(string name, CancellationToken ct) => this.Call(nameof(this.FindAsync), ct, () => this.Vms.GetValueOrDefault(name));
 

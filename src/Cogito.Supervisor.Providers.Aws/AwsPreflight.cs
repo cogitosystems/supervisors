@@ -14,47 +14,79 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
 
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
-    // What the provider does in the account (Design's policy, ADR-0050): run, power and terminate its instances, make its
-    // regions' networks and its images, run commands on its instances, read Debian's AMI, keep its store and its harnesses'
-    // keys, and pass its harnesses' role. The template's policy allows them all, scoped by the group's tag.
-    public static readonly IReadOnlyList<string> Actions =
+    // Debian's account, which owns the public AMIs its parameter names (R25).
+    public const string DebianOwner = "136693071363";
+
+    private const string Ec2 = "arn:{partition}:ec2:{region}:{account}:";
+
+    private const string Instance = Ec2 + "instance/i-00000000000000000";
+
+    private const string Vpc = Ec2 + "vpc/vpc-00000000000000000";
+
+    private const string Subnet = Ec2 + "subnet/subnet-00000000000000000";
+
+    private const string Gateway = Ec2 + "internet-gateway/igw-00000000000000000";
+
+    private const string RouteTable = Ec2 + "route-table/rtb-00000000000000000";
+
+    private const string SecurityGroup = Ec2 + "security-group/sg-00000000000000000";
+
+    private const string Image = "arn:{partition}:ec2:{region}::image/ami-00000000000000000";
+
+    private const string Snapshot = "arn:{partition}:ec2:{region}::snapshot/snap-00000000000000000";
+
+    private const string Secret = "arn:{partition}:secretsmanager:{region}:{account}:secret:harness-00000000000000000000000000000000-AbCdEf";
+
+    // What the provider does in the account (Design's policy, ADR-0050), each on an example of what it does it to: run,
+    // power and terminate its instances, make its regions' networks and its images (copied from Debian's), run commands
+    // on its instances, read Debian's AMI, keep its store and its harnesses' keys, and pass its harnesses' role. The
+    // template's policy allows them all, scoped by resource and the group's tag, so an action asked of no resource looks
+    // denied: each is asked of the kind the policy names.
+    public static readonly IReadOnlyList<PermissionProbe> Probes =
     [
-        "ec2:RunInstances",
-        "ec2:CreateTags",
-        "ec2:StartInstances",
-        "ec2:StopInstances",
-        "ec2:RebootInstances",
-        "ec2:TerminateInstances",
-        "ec2:CreateVpc",
-        "ec2:CreateSubnet",
-        "ec2:CreateInternetGateway",
-        "ec2:CreateRouteTable",
-        "ec2:CreateSecurityGroup",
-        "ec2:AttachInternetGateway",
-        "ec2:CreateRoute",
-        "ec2:AssociateRouteTable",
-        "ec2:ModifySubnetAttribute",
-        "ec2:CopyImage",
-        "ec2:RegisterImage",
-        "ec2:DeregisterImage",
-        "ec2:DeleteSnapshot",
-        "ec2:DescribeInstances",
-        "ec2:DescribeImages",
-        "ec2:DescribeInstanceTypes",
-        "ec2:DescribeInstanceTypeOfferings",
-        "ssm:SendCommand",
-        "ssm:GetCommandInvocation",
-        "ssm:DescribeInstanceInformation",
-        "ssm:GetParameter",
-        "secretsmanager:CreateSecret",
-        "secretsmanager:TagResource",
-        "secretsmanager:GetSecretValue",
-        "secretsmanager:PutSecretValue",
-        "secretsmanager:ListSecrets",
-        "secretsmanager:DescribeSecret",
-        "secretsmanager:RestoreSecret",
-        "secretsmanager:DeleteSecret",
-        "iam:PassRole",
+        new("ec2:RunInstances", Instance),
+        new("ec2:RunInstances", Subnet),
+        new("ec2:RunInstances", SecurityGroup),
+        new("ec2:RunInstances", Image, Tagged: false, Owner: DebianOwner),
+        new("ec2:CreateTags", Instance),
+        new("ec2:StartInstances", Instance),
+        new("ec2:StopInstances", Instance),
+        new("ec2:RebootInstances", Instance),
+        new("ec2:TerminateInstances", Instance),
+        new("ec2:CreateVpc", Vpc),
+        new("ec2:CreateSubnet", Subnet),
+        new("ec2:CreateInternetGateway", Gateway),
+        new("ec2:CreateRouteTable", RouteTable),
+        new("ec2:CreateSecurityGroup", SecurityGroup),
+        new("ec2:AttachInternetGateway", Gateway),
+        new("ec2:CreateRoute", RouteTable),
+        new("ec2:AssociateRouteTable", RouteTable),
+        new("ec2:ModifySubnetAttribute", Subnet),
+        new("ec2:CopyImage", Image),
+        new("ec2:CopyImage", Image, Tagged: false, Owner: DebianOwner),
+        new("ec2:CopyImage", Snapshot, Tagged: false, Owner: DebianOwner),
+        new("ec2:RegisterImage", Image),
+        new("ec2:RegisterImage", Snapshot),
+        new("ec2:DeregisterImage", Image),
+        new("ec2:DeleteSnapshot", Snapshot),
+        new("ec2:DescribeInstances", "*"),
+        new("ec2:DescribeImages", "*"),
+        new("ec2:DescribeInstanceTypes", "*"),
+        new("ec2:DescribeInstanceTypeOfferings", "*"),
+        new("ssm:SendCommand", Instance),
+        new("ssm:SendCommand", "arn:{partition}:ssm:{region}::document/AWS-RunShellScript"),
+        new("ssm:GetCommandInvocation", "*"),
+        new("ssm:DescribeInstanceInformation", "*"),
+        new("ssm:GetParameter", "arn:{partition}:ssm:{region}::parameter/aws/service/debian/release/13/latest/amd64"),
+        new("secretsmanager:CreateSecret", Secret),
+        new("secretsmanager:TagResource", Secret),
+        new("secretsmanager:GetSecretValue", Secret),
+        new("secretsmanager:PutSecretValue", Secret),
+        new("secretsmanager:ListSecrets", "*"),
+        new("secretsmanager:DescribeSecret", Secret),
+        new("secretsmanager:RestoreSecret", Secret),
+        new("secretsmanager:DeleteSecret", Secret),
+        new("iam:PassRole", "arn:{partition}:iam::{account}:role/cogito-{group}-harness"),
     ];
 
     public async Task<IReadOnlyList<PreflightCheck>> RunAsync(CancellationToken cancellationToken)
@@ -90,12 +122,13 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
 
     private async Task<PreflightCheck> PermissionsAsync(CancellationToken cancellationToken)
     {
-        var denied = await cloud.DeniedAsync(Actions, cancellationToken);
+        var denied = await cloud.DeniedAsync(Probes, cancellationToken);
+        var names = denied.Select(probe => probe.Owner == DebianOwner ? $"{probe.Action} (from Debian's image)" : probe.Action).Distinct();
         return denied.Count == 0
             ? PreflightCheck.Passed(Permissions, $"The role may make, run commands on and remove group {options.Group}'s instances, networks and images, and keep its harnesses' keys.")
             : PreflightCheck.Failed(
                 Permissions,
-                $"The role's policies don't allow {string.Join(", ", denied)}: give it the policy deploy/aws/supervisor.yaml gives, for group {options.Group} (ADR-0050).");
+                $"The role's policies don't allow {string.Join(", ", names)}: give it the policy deploy/aws/supervisor.yaml gives, for group {options.Group} (ADR-0050).");
     }
 
     private async Task<PreflightCheck> RegionsAsync(CancellationToken cancellationToken)

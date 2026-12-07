@@ -692,7 +692,7 @@ command history.
   again after it (up to 10 minutes), then reads and reports the machine.
 - **R17 — Preflight**, beside the shared checks, each within 10 s and changing nothing: `aws-identity`
   (`sts:GetCallerIdentity`), `aws-permissions` (`iam:SimulatePrincipalPolicy` for the caller's role over Design's
-  actions, R25's included, naming those denied), `aws-regions` (each environment is a region enabled for the account),
+  actions, R25's included, each on an example of the resource the policy scopes it to, naming those denied), `aws-regions` (each environment is a region enabled for the account),
   `aws-sizes` (each listed type is offered in its region, R3; one without NitroTPM passes, named as a weak host).
 - **R18 — The store seam** (ADR-0055). `ProviderRegistration.Stores` (`IReadOnlyList<SecretsStoreKind>`, default
   empty). `StoreOptions.Resolve` answers `file`, or the store's name with `StoreUri` and `StoreName`; the host opens it
@@ -1131,7 +1131,7 @@ internal interface IAwsCloud
     Task TerminateAsync(HarnessInstance instance, CancellationToken ct);                   // waits for terminated
     Task<bool> AgentOnlineAsync(HarnessInstance instance, CancellationToken ct);
     Task<RunResult> SendAsync(HarnessInstance instance, string command, TimeSpan timeout, CancellationToken ct);
-    Task<IReadOnlyList<string>> DeniedAsync(IReadOnlyList<string> actions, CancellationToken ct); // SimulatePrincipalPolicy
+    Task<IReadOnlyList<PermissionProbe>> DeniedAsync(IReadOnlyList<PermissionProbe> probes, CancellationToken ct); // SimulatePrincipalPolicy
 
     // Images (R25)
     Task<SourceImage> DebianImageAsync(string region, string arch, CancellationToken ct);  // Debian's public parameter, its TpmSupport
@@ -1507,6 +1507,19 @@ Where session 3 departs from *Design* and R22:
 - In the template: that the `settings` container's file is readable by the image's user `1654` on the shared volume;
   that `AWS::IAM::RolePolicy` attaches before the service's first task starts; and that `CopyImage` and `RegisterImage`
   are allowed by `MakeImages`, or else by `RegisterFromGroupsSnapshot`, with no wider grant.
+
+**The first deployment (2026-12-07, account `cogito2`, Frankfurt and Zürich)** answered two of those questions:
+
+- Simulating against `*` does not match the policy's statements whose resources are ARN patterns: every scoped action
+  was reported denied while the role allowed it, and the 754-character message made the platform refuse the whole
+  report. `AwsPreflight.Actions` became `Probes`, a `PermissionProbe` per action and resource kind (an instance, a VPC,
+  an image, a secret `harness-*`, the harness role, or `*` where nothing scopes it), each simulated on an example ARN
+  in the supervisor's region; and `ConnectionClient` shortens any check's message to the platform's 500 characters, so a
+  long message costs its end, not the report.
+- `CopyImage` is authorized on its source as well as on the copy (EC2's resource-level permissions for the source AMI,
+  since 2024-10-28), and Debian's AMI carries no request tag: the first harness failed with `UnauthorizedOperation` on
+  Debian's image. The policy gains `CopyFromDebiansImages`, `ec2:CopyImage` on images and snapshots whose `ec2:Owner`
+  is Debian's account `136693071363`, and the probes ask it so, without the group's tags, as AWS does.
 
 **For the release notes** (the releases repository writes them):
 

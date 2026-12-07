@@ -10,3 +10,6 @@ TestResults/
 *.user
 *.suo
 .DS_Store
+
+# Local deployment settings
+appsettings.Custom.json

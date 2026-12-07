@@ -38,6 +38,35 @@ public sealed class PreflightClientTests : IDisposable
     }
 
     [Test]
+    public async Task AMessageTooLongForThePlatformIsShortenedAndTheReportStillSent()
+    {
+        var message = new string('x', 754);
+
+        var outcome = await this.client.ReportPreflightAsync(
+            NodeId,
+            [new PreflightCheckBody("aws-permissions", "failed", message), new PreflightCheckBody("disk", "passed", "Room.")],
+            CancellationToken.None);
+
+        var checks = this.platform.Preflights.Single().GetProperty("checks").EnumerateArray().ToList();
+        var sent = checks[0].GetProperty("message").GetString()!;
+        await Assert.That(outcome).IsEqualTo(PreflightReportOutcome.Taken);
+        await Assert.That(sent.Length).IsEqualTo(ConnectionClient.MaxPreflightMessageLength);
+        await Assert.That(sent).IsEqualTo(new string('x', ConnectionClient.MaxPreflightMessageLength - 1) + "…");
+        await Assert.That(checks[1].GetProperty("message").GetString()).IsEqualTo("Room.");
+    }
+
+    [Test]
+    public async Task AMessageIsNotCutInsideACharacter()
+    {
+        var message = new string('x', ConnectionClient.MaxPreflightMessageLength - 2) + "😀" + "tail";
+
+        await this.client.ReportPreflightAsync(NodeId, [new PreflightCheckBody("disk", "passed", message)], CancellationToken.None);
+
+        var sent = this.platform.Preflights.Single().GetProperty("checks")[0].GetProperty("message").GetString()!;
+        await Assert.That(sent).IsEqualTo(new string('x', ConnectionClient.MaxPreflightMessageLength - 2) + "…");
+    }
+
+    [Test]
     [Arguments(HttpStatusCode.Conflict, PreflightReportOutcome.NotEnrolled)]
     [Arguments(HttpStatusCode.Forbidden, PreflightReportOutcome.Disabled)]
     [Arguments(HttpStatusCode.NotFound, PreflightReportOutcome.NotFound)]
