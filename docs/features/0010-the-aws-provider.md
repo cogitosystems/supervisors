@@ -1523,6 +1523,10 @@ Where session 3 departs from *Design* and R22:
   is `amazon`, and the probes ask it so, without the group's tags, as AWS does. Debian publishes as a verified
   provider: IAM's `ec2:Owner` for its AMIs is the alias `amazon`, not its account `136693071363` (decoded from the
   refusal), so a first fix naming the account matched nothing.
+- **The check asked about Debian's snapshot, which AWS does not.** On `0.2.1` `aws-permissions` failed on
+  `ec2:CopyImage (from Debian's image)` though copies succeeded: the refusal AWS decoded names the source image alone,
+  and IAM's simulator does not apply `ec2:Owner` to a snapshot, so a probe of Debian's snapshot is denied by any policy
+  that conditions on it. The probe went; the policy keeps the snapshot ARN, which does no harm.
 
 - **Debian 13 has no `gpgv`, and `sqv` refuses AWS's key.** The first harness's cloud-init failed at once
   (`cloud-final.service` failed, from the console): Debian's package list for the AMI has `sqv` and no `gpgv`, as

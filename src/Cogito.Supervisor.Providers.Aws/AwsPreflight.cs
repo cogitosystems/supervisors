@@ -65,7 +65,6 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
         new("ec2:ModifySubnetAttribute", Subnet),
         new("ec2:CopyImage", Image),
         new("ec2:CopyImage", Image, Tagged: false, Owner: DebianOwner),
-        new("ec2:CopyImage", Snapshot, Tagged: false, Owner: DebianOwner),
         new("ec2:RegisterImage", Image),
         new("ec2:RegisterImage", Snapshot),
         new("ec2:DeregisterImage", Image),
