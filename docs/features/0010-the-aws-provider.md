@@ -1519,7 +1519,9 @@ Where session 3 departs from *Design* and R22:
 - `CopyImage` is authorized on its source as well as on the copy (EC2's resource-level permissions for the source AMI,
   since 2024-10-28), and Debian's AMI carries no request tag: the first harness failed with `UnauthorizedOperation` on
   Debian's image. The policy gains `CopyFromDebiansImages`, `ec2:CopyImage` on images and snapshots whose `ec2:Owner`
-  is Debian's account `136693071363`, and the probes ask it so, without the group's tags, as AWS does.
+  is `amazon`, and the probes ask it so, without the group's tags, as AWS does. Debian publishes as a verified
+  provider: IAM's `ec2:Owner` for its AMIs is the alias `amazon`, not its account `136693071363` (decoded from the
+  refusal), so a first fix naming the account matched nothing.
 
 **For the release notes** (the releases repository writes them):
 

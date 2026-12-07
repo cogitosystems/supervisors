@@ -276,8 +276,9 @@ Resources:
               - !Sub "arn:${AWS::Partition}:ec2:*::snapshot/*"
             Condition:
               StringEquals: { "aws:RequestTag/cogito-group": !Ref Group }
-          # ... from Debian's own image and its snapshot (owner 136693071363, the account behind Debian's public
-          # parameter): CopyImage is authorized on the source as well as the copy, and the source carries no request tag
+          # ... from Debian's own image and its snapshot: CopyImage is authorized on the source as well as the copy, and
+          # the source carries no request tag. Debian publishes as a verified provider, so IAM sees its images' owner as
+          # amazon (its alias), not its account 136693071363
           - Sid: CopyFromDebiansImages
             Effect: Allow
             Action: ec2:CopyImage
@@ -285,7 +286,7 @@ Resources:
               - !Sub "arn:${AWS::Partition}:ec2:*::image/*"
               - !Sub "arn:${AWS::Partition}:ec2:*::snapshot/*"
             Condition:
-              StringEquals: { "ec2:Owner": "136693071363" }
+              StringEquals: { "ec2:Owner": amazon }
           # ... registered from the copy's snapshot, which carries the group's tag
           - Sid: RegisterFromGroupsSnapshot
             Effect: Allow

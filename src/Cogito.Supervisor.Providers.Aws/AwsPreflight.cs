@@ -14,8 +14,9 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
 
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
-    // Debian's account, which owns the public AMIs its parameter names (R25).
-    public const string DebianOwner = "136693071363";
+    // The owner IAM sees for the public AMIs Debian's parameter names (R25): Debian publishes as a verified provider, so
+    // ec2:Owner is the alias amazon, not its account 136693071363.
+    public const string DebianOwner = "amazon";
 
     private const string Ec2 = "arn:{partition}:ec2:{region}:{account}:";
 

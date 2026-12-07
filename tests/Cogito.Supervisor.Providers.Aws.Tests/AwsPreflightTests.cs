@@ -82,7 +82,7 @@ public sealed class AwsPreflightTests
     {
         var template = File.ReadAllText(Path.Join(AppContext.BaseDirectory, "deploy", "aws", "supervisor.yaml"));
 
-        await Assert.That(template).Contains($"StringEquals: {{ \"ec2:Owner\": \"{AwsPreflight.DebianOwner}\" }}");
+        await Assert.That(template).Contains($"StringEquals: {{ \"ec2:Owner\": {AwsPreflight.DebianOwner} }}");
     }
 
     // R22: the template's policy names every action aws-permissions asks about, as a list item or an Action of its own
