@@ -1527,6 +1527,10 @@ Where session 3 departs from *Design* and R22:
   `ec2:CopyImage (from Debian's image)` though copies succeeded: the refusal AWS decoded names the source image alone,
   and IAM's simulator does not apply `ec2:Owner` to a snapshot, so a probe of Debian's snapshot is denied by any policy
   that conditions on it. The probe went; the policy keeps the snapshot ARN, which does no harm.
+- **Debian 13's `/tmp` is in memory.** With the agent online, the bootstrap failed unpacking the bundle: Debian 13
+  mounts `/tmp` as tmpfs of half the memory (about 480 MB on a t3.micro), and the bundle is about 210 MB with 380 MB
+  unpacked (`No space left on device`, reproduced in a container with that `/tmp`). The bootstrap's work folder is now
+  under `/var/tmp`, on the disk, for every provider.
 
 - **Debian 13 has no `gpgv`, and `sqv` refuses AWS's key.** The first harness's cloud-init failed at once
   (`cloud-final.service` failed, from the console): Debian's package list for the AMI has `sqv` and no `gpgv`, as

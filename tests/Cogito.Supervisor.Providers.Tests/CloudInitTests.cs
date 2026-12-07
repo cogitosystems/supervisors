@@ -16,6 +16,11 @@ public sealed class CloudInitTests
         await Assert.That(Array.IndexOf(lines, "echo second")).IsLessThan(Array.FindIndex(lines, line => line.StartsWith("url=", StringComparison.Ordinal)));
     }
 
+    // Debian 13's /tmp is tmpfs of half the memory, too small on a 1 GiB machine for the bundle unpacked.
+    [Test]
+    public async Task TheBundleIsUnpackedOnTheDiskNotInTmp() =>
+        await Assert.That(CloudInit.Render(Bundle).Split('\n')).Contains("work=$(mktemp -d -p /var/tmp)");
+
     [Test]
     public async Task WithoutStepsItIsTheBundlesAlone()
     {
