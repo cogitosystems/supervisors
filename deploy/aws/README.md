@@ -66,19 +66,38 @@ under $0.50 a month. There is no NAT gateway, load balancer or EFS.
 2. **A group**: a name for the harnesses of one environment, 1 to 32 lower-case letters, digits and hyphens. Every
    supervisor of the environment is given the same one; it plays the part of `azure`'s resource group (ADR-0050).
 
-3. **A supervisor in the web app**, added to a new environment of kind `aws`. Copy the connection key it shows.
+3. **Each region you'll list, enabled in the account.** A region AWS launched since 2019, such as `eu-central-2`
+   (Zürich), is off until it is enabled, once per account (a member account of an organization enables its own):
 
-4. **The settings**: edit `appsettings.json` beside the template.
+   ```bash
+   aws account enable-region --region-name eu-central-2
+   aws account get-region-opt-status --region-name eu-central-2   # ENABLING, then ENABLED
+   ```
+
+4. **vCPU quota for the instances you'll run.** A region's on-demand instances of the standard families (A, C, D, H,
+   I, M, R, T, Z) share one quota of vCPUs, `Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances`
+   (`L-1216C47A`). A new account's is often 5: two 2-vCPU harnesses. Ask for more per region, usually granted at once:
+
+   ```bash
+   aws service-quotas request-service-quota-increase --service-code ec2 --quota-code L-1216C47A --desired-value 16 --region <region>
+   ```
+
+5. **A supervisor in the web app**. Copy the connection key it shows. Its environments are the regions its settings
+   list (cogito2 feature 0244): you don't choose one when adding it.
+
+6. **The settings**: edit `appsettings.json` beside the template.
 
    | Setting | What |
    |---|---|
    | `Aws:Group` | The group: the same as `Group` below. |
    | `Catalogue:Environments` | Each a region (`Key`, as `eu-west-1`) and the instance types it offers, each by your name (`Key`) and AWS's (`Type`, as `t4g.medium`); one is the `Default`. Every environment lists at least one size (ADR-0034). AWS says what each type is: its vCPUs, memory and architecture, x64 or Arm64. A harness's region needn't be the supervisor's. |
 
-   Then put them in a parameter, in the region you'll deploy to (a String, up to 4 KB):
+   Then put them in a parameter, in the region you'll deploy to (a String, up to 4 KB). `AWS_CLI_FILE_ENCODING` makes
+   the CLI read the file as UTF-8: without it, on Windows, a name such as `Zürich` arrives as `ZÃ¼rich` (in
+   PowerShell, `$env:AWS_CLI_FILE_ENCODING = 'UTF-8'` first):
 
    ```bash
-   aws ssm put-parameter --name /harnesses/settings --type String --value file://deploy/aws/appsettings.json
+   AWS_CLI_FILE_ENCODING=UTF-8 aws ssm put-parameter --name /harnesses/settings --type String --value file://deploy/aws/appsettings.json
    ```
 
 ## Deploying it
@@ -112,7 +131,7 @@ A new version is the same command with another `Version` (`ConnectionKey` is the
 connection). **Changed settings** are a `put-parameter --overwrite`, then a new deployment:
 
 ```bash
-aws ssm put-parameter --name /harnesses/settings --type String --overwrite --value file://deploy/aws/appsettings.json
+AWS_CLI_FILE_ENCODING=UTF-8 aws ssm put-parameter --name /harnesses/settings --type String --overwrite --value file://deploy/aws/appsettings.json
 aws ecs update-service --cluster <Cluster> --service <Service> --force-new-deployment
 ```
 

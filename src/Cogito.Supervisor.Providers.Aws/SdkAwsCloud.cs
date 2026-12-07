@@ -386,41 +386,62 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
             }
         });
 
-    // R17: the role the task's session is, simulated over the actions in the group's context, so that the policy's
-    // conditions on the group's tag are met as they are when the provider acts.
-    public Task<IReadOnlyList<string>> DeniedAsync(IReadOnlyList<string> actions, CancellationToken ct) =>
+    // R17: the role the task's session is, simulated over each probe on its resource, in the context the provider acts
+    // in, so that the policy's conditions on the group's tag and on Debian's ownership are met as they are when it acts.
+    public Task<IReadOnlyList<PermissionProbe>> DeniedAsync(IReadOnlyList<PermissionProbe> probes, CancellationToken ct) =>
         AskAsync("simulate the role's policies", async () =>
         {
             var caller = await this.sts.Value.GetCallerIdentityAsync(new GetCallerIdentityRequest(), ct);
             var role = RoleOf(caller.Arn);
-            var context = new (string Key, string Value)[]
+            var arn = caller.Arn.Split(':', 6);
+            var denied = new List<PermissionProbe>();
+            foreach (var asked in probes.GroupBy(probe => (probe.Resource, probe.Tagged, probe.Owner)))
             {
-                ($"aws:RequestTag/{AwsProvider.GroupTag}", options.Group),
-                ($"ec2:ResourceTag/{AwsProvider.GroupTag}", options.Group),
-                ($"ssm:resourceTag/{AwsProvider.GroupTag}", options.Group),
-                ("ec2:CreateAction", "RunInstances"),
-                ("iam:PassedToService", "ec2.amazonaws.com"),
-            };
+                var resource = asked.Key.Resource
+                    .Replace("{partition}", arn[1], StringComparison.Ordinal)
+                    .Replace("{account}", arn[4], StringComparison.Ordinal)
+                    .Replace("{region}", keysRegion, StringComparison.Ordinal)
+                    .Replace("{group}", options.Group, StringComparison.Ordinal);
+                var context = new List<(string Key, string Value)>
+                {
+                    ("ec2:CreateAction", "RunInstances"),
+                    ("iam:PassedToService", "ec2.amazonaws.com"),
+                };
+                if (asked.Key.Tagged)
+                {
+                    context.Add(($"aws:RequestTag/{AwsProvider.GroupTag}", options.Group));
+                    context.Add(($"ec2:ResourceTag/{AwsProvider.GroupTag}", options.Group));
+                    context.Add(($"ssm:resourceTag/{AwsProvider.GroupTag}", options.Group));
+                }
 
-            var denied = new List<string>();
-            string? marker = null;
-            do
-            {
-                var page = await this.iam.Value.SimulatePrincipalPolicyAsync(
-                    new SimulatePrincipalPolicyRequest
-                    {
-                        PolicySourceArn = role,
-                        ActionNames = [.. actions],
-                        ContextEntries = [.. context.Select(entry => new ContextEntry { ContextKeyName = entry.Key, ContextKeyType = ContextKeyTypeEnum.String, ContextKeyValues = [entry.Value] })],
-                        Marker = marker,
-                    },
-                    ct);
-                denied.AddRange((page.EvaluationResults ?? []).Where(result => result.EvalDecision != PolicyEvaluationDecisionType.Allowed).Select(result => result.EvalActionName));
-                marker = page.IsTruncated == true ? page.Marker : null;
+                if (asked.Key.Owner is { } owner)
+                {
+                    context.Add(("ec2:Owner", owner));
+                }
+
+                var refused = new HashSet<string>(StringComparer.Ordinal);
+                string? marker = null;
+                do
+                {
+                    var page = await this.iam.Value.SimulatePrincipalPolicyAsync(
+                        new SimulatePrincipalPolicyRequest
+                        {
+                            PolicySourceArn = role,
+                            ActionNames = [.. asked.Select(probe => probe.Action).Distinct()],
+                            ResourceArns = resource == "*" ? null : [resource],
+                            ContextEntries = [.. context.Select(entry => new ContextEntry { ContextKeyName = entry.Key, ContextKeyType = ContextKeyTypeEnum.String, ContextKeyValues = [entry.Value] })],
+                            Marker = marker,
+                        },
+                        ct);
+                    refused.UnionWith((page.EvaluationResults ?? []).Where(result => result.EvalDecision != PolicyEvaluationDecisionType.Allowed).Select(result => result.EvalActionName));
+                    marker = page.IsTruncated == true ? page.Marker : null;
+                }
+                while (marker is not null);
+
+                denied.AddRange(asked.Where(probe => refused.Contains(probe.Action)));
             }
-            while (marker is not null);
 
-            return (IReadOnlyList<string>)[.. actions.Where(denied.Contains)];
+            return (IReadOnlyList<PermissionProbe>)[.. probes.Where(denied.Contains)];
         });
 
     public Task<SourceImage> DebianImageAsync(string region, string arch, CancellationToken ct) =>

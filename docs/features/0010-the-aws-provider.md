@@ -692,7 +692,7 @@ command history.
   again after it (up to 10 minutes), then reads and reports the machine.
 - **R17 — Preflight**, beside the shared checks, each within 10 s and changing nothing: `aws-identity`
   (`sts:GetCallerIdentity`), `aws-permissions` (`iam:SimulatePrincipalPolicy` for the caller's role over Design's
-  actions, R25's included, naming those denied), `aws-regions` (each environment is a region enabled for the account),
+  actions, R25's included, each on an example of the resource the policy scopes it to, naming those denied), `aws-regions` (each environment is a region enabled for the account),
   `aws-sizes` (each listed type is offered in its region, R3; one without NitroTPM passes, named as a weak host).
 - **R18 — The store seam** (ADR-0055). `ProviderRegistration.Stores` (`IReadOnlyList<SecretsStoreKind>`, default
   empty). `StoreOptions.Resolve` answers `file`, or the store's name with `StoreUri` and `StoreName`; the host opens it
@@ -1131,7 +1131,7 @@ internal interface IAwsCloud
     Task TerminateAsync(HarnessInstance instance, CancellationToken ct);                   // waits for terminated
     Task<bool> AgentOnlineAsync(HarnessInstance instance, CancellationToken ct);
     Task<RunResult> SendAsync(HarnessInstance instance, string command, TimeSpan timeout, CancellationToken ct);
-    Task<IReadOnlyList<string>> DeniedAsync(IReadOnlyList<string> actions, CancellationToken ct); // SimulatePrincipalPolicy
+    Task<IReadOnlyList<PermissionProbe>> DeniedAsync(IReadOnlyList<PermissionProbe> probes, CancellationToken ct); // SimulatePrincipalPolicy
 
     // Images (R25)
     Task<SourceImage> DebianImageAsync(string region, string arch, CancellationToken ct);  // Debian's public parameter, its TpmSupport
@@ -1444,7 +1444,8 @@ Where session 2 departs from *Design*:
   attempt is found and carried on from, and one 20-minute limit covers the copy and the image. `ImageInUseAsync` is
   new. Clean-up deletes a snapshot only when no image kept has it, since a copy and its image share one. It runs only
   where a group image is used: Debian's AMI with `TpmSupport` needs none.
-- R8's check is `gpgv --keyring`, not `gpg`: `gpgv` comes with apt on every Debian image, and needs no key import.
+- R8's check is `gpgv --keyring`, not `gpg`: `gpgv` needs no key import. (It does not come with apt on Debian 13, whose
+  apt checks with `sqv`: see *The first deployment*, below.)
   `AwsCloudInit` carries AWS's key unarmored, in base64, and `base64 -d` writes it as the keyring. The key was taken
   from AWS's page *Verifying the signature of SSM Agent* on 2026-12-06. Its fingerprint, `1C5B 395C BE5E 74E2 F1CA 2159
   2784 DBF3 88D1 9D46`, matches that page, and a test pins it. `gpgv` verified the current `debian_arm64` package
@@ -1507,6 +1508,30 @@ Where session 3 departs from *Design* and R22:
 - In the template: that the `settings` container's file is readable by the image's user `1654` on the shared volume;
   that `AWS::IAM::RolePolicy` attaches before the service's first task starts; and that `CopyImage` and `RegisterImage`
   are allowed by `MakeImages`, or else by `RegisterFromGroupsSnapshot`, with no wider grant.
+
+**The first deployment (2026-12-07, account `cogito2`, Frankfurt and Zürich)** answered two of those questions:
+
+- Simulating against `*` does not match the policy's statements whose resources are ARN patterns: every scoped action
+  was reported denied while the role allowed it, and the 754-character message made the platform refuse the whole
+  report. `AwsPreflight.Actions` became `Probes`, a `PermissionProbe` per action and resource kind (an instance, a VPC,
+  an image, a secret `harness-*`, the harness role, or `*` where nothing scopes it), each simulated on an example ARN
+  in the supervisor's region; and `ConnectionClient` shortens any check's message to the platform's 500 characters, so a
+  long message costs its end, not the report.
+- `CopyImage` is authorized on its source as well as on the copy (EC2's resource-level permissions for the source AMI,
+  since 2024-10-28), and Debian's AMI carries no request tag: the first harness failed with `UnauthorizedOperation` on
+  Debian's image. The policy gains `CopyFromDebiansImages`, `ec2:CopyImage` on images and snapshots whose `ec2:Owner`
+  is `amazon`, and the probes ask it so, without the group's tags, as AWS does. Debian publishes as a verified
+  provider: IAM's `ec2:Owner` for its AMIs is the alias `amazon`, not its account `136693071363` (decoded from the
+  refusal), so a first fix naming the account matched nothing.
+
+- **Debian 13 has no `gpgv`, and `sqv` refuses AWS's key.** The first harness's cloud-init failed at once
+  (`cloud-final.service` failed, from the console): Debian's package list for the AMI has `sqv` and no `gpgv`, as
+  Debian 13's apt verifies with Sequoia. `sqv` refuses AWS's key ("SHA1 is not considered secure since 2023-02-01":
+  its self-signature is SHA-1), and telling it to apply an older policy would accept SHA-1 signatures on the package
+  too. So the steps install `gpgv` from Debian's archive first (`apt-get update`, then `install --no-install-recommends
+  gpgv`, waiting up to 5 minutes for dpkg's lock), which apt verifies. Proved in `debian:trixie` with `gpgv` purged and
+  the lists empty: both architectures' packages for `eu-central-2` check, a tampered copy is refused, and the agent
+  (3.3.5828.0) installs.
 
 **For the release notes** (the releases repository writes them):
 

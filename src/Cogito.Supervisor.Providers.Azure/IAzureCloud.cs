@@ -14,6 +14,13 @@ internal interface IAzureCloud
 
     Task<bool> IsRegionAsync(string region, CancellationToken ct);
 
+    // Of the resource provider namespaces given, those the subscription isn't registered for (azure-providers): a VM or
+    // a network can't be made until it is.
+    Task<IReadOnlyList<string>> UnregisteredProvidersAsync(IReadOnlyList<string> namespaces, CancellationToken ct);
+
+    // The subscription's vCPU quotas in the region, with what is used of each (azure-quota).
+    Task<IReadOnlyList<AzureQuota>> QuotasAsync(string region, CancellationToken ct);
+
     // The VM of that name in the group, with its tag and power; null: none.
     Task<HarnessVm?> FindAsync(string name, CancellationToken ct);
 
@@ -69,7 +76,11 @@ internal interface IAzureCloud
 internal sealed record HarnessVm(string Name, string? HarnessTag, string Region, string Size, string Architecture, VmPower Power);
 
 // A VM size a region offers, and whether it may be made with Trusted Launch (its SKU doesn't say TrustedLaunchDisabled).
-internal sealed record AzureSize(ProviderType Type, bool TrustedLaunch);
+internal sealed record AzureSize(ProviderType Type, bool TrustedLaunch, string? Family = null);
+
+// A vCPU quota of the subscription in a region, by Azure's name: cores, the region's total, or a family's, such as
+// standardBasv2Family.
+internal sealed record AzureQuota(string Name, long Used, long Limit);
 
 internal enum VmPower
 {

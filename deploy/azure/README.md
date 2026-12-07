@@ -68,9 +68,41 @@ only the disk and the address.
    You need to be able to assign roles on both, and on the vault if you give one (*Owner*, or *User Access
    Administrator* beside *Contributor*).
 
-2. **A supervisor in the web app**, added to a new environment of kind `azure`. Copy the connection key it shows.
+2. **The subscription registered for VMs and networks**, once per subscription:
 
-3. **The settings**: edit `appsettings.json` beside the template.
+   ```bash
+   az provider register -n Microsoft.Compute --wait
+   az provider register -n Microsoft.Network --wait
+   ```
+
+   The deployment registers what it makes itself, but the supervisor makes the VMs and networks, and its identity can't
+   register a provider: that needs a role on the subscription (*Contributor* or *Owner*). Until both are registered,
+   preflight fails `azure-providers` and no harness can be deployed. Registering is free and makes nothing.
+
+3. **vCPU quota for the sizes you'll list.** Azure limits the vCPUs a subscription may run in each region, per VM family
+   (`standardBasv2Family`, `standardDASv5Family`, ...) and in total (`cores`). A new subscription's family quotas are
+   often 0. A quota counts vCPUs, not VMs: a family of 2-vCPU sizes at 6 holds 3 VMs. See what you have:
+
+   ```bash
+   az vm list-usage -l <region> -o table
+   ```
+
+   and ask for more, per family and region, in the portal (*Quotas* → *Compute* → *My quotas* → *New Quota Request*)
+   or with the `quota` extension (which needs `az provider register -n Microsoft.Quota --wait` once):
+
+   ```bash
+   az quota update --resource-name standardBasv2Family --resource-type dedicated --limit-object value=6 \
+     --scope /subscriptions/<subscription>/providers/Microsoft.Compute/locations/<region>
+   ```
+
+   A small request is usually granted in minutes; one that isn't links to a support request. Raising a family raises
+   the region's total with it. Preflight fails `azure-quota` while a listed size has no room left in its family or
+   its region, so you see it at start rather than when a harness can't be made.
+
+4. **A supervisor in the web app**. Copy the connection key it shows. Its environments are the regions its settings
+   list (cogito2 feature 0244): you don't choose one when adding it.
+
+5. **The settings**: edit `appsettings.json` beside the template.
 
    | Setting | What |
    |---|---|

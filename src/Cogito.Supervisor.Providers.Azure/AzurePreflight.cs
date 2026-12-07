@@ -14,6 +14,22 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
 
     public const string Vault = "azure-vault";
 
+    public const string Providers = "azure-providers";
+
+    public const string Quota = "azure-quota";
+
+    // Azure's name for the region's total vCPU quota, beside each family's.
+    public const string RegionalQuota = "cores";
+
+    // The resource providers of what the provider makes in its group: VMs, and their networks, NICs and addresses. A
+    // deployment of deploy/azure registers what it makes itself, but nothing it makes is one of these, and the identity,
+    // Contributor on its group alone, can't register a provider, which is the subscription's.
+    public static readonly IReadOnlyList<string> ProviderNamespaces =
+    [
+        "Microsoft.Compute",
+        "Microsoft.Network",
+    ];
+
     // What the provider does on the vault itself (feature 0010 R23): find it, which Reader allows. It grants nothing on
     // it since ADR-0056, so it needs no role-assignment right.
     public static readonly IReadOnlyList<string> VaultActions =
@@ -61,9 +77,11 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
             return
             [
                 identity,
+                PreflightCheck.Failed(Providers, notChecked),
                 PreflightCheck.Failed(Group, notChecked),
                 PreflightCheck.Failed(Regions, notChecked),
                 PreflightCheck.Failed(Sizes, notChecked),
+                PreflightCheck.Failed(Quota, notChecked),
                 PreflightCheck.Failed(Vault, notChecked),
             ];
         }
@@ -71,9 +89,11 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
         return
         [
             identity,
+            await this.CheckAsync(Providers, this.ProvidersAsync, cancellationToken),
             await this.CheckAsync(Group, this.GroupAsync, cancellationToken),
             await this.CheckAsync(Regions, this.RegionsAsync, cancellationToken),
             await this.CheckAsync(Sizes, this.SizesAsync, cancellationToken),
+            await this.CheckAsync(Quota, this.QuotaAsync, cancellationToken),
             await this.CheckAsync(Vault, this.VaultAsync, cancellationToken),
         ];
     }
@@ -100,6 +120,16 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
     {
         await cloud.AuthenticateAsync(cancellationToken);
         return PreflightCheck.Passed(Identity, "The supervisor's identity is issued a token for Azure Resource Manager.");
+    }
+
+    private async Task<PreflightCheck> ProvidersAsync(CancellationToken cancellationToken)
+    {
+        var unregistered = await cloud.UnregisteredProvidersAsync(ProviderNamespaces, cancellationToken);
+        return unregistered.Count == 0
+            ? PreflightCheck.Passed(Providers, $"Subscription {options.Subscription} is registered for {string.Join(" and ", ProviderNamespaces)}.")
+            : PreflightCheck.Failed(
+                Providers,
+                $"Subscription {options.Subscription} isn't registered for {string.Join(", ", unregistered)}, so no VM or network can be made: register {(unregistered.Count == 1 ? "it" : "each")} once, as deploy/azure/README.md says (az provider register -n <namespace> --wait).");
     }
 
     private async Task<PreflightCheck> GroupAsync(CancellationToken cancellationToken)
@@ -147,6 +177,42 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
             : PreflightCheck.Failed(
                 Sizes,
                 $"Azure doesn't offer the subscription {string.Join(", ", missing)}: list sizes the region offers it (az vm list-skus --location <region>), or ask Azure for the size (ADR-0034).");
+    }
+
+    // Room under the subscription's vCPU quotas for one more VM of each listed size: its family's and the region's total.
+    // A size the region doesn't offer is azure-sizes'; one whose family Azure doesn't name is held to the total alone.
+    private async Task<PreflightCheck> QuotaAsync(CancellationToken cancellationToken)
+    {
+        var noRoom = new List<string>();
+        foreach (var environment in catalogue.Environments)
+        {
+            var quotas = (await cloud.QuotasAsync(environment.Key, cancellationToken))
+                .GroupBy(quota => quota.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+            foreach (var configured in environment.Sizes)
+            {
+                if (await sizes.FindAsync(environment.Key, configured.Type, cancellationToken) is not { } size)
+                {
+                    continue;
+                }
+
+                var vcpu = size.Type.Specification.Vcpu;
+                foreach (var name in new[] { size.Family, RegionalQuota })
+                {
+                    if (name is not null && quotas.TryGetValue(name, out var quota) && quota.Limit - quota.Used < vcpu)
+                    {
+                        noRoom.Add($"{configured.Type} in {environment.Key} ({vcpu} vCPUs; {quota.Name}: {quota.Used} of {quota.Limit} used)");
+                        break;
+                    }
+                }
+            }
+        }
+
+        return noRoom.Count == 0
+            ? PreflightCheck.Passed(Quota, "The subscription's vCPU quotas leave room for one more VM of every size listed.")
+            : PreflightCheck.Failed(
+                Quota,
+                $"The subscription's vCPU quotas leave no room for {string.Join(", ", noRoom)}: ask Azure for more (Quotas, Compute, in the portal; or az quota update), as deploy/azure/README.md says.");
     }
 
     // A check given its 10 seconds; what Azure refused, or its silence, is the check's failure.

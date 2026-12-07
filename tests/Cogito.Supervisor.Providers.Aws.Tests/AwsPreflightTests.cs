@@ -41,7 +41,7 @@ public sealed class AwsPreflightTests
     [Test]
     public async Task ARoleThatMayNotRegisterImagesFailsThePermissionsCheckNamingIt()
     {
-        this.cloud.Denied.Add("ec2:RegisterImage");
+        this.cloud.Denied.AddRange(AwsPreflight.Probes.Where(probe => probe.Action == "ec2:RegisterImage"));
 
         var checks = await this.Preflight(Catalogue).RunAsync(CancellationToken.None);
 
@@ -56,8 +56,34 @@ public sealed class AwsPreflightTests
     }
 
     [Test]
+    public async Task ARoleThatMayNotCopyDebiansImageFailsThePermissionsCheckSayingFromWhat()
+    {
+        this.cloud.Denied.AddRange(AwsPreflight.Probes.Where(probe => probe.Action == "ec2:CopyImage" && probe.Owner == AwsPreflight.DebianOwner));
+
+        var checks = await this.Preflight(Catalogue).RunAsync(CancellationToken.None);
+
+        var permissions = checks.Single(check => check.Name == AwsPreflight.Permissions);
+        await Assert.That(permissions.Status).IsEqualTo(PreflightStatus.Failed);
+        await Assert.That(permissions.Message).Contains("don't allow ec2:CopyImage (from Debian's image):");
+    }
+
+    [Test]
     public async Task EveryActionThePolicyGivesIsChecked() =>
-        await Assert.That(AwsPreflight.Actions).Contains("ec2:RegisterImage").And.Contains("ssm:SendCommand").And.Contains("iam:PassRole").And.Contains("secretsmanager:GetSecretValue").And.Contains("secretsmanager:PutSecretValue");
+        await Assert.That(AwsPreflight.Probes.Select(probe => probe.Action)).Contains("ec2:RegisterImage").And.Contains("ssm:SendCommand").And.Contains("iam:PassRole").And.Contains("secretsmanager:GetSecretValue").And.Contains("secretsmanager:PutSecretValue");
+
+    // CopyImage is authorized on its source as well as on the copy, and Debian's image carries no tag of the group's: it
+    // is asked of an image Debian owns, without the group's tags, as AWS asks it.
+    [Test]
+    public async Task CopyingIsCheckedFromAnUntaggedImageDebianOwns() =>
+        await Assert.That(AwsPreflight.Probes.Any(probe => probe is { Action: "ec2:CopyImage", Tagged: false, Owner: AwsPreflight.DebianOwner } && probe.Resource.Contains(":image/", StringComparison.Ordinal))).IsTrue();
+
+    [Test]
+    public async Task TheTemplatesPolicyAllowsCopyingFromDebiansImages()
+    {
+        var template = File.ReadAllText(Path.Join(AppContext.BaseDirectory, "deploy", "aws", "supervisor.yaml"));
+
+        await Assert.That(template).Contains($"StringEquals: {{ \"ec2:Owner\": {AwsPreflight.DebianOwner} }}");
+    }
 
     // R22: the template's policy names every action aws-permissions asks about, as a list item or an Action of its own
     // (ec2's Describe actions by its wildcard), so that a supervisor deployed with it passes the check.
@@ -68,7 +94,7 @@ public sealed class AwsPreflightTests
             .Select(line => line.Trim())
             .ToHashSet(StringComparer.Ordinal);
 
-        var missing = AwsPreflight.Actions
+        var missing = AwsPreflight.Probes.Select(probe => probe.Action).Distinct()
             .Where(action => !lines.Contains($"- {action}") && !lines.Contains($"Action: {action}"))
             .Where(action => !(action.StartsWith("ec2:Describe", StringComparison.Ordinal) && lines.Contains("- ec2:Describe*")))
             .ToList();

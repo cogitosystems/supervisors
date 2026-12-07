@@ -119,7 +119,7 @@ internal sealed class ArmAzureCloud : IAzureCloud
                 }
 
                 var trustedLaunch = !string.Equals(capabilities.GetValueOrDefault("TrustedLaunchDisabled"), "True", StringComparison.OrdinalIgnoreCase);
-                sizes.Add(new AzureSize(new ProviderType(sku.Name, new SizeSpecification(vcpu, (int)(memory * 1024), DiskGib, null, architecture, "linux")), trustedLaunch));
+                sizes.Add(new AzureSize(new ProviderType(sku.Name, new SizeSpecification(vcpu, (int)(memory * 1024), DiskGib, null, architecture, "linux")), trustedLaunch, sku.Family));
             }
 
             return (IReadOnlyList<AzureSize>)[.. sizes.DistinctBy(size => size.Type.Type, StringComparer.OrdinalIgnoreCase)];
@@ -137,6 +137,37 @@ internal sealed class ArmAzureCloud : IAzureCloud
             }
 
             return false;
+        });
+
+    public Task<IReadOnlyList<string>> UnregisteredProvidersAsync(IReadOnlyList<string> namespaces, CancellationToken ct) =>
+        AskAsync("read the subscription's resource providers", async () =>
+        {
+            var unregistered = new List<string>();
+            foreach (var name in namespaces)
+            {
+                var provider = await this.Subscription.GetResourceProviderAsync(name, cancellationToken: ct);
+                if (!string.Equals(provider.Value.Data.RegistrationState, "Registered", StringComparison.OrdinalIgnoreCase))
+                {
+                    unregistered.Add(name);
+                }
+            }
+
+            return (IReadOnlyList<string>)unregistered;
+        });
+
+    public Task<IReadOnlyList<AzureQuota>> QuotasAsync(string region, CancellationToken ct) =>
+        AskAsync($"read the subscription's vCPU quotas in {region}", async () =>
+        {
+            var quotas = new List<AzureQuota>();
+            await foreach (var usage in ComputeExtensions.GetUsagesAsync(this.Subscription, new AzureLocation(region), ct))
+            {
+                if (usage.Name?.Value is { } name)
+                {
+                    quotas.Add(new AzureQuota(name, usage.CurrentValue, usage.Limit));
+                }
+            }
+
+            return (IReadOnlyList<AzureQuota>)quotas;
         });
 
     public Task<HarnessVm?> FindAsync(string name, CancellationToken ct) =>

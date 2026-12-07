@@ -5,6 +5,8 @@ namespace Cogito.Supervisor.Providers.Aws;
 // aws's step before the bundle's in a harness instance's user data (R8, ADR-0057): Debian's AMIs carry no SSM Agent, so
 // the agent's package for the region and architecture is fetched from AWS's regional bucket with retries, its signature
 // checked with gpgv against AWS's signing key, carried here, and only then installed with dpkg -i, enabled and started.
+// Debian 13 doesn't carry gpgv (its apt checks with sqv), and sqv's policy refuses AWS's key, whose self-signature is
+// SHA-1: gpgv is installed first from Debian's archive, which apt verifies.
 // A signature that doesn't check installs nothing and fails the bootstrap (set -eu). It holds no credential.
 internal static class AwsCloudInit
 {
@@ -68,6 +70,8 @@ internal static class AwsCloudInit
         var package = $"https://s3.{region}.amazonaws.com/amazon-ssm-{region}/latest/debian_{arch}/amazon-ssm-agent.deb";
         return $$"""
             # the SSM Agent, its signature checked against AWS's key before it is installed (ADR-0057)
+            apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Retries=10 -q update
+            DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Retries=10 -q install -y --no-install-recommends gpgv
             ssm=$(mktemp -d)
             curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 -o "$ssm/amazon-ssm-agent.deb" {{package}}
             curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 -o "$ssm/amazon-ssm-agent.deb.sig" {{package}}.sig

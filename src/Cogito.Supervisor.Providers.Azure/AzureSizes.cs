@@ -19,6 +19,11 @@ internal sealed class AzureSizes(IAzureCloud cloud, TimeProvider time)
         (await this.ReadAsync(region, cancellationToken))
             .FirstOrDefault(offered => string.Equals(offered.Type.Type, size, StringComparison.OrdinalIgnoreCase))?.TrustedLaunch ?? false;
 
+    // azure-quota: the offered size of that name, with its family; null: the region doesn't offer it.
+    public async Task<AzureSize?> FindAsync(string region, string size, CancellationToken cancellationToken) =>
+        (await this.ReadAsync(region, cancellationToken))
+            .FirstOrDefault(offered => string.Equals(offered.Type.Type, size, StringComparison.OrdinalIgnoreCase));
+
     private async Task<IReadOnlyList<AzureSize>> ReadAsync(string region, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(region);

@@ -14,7 +14,7 @@ param principalId string
 
 // built-in roles
 var secretsOfficer = 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
-var reader = 'acdd72a7-3b44-43aa-8ecb-22e9a5a1ddf3'
+var reader = 'acdd72a7-3385-48ef-bd42-f606fba81ae7'
 
 resource vault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
   name: vaultName

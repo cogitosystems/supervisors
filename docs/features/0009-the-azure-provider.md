@@ -417,9 +417,13 @@ already gone is not an error.
 - **R12 — Removing.** With no VM: `gone`. Otherwise it reports `removing`, deletes the VM (its disk, NIC and address
   with it, R5) whatever `KeepData` says, and reports `gone`. The region's network stays.
 - **R13 — Preflight**, beside the shared checks, each within 10 s and changing nothing: `azure-identity` (the
-  workload identity is issued a management token), `azure-group` (the group exists and the identity's permissions on it
+  workload identity is issued a management token), `azure-providers` (the subscription is registered for
+  `Microsoft.Compute` and `Microsoft.Network`, which the identity can't register itself; added after the feature, when
+  a first deployment found neither), `azure-group` (the group exists and the identity's permissions on it
   include writing VMs, NICs, public addresses, virtual networks and run commands), `azure-regions` (each environment is
-  a region of the subscription), `azure-sizes` (each listed size is offered in its region, R3).
+  a region of the subscription), `azure-sizes` (each listed size is offered in its region, R3), `azure-quota` (the subscription's vCPU quotas,
+  its family's and the region's total, leave room for one more VM of each listed size; added after the feature, when a
+  first deployment's family quotas were 0).
 - **R14 — The Key Vault store** (ADR-0035). `Store` is `file` (default) or `keyvault`; with `keyvault`, `StoreUri`
   (an `https` vault address) is required, `KeySource` and `KeySourceUri` aren't read, and the store is
   `KeyVaultSecretsStore`, read whole at start through `DefaultAzureCredential` and written through on `Set`. A bad
