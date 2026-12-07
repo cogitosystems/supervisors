@@ -8,6 +8,8 @@ namespace Cogito.Supervisor.Providers.Setup;
 // machine's runtime identifier fetched with retries, its SHA-256 checked, and its Setup placed as the launcher, root's,
 // 0755. It holds no credential: only the bundle's address and SHA-256, and what the provider's steps carry. A bootstrap
 // that fails leaves cloud-init in error, which the provider reads (R7).
+// The bundle is fetched and unpacked under /var/tmp, on the disk: Debian 13 mounts /tmp as tmpfs of half the memory,
+// which a 1 GiB machine fills before the bundle (about 210 MB, 380 MB unpacked) is out.
 public static partial class CloudInit
 {
     // The bundle's Setup, and where it is placed (ADR-0278).
@@ -34,7 +36,7 @@ public static partial class CloudInit
             set -eu
             {{steps}}url={{Quote(address.AbsoluteUri)}}
             sha256={{bundle.Sha256}}
-            work=$(mktemp -d)
+            work=$(mktemp -d -p /var/tmp)
             trap 'rm -rf "$work"' EXIT
             curl -fsSL --retry 10 --retry-all-errors --retry-delay 5 -o "$work/bundle.tar.gz" "$url"
             echo "$sha256  $work/bundle.tar.gz" | sha256sum -c --status
