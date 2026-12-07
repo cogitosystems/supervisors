@@ -1444,7 +1444,8 @@ Where session 2 departs from *Design*:
   attempt is found and carried on from, and one 20-minute limit covers the copy and the image. `ImageInUseAsync` is
   new. Clean-up deletes a snapshot only when no image kept has it, since a copy and its image share one. It runs only
   where a group image is used: Debian's AMI with `TpmSupport` needs none.
-- R8's check is `gpgv --keyring`, not `gpg`: `gpgv` comes with apt on every Debian image, and needs no key import.
+- R8's check is `gpgv --keyring`, not `gpg`: `gpgv` needs no key import. (It does not come with apt on Debian 13, whose
+  apt checks with `sqv`: see *The first deployment*, below.)
   `AwsCloudInit` carries AWS's key unarmored, in base64, and `base64 -d` writes it as the keyring. The key was taken
   from AWS's page *Verifying the signature of SSM Agent* on 2026-12-06. Its fingerprint, `1C5B 395C BE5E 74E2 F1CA 2159
   2784 DBF3 88D1 9D46`, matches that page, and a test pins it. `gpgv` verified the current `debian_arm64` package
@@ -1522,6 +1523,15 @@ Where session 3 departs from *Design* and R22:
   is `amazon`, and the probes ask it so, without the group's tags, as AWS does. Debian publishes as a verified
   provider: IAM's `ec2:Owner` for its AMIs is the alias `amazon`, not its account `136693071363` (decoded from the
   refusal), so a first fix naming the account matched nothing.
+
+- **Debian 13 has no `gpgv`, and `sqv` refuses AWS's key.** The first harness's cloud-init failed at once
+  (`cloud-final.service` failed, from the console): Debian's package list for the AMI has `sqv` and no `gpgv`, as
+  Debian 13's apt verifies with Sequoia. `sqv` refuses AWS's key ("SHA1 is not considered secure since 2023-02-01":
+  its self-signature is SHA-1), and telling it to apply an older policy would accept SHA-1 signatures on the package
+  too. So the steps install `gpgv` from Debian's archive first (`apt-get update`, then `install --no-install-recommends
+  gpgv`, waiting up to 5 minutes for dpkg's lock), which apt verifies. Proved in `debian:trixie` with `gpgv` purged and
+  the lists empty: both architectures' packages for `eu-central-2` check, a tampered copy is refused, and the agent
+  (3.3.5828.0) installs.
 
 **For the release notes** (the releases repository writes them):
 
