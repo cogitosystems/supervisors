@@ -90,7 +90,7 @@ under $0.50 a month. There is no NAT gateway, load balancer or EFS.
    | Setting | What |
    |---|---|
    | `Aws:Group` | The group: the same as `Group` below. |
-   | `Catalogue:Environments` | Each a region (`Key`, as `eu-west-1`) and the instance types it offers, each by your name (`Key`) and AWS's (`Type`, as `t4g.medium`); one is the `Default`. Every environment lists at least one size (ADR-0034). AWS says what each type is: its vCPUs, memory and architecture, x64 or Arm64. A harness's region needn't be the supervisor's. |
+   | `Catalogue:Environments` | Each a region (`Region`, as `eu-west-1`) and the instance types it offers, each by your name (`Key`) and AWS's (`Type`, as `t4g.medium`); one is the `Default`. Every environment lists at least one size (ADR-0034). AWS says what each type is: its vCPUs, memory and architecture, x64 or Arm64. A harness's region needn't be the supervisor's. |
 
    Then put them in a parameter, in the region you'll deploy to (a String, up to 4 KB). `AWS_CLI_FILE_ENCODING` makes
    the CLI read the file as UTF-8: without it, on Windows, a name such as `Zürich` arrives as `ZÃ¼rich` (in
@@ -110,7 +110,9 @@ aws cloudformation deploy --stack-name eu-1 --template-file deploy/aws/superviso
 ```
 
 The stack's name is the supervisor's: its resources', and what its secrets begin with (`StoreName`, unless you give
-one). It is then a store name too: 1 to 24 lower-case letters, digits and single hyphens, and not `harness`. Within a
+one). It is then a store name too: 1 to 24 lower-case letters, digits and single hyphens, and not `harness`. It is
+also what the web app calls the supervisor, unless `SupervisorName` gives another (up to 64 characters, sent once when
+it enrols, ADR-0067; rename it in the web app afterwards). Within a
 few minutes the web app shows the supervisor present, and its catalogue the regions and sizes the settings list.
 
 **Another supervisor of the group**, in this account (of this region or another), gives `MakesHarnessRole=false`: the

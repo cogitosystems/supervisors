@@ -51,7 +51,7 @@ public sealed class AzureRegistration : ProviderRegistration
         {
             if (!environment.GetSection("Sizes").GetChildren().Any())
             {
-                var key = environment["Key"] is { Length: > 0 } named ? named.Trim() : $"Catalogue:Environments:{environment.Key}";
+                var key = environment["Region"] is { Length: > 0 } named ? named.Trim() : $"Catalogue:Environments:{environment.Key}";
                 throw new ProviderOptionsException(
                     $"The environment {key} lists no sizes: the azure provider offers only the VM sizes an environment lists. List them under its Sizes, each with its Type, an Azure VM size such as Standard_B2s (ADR-0034).");
             }

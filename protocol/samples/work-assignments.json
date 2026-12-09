@@ -16,7 +16,7 @@
           "sha256": "9f2c4a6e8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a"
         }
       ],
-      "environment": "default",
+      "location": "c93af13b7a01449a86dbfab4b3f7b0ec",
       "size": "default",
       "custody": "supervisor"
     },
@@ -30,7 +30,7 @@
       "target": { "generation": 4, "run": "absent" },
       "runtime": "claude-code",
       "bundles": null,
-      "environment": "default",
+      "location": "c93af13b7a01449a86dbfab4b3f7b0ec",
       "size": "default",
       "custody": "supervisor",
       "keep_key": true,
@@ -39,7 +39,7 @@
   ],
   "machines": [
     {
-      "environment": "default",
+      "location": "c93af13b7a01449a86dbfab4b3f7b0ec",
       "epoch": 2,
       "expires_at": "2026-12-06T03:00:00+00:00",
       "action": "update",

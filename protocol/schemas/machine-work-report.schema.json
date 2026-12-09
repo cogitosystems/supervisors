@@ -2,25 +2,24 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/machine-work-report.schema.json",
   "title": "Machine work report",
-  "description": "POST /supervisors/{id}/machines/work/report, signed for cogito2-machine-work-report: a report on a piece of the supervisor's machine work, naming its machine by exactly one of environment and harness, as the work does. Protocol 1.6.",
+  "description": "POST /supervisors/{id}/machines/work/report, signed for cogito2-machine-work-report: a report on a piece of the supervisor's machine work, naming its machine by exactly one of location and harness, as the work does. Protocol 1.6. Protocol 1.9: a machine-bound environment's machine is named by its location (ADR-0064).",
   "type": "object",
   "required": ["epoch", "phase"],
   "oneOf": [
     {
-      "required": ["environment"],
-      "properties": { "environment": { "type": "string" }, "harness": { "type": "null" } }
+      "required": ["location"],
+      "properties": { "location": { "type": "string" }, "harness": { "type": "null" } }
     },
     {
       "required": ["harness"],
-      "properties": { "harness": { "type": "string" }, "environment": { "type": "null" } }
+      "properties": { "harness": { "type": "string" }, "location": { "type": "null" } }
     }
   ],
   "properties": {
-    "environment": {
-      "description": "The machine of a machine-bound environment: the environment's key in the supervisor's catalogue.",
+    "location": {
+      "description": "The machine of a machine-bound environment: the environment's location (protocol 1.9, ADR-0064).",
       "type": ["string", "null"],
-      "pattern": "^[a-z0-9][a-z0-9-]*$",
-      "maxLength": 63
+      "pattern": "^[0-9a-f]{32}$"
     },
     "harness": {
       "description": "The machine of a harness, where the supervisor's kind makes a machine per harness: the harness, 32 hexadecimal digits.",

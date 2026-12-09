@@ -118,6 +118,59 @@ public sealed class ConnectionClientTests
         await Assert.That(body).DoesNotContain("key_protection");
     }
 
+    // Feature 0048, F6, ADR-0067: what the supervisor is called goes with enrolment, and is left out when it has none
+    [Test]
+    [Arguments("Edge 2")]
+    [Arguments(null)]
+    public async Task EnrollSendsTheSupervisorsName(string? name)
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.NoContent);
+        var client = ClientOver(handler, Connector.Supervisor with { Provider = "local", Name = name });
+
+        await client.EnrollAsync(NodeId, "the-token", "the-public-key", CancellationToken.None);
+
+        var body = handler.Requests.Single().Body;
+        if (name is null)
+        {
+            await Assert.That(body).DoesNotContain("\"name\"");
+        }
+        else
+        {
+            await Assert.That(body).Contains("\"name\":\"Edge 2\"");
+        }
+    }
+
+    // Feature 0048, F6: the name given wins over the host name, which is used otherwise; both are trimmed and cut to 64
+    [Test]
+    [Arguments("Edge 2", "pi-kitchen", "Edge 2")]
+    [Arguments(null, "pi-kitchen", "pi-kitchen")]
+    [Arguments("  ", " pi-kitchen ", "pi-kitchen")]
+    [Arguments(null, "", null)]
+    [Arguments(null, null, null)]
+    public async Task ASupervisorIsNamedAsGivenOrByItsHost(string? given, string? hostName, string? expected) =>
+        await Assert.That(Connector.NameOf(given, hostName)).IsEqualTo(expected);
+
+    [Test]
+    public async Task ALongHostNameIsCutToSixtyFour()
+    {
+        var name = Connector.NameOf(null, new string('h', 80));
+
+        await Assert.That(name).IsEqualTo(new string('h', 64));
+    }
+
+    // Feature 0048, F9: the plan limit refuses an enrolment, as disabled does, under its own type
+    [Test]
+    public async Task AnEnrollmentRefusedForThePlanLimitSaysSo()
+    {
+        var handler = new RecordingHandler(_ => RecordingHandler.Problem(HttpStatusCode.Forbidden, "urn:cogito2:supervisor:plan-limit"));
+        var client = ClientOver(handler);
+
+        var answer = await client.EnrollDetailedAsync(NodeId, "the-token", "the-public-key", CancellationToken.None);
+
+        await Assert.That(answer.Outcome).IsEqualTo(EnrollOutcome.Refused);
+        await Assert.That(answer.Refusal).IsEqualTo(Refusal.PlanLimit);
+    }
+
     [Test]
     public async Task AnEnrollmentAnsweredForbiddenIsDisabled()
     {

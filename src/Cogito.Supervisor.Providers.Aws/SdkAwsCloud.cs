@@ -61,6 +61,9 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
     public Task AuthenticateAsync(CancellationToken ct) =>
         AskAsync("say who the supervisor is", async () => await this.sts.Value.GetCallerIdentityAsync(new GetCallerIdentityRequest(), ct));
 
+    public Task<string> AccountAsync(CancellationToken ct) =>
+        AskAsync("say which account the supervisor is in", async () => (await this.sts.Value.GetCallerIdentityAsync(new GetCallerIdentityRequest(), ct)).Account);
+
     // R3: the region's offerings, then their types, 100 at a time; none when the region can't be asked.
     public async Task<IReadOnlyList<AwsType>> TypesAsync(string region, CancellationToken ct)
     {

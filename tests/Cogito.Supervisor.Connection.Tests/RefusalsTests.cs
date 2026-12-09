@@ -18,6 +18,7 @@ public sealed class RefusalsTests
     [Arguments("urn:cogito2:supervisor:deleted", Refusal.Deleted)]
     [Arguments("urn:cogito2:harness:deleted", Refusal.Deleted)]
     [Arguments("urn:cogito2:harness:replaced", Refusal.Replaced)]
+    [Arguments("urn:cogito2:supervisor:plan-limit", Refusal.PlanLimit)]
     [Arguments("urn:cogito2:harness:a-reason-not-known-yet", Refusal.Disabled)]
     [Arguments("https://tools.ietf.org/html/rfc9110#section-15.5.4", Refusal.Disabled)]
     [Arguments(null, Refusal.Disabled)]
@@ -31,9 +32,18 @@ public sealed class RefusalsTests
     [Arguments(Refusal.AccountSuspended, 3, false)]
     [Arguments(Refusal.Deleted, 5, true)]
     [Arguments(Refusal.Replaced, 5, true)]
+    [Arguments(Refusal.PlanLimit, 3, false)]
     public async Task ARefusalThatCanBeUndoneExitsThreeAndOneForGoodFive(Refusal refusal, int exitCode, bool final)
     {
         await Assert.That(refusal.ExitCode()).IsEqualTo(exitCode);
         await Assert.That(refusal.IsFinal()).IsEqualTo(final);
+    }
+
+    // Feature 0048, F9: the plan limit says why in its own words, and what the owner does
+    [Test]
+    public async Task ThePlanLimitSaysWhyAndWhatToDo()
+    {
+        await Assert.That(Refusal.PlanLimit.Reason()).IsEqualTo("the account's plan allows no more supervisors");
+        await Assert.That(Refusal.PlanLimit.Remedy()).Contains("new connection key");
     }
 }

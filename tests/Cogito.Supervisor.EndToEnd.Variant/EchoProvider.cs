@@ -113,7 +113,13 @@ internal sealed class EchoProvider(string folder, HttpClient http, string? heart
         return Task.FromResult<IReadOnlyList<PreflightCheck>>([check]);
     }
 
-    public Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken)
+    /// <summary>The location of the echo environment in <paramref name="region"/> (ADR-0065), which the stand-in's tests know too.</summary>
+    public static string LocationOf(string region) => Locations.OfScope(Name, "stand-in", region);
+
+    public Task<string> LocationAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) =>
+        Task.FromResult(LocationOf(environment.Region ?? "echo"));
+
+    public Task<IReadOnlyList<ProviderType>> TypesAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(folder);
         var drive = new DriveInfo(Path.GetPathRoot(folder)!);

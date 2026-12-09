@@ -7,25 +7,25 @@ namespace Cogito.Supervisor.Providers;
 // and whether it is the environment's default.
 public sealed record ConfiguredSize(string Key, string? DisplayName, string? Tier, string Type, bool Default);
 
-// An environment a configuration declares (ADR-0459): its key, display name and tier, and the sizes it narrows the
-// provider's types to, none offering every type.
-public sealed record ConfiguredEnvironment(string Key, string? DisplayName, string? Tier, IReadOnlyList<ConfiguredSize> Sizes);
+// An environment a configuration declares (ADR-0459, ADR-0064): its region, for a cloud kind (none for a machine-bound one,
+// whose environment is its machine), its display name and tier, and the sizes it narrows the provider's types to, none
+// offering every type. It is named on the wire by the location its provider derives, never by anything configured here.
+public sealed record ConfiguredEnvironment(string? Region, string? DisplayName, string? Tier, IReadOnlyList<ConfiguredSize> Sizes);
 
 // The configuration is not a catalogue the supervisor can declare: it says why, and the host exits 2.
 public sealed class CatalogueException(string message) : Exception(message);
 
-// The section Catalogue (R1): for a cloud kind, Environments, each with its sizes; for a machine-bound kind, the one
-// environment its machine is, keyed by Environment, default unless it names another.
+// The section Catalogue (R1): for a cloud kind, Environments, each with its region and sizes; a machine-bound kind has
+// none, its one environment being its machine (ADR-0064).
 public sealed partial record CatalogueOptions(IReadOnlyList<ConfiguredEnvironment> Environments)
 {
     public const string Section = "Catalogue";
 
-    public const string DefaultKey = "default";
-
     public const int MaxKeyLength = 63;
 
-    // Reads and checks the section: keys are slugs, none repeated; at most one size of an environment is its default; a
-    // machine-bound kind names no list and one key; any other kind lists at least one environment.
+    // Reads and checks the section: regions and size keys are slugs, none repeated; at most one size of an environment is
+    // its default; a machine-bound kind configures none; any other kind lists at least one environment. Environment and
+    // an environment's Key, which named environments before protocol 1.9, are refused, naming what replaces them.
     public static CatalogueOptions Read(IConfiguration configuration, bool machineBound)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -33,17 +33,21 @@ public sealed partial record CatalogueOptions(IReadOnlyList<ConfiguredEnvironmen
         var section = configuration.GetSection(Section);
         var listed = section.GetSection("Environments").GetChildren().ToList();
 
+        if (section["Environment"] is { Length: > 0 })
+        {
+            throw new CatalogueException(
+                "Catalogue:Environment is no longer read: an environment is where the supervisor is, which it works out itself (ADR-0064). Remove it, and name the environment in the web app.");
+        }
+
         if (machineBound)
         {
             if (listed.Count > 0)
             {
                 throw new CatalogueException(
-                    "A machine-bound provider declares one environment, its machine: set Catalogue:Environment to its key, not Catalogue:Environments.");
+                    "A machine-bound provider declares one environment, its machine, and configures none: remove Catalogue:Environments.");
             }
 
-            var key = section["Environment"] is { Length: > 0 } named ? named.Trim() : DefaultKey;
-            RequireSlug(key, "Catalogue:Environment");
-            return new CatalogueOptions([new ConfiguredEnvironment(key, null, null, [])]);
+            return new CatalogueOptions([new ConfiguredEnvironment(null, null, null, [])]);
         }
 
         if (listed.Count == 0)
@@ -52,15 +56,20 @@ public sealed partial record CatalogueOptions(IReadOnlyList<ConfiguredEnvironmen
         }
 
         var environments = new List<ConfiguredEnvironment>();
-        var keys = new HashSet<string>(StringComparer.Ordinal);
+        var regions = new HashSet<string>(StringComparer.Ordinal);
         foreach (var environment in listed)
         {
             var where = $"Catalogue:Environments:{environment.Key}";
-            var key = environment["Key"]?.Trim() ?? string.Empty;
-            RequireSlug(key, $"{where}:Key");
-            if (!keys.Add(key))
+            if (environment["Key"] is { Length: > 0 })
             {
-                throw new CatalogueException($"The environment '{key}' is listed twice in Catalogue:Environments.");
+                throw new CatalogueException($"{where}:Key is no longer read: name the environment's region with {where}:Region (ADR-0064).");
+            }
+
+            var key = environment["Region"]?.Trim() ?? string.Empty;
+            RequireSlug(key, $"{where}:Region");
+            if (!regions.Add(key))
+            {
+                throw new CatalogueException($"The region '{key}' is listed twice in Catalogue:Environments.");
             }
 
             var sizes = new List<ConfiguredSize>();

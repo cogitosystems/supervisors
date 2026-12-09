@@ -50,7 +50,7 @@ public sealed class EchoRegistration : ProviderRegistration
             context.Loggers.CreateLogger<EchoProvider>());
 
         return context.Configuration.GetValue<bool>(MachineKey)
-            ? new EchoMachine(harnesses, context.Catalogue.Environments[0].Key)
+            ? new EchoMachine(harnesses, EchoProvider.LocationOf(context.Catalogue.Environments[0].Region ?? "echo"))
             : harnesses;
     }
 }

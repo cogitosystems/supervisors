@@ -23,6 +23,12 @@ public enum Refusal
 
     /// <summary>The harness was given a new key, and this machine is no longer it (<c>urn:cogito2:harness:replaced</c>, ADR-0260), for good.</summary>
     Replaced,
+
+    /// <summary>
+    /// Its account's plan allows no more supervisors (<c>…:plan-limit</c>, at enrolment, protocol <c>1.9</c>, ADR-0067),
+    /// and it may enrol once the plan does.
+    /// </summary>
+    PlanLimit,
 }
 
 /// <summary>A refusal's problem types, exit codes and words (ADR-0334).</summary>
@@ -49,6 +55,7 @@ public static class Refusals
             "account-suspended" => Refusal.AccountSuspended,
             "deleted" => Refusal.Deleted,
             "replaced" => Refusal.Replaced,
+            "plan-limit" => Refusal.PlanLimit,
             _ => Refusal.Disabled,
         };
     }
@@ -72,6 +79,7 @@ public static class Refusals
             Refusal.AccountSuspended => "its account is suspended",
             Refusal.Deleted => "it was deleted",
             Refusal.Replaced => "its harness was given a new key",
+            Refusal.PlanLimit => "the account's plan allows no more supervisors",
             _ => "it is disabled",
         };
 
@@ -84,6 +92,7 @@ public static class Refusals
             Refusal.AccountSuspended => "start it again once its account's suspension is lifted",
             Refusal.Deleted => "nothing lets it back in; remove it from this machine",
             Refusal.Replaced => "this machine is no longer it; run the gateway with the new key on the machine that is",
+            Refusal.PlanLimit => "remove a supervisor, or change the plan, then give this one a new connection key",
             _ => "start it again once it is enabled",
         };
 }

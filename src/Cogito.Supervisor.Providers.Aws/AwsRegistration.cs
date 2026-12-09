@@ -52,7 +52,7 @@ public sealed class AwsRegistration : ProviderRegistration
         {
             if (!environment.GetSection("Sizes").GetChildren().Any())
             {
-                var key = environment["Key"] is { Length: > 0 } named ? named.Trim() : $"Catalogue:Environments:{environment.Key}";
+                var key = environment["Region"] is { Length: > 0 } named ? named.Trim() : $"Catalogue:Environments:{environment.Key}";
                 throw new ProviderOptionsException(
                     $"The environment {key} lists no sizes: the aws provider offers only the instance types an environment lists. List them under its Sizes, each with its Type, an EC2 instance type such as t4g.medium (ADR-0034).");
             }

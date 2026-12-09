@@ -55,5 +55,5 @@ internal sealed class MachineWorkReporter(ConnectionClient client, string nodeId
     private MachineWorkReport Report(string phase, string? message, string? outcome) =>
         assignment.Harness is { } harness
             ? new MachineWorkReport(null, harness, assignment.Epoch, phase, message, outcome)
-            : new MachineWorkReport(assignment.Environment, null, assignment.Epoch, phase, message, outcome);
+            : new MachineWorkReport(assignment.Location, null, assignment.Epoch, phase, message, outcome);
 }

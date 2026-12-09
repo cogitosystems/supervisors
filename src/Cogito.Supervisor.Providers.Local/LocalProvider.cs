@@ -9,7 +9,7 @@ namespace Cogito.Supervisor.Providers.Local;
 /// ADR-0278, ADR-0340). Each action first asks Setup what it holds of the assignment's harness (<c>status --harness</c>,
 /// ADR-0343) and the decisions Setup-driven providers share (<see cref="SetupActions"/>, ADR-0471) decide every step
 /// from that. One action runs at a time, whichever harness it is for, since the machine is one. The machine is also its
-/// one machine to report (feature 0029, ADR-0043): the environment its catalogue declares, read with Setup's
+/// one machine to report (feature 0029, ADR-0043): its environment, named by this machine's location (ADR-0064), read with Setup's
 /// <c>machine-status</c> under the same one-at-a-time, so that a read never runs beside an action; and it carries out the
 /// machine's work under it too (ADR-0044): <c>machine-configure</c>, <c>machine-update</c>, and <c>machine-reboot</c>,
 /// which reboots the machine the supervisor runs on.
@@ -24,12 +24,15 @@ public sealed class LocalProvider(
     AssignmentBundles bundles,
     ILogger<LocalProvider> logger,
     Func<SizeSpecification>? machine = null,
-    string environment = CatalogueOptions.DefaultKey,
+    Func<string>? location = null,
     string? data = null,
     Func<string?>? bootId = null,
     TimeProvider? time = null) : IHarnessProvider, IMachineProvider
 {
     public const string Name = "local";
+
+    /// <summary>The type its one machine is offered as, and so its one size's key (R2).</summary>
+    public const string MachineType = "default";
 
     /// <summary>The check that <c>sudo</c> runs the launcher and its <c>check</c> passes (R7).</summary>
     public const string SetupCheck = "setup";
@@ -47,6 +50,11 @@ public sealed class LocalProvider(
     public static readonly TimeSpan GoingDown = TimeSpan.FromMinutes(15);
 
     private readonly SemaphoreSlim acting = new(1, 1);
+
+    // this machine's location (ADR-0065): read from its machine id the first time it is asked for, and kept
+    private readonly Lazy<string> located = new(location ?? (() => LocalMachineId.Location()));
+
+    private string Location => this.located.Value;
     private readonly SetupActions actions = new(launcher, bundles, logger, SudoRefused);
     private readonly TimeProvider time = time ?? TimeProvider.System;
     private readonly Func<string?> bootId = bootId ?? KernelBootId;
@@ -55,9 +63,13 @@ public sealed class LocalProvider(
     public string Kind => Name;
 
     // its one type, the machine it runs on (R2)
-    public Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken) =>
+    // its one environment's location, this machine's (ADR-0065), read once
+    public Task<string> LocationAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) =>
+        Task.FromResult(this.Location);
+
+    public Task<IReadOnlyList<ProviderType>> TypesAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<ProviderType>>(
-            [new ProviderType(CatalogueOptions.DefaultKey, (machine ?? (() => HostSpecification.Read(AppContext.BaseDirectory)))(), "Default")]);
+            [new ProviderType(MachineType, (machine ?? (() => HostSpecification.Read(AppContext.BaseDirectory)))(), "Default")]);
 
     public Task DeployAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, (w, status, ct) => this.actions.DeployAsync(w, status, ct), cancellationToken);
 
@@ -83,7 +95,7 @@ public sealed class LocalProvider(
 
     /// <summary>Its one machine (R4): the environment its catalogue declares, which is this machine.</summary>
     public Task<IReadOnlyList<Machine>> MachinesAsync(CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<Machine>>([Machine.OfEnvironment(environment)]);
+        Task.FromResult<IReadOnlyList<Machine>>([Machine.OfEnvironment(this.Location)]);
 
     /// <summary>
     /// What Setup's <c>machine-status</c> says this machine is (R4), read under the semaphore every action holds, so that it
@@ -92,7 +104,7 @@ public sealed class LocalProvider(
     public async Task<MachineStatus?> StatusAsync(Machine machine, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        if (machine.Harness is not null || machine.Environment != environment)
+        if (machine.Harness is not null || machine.Location != this.Location)
         {
             return null;
         }
@@ -157,9 +169,9 @@ public sealed class LocalProvider(
     {
         ArgumentNullException.ThrowIfNull(work);
         var machine = Machine.Of(work.Assignment);
-        if (machine.Harness is not null || machine.Environment != environment)
+        if (machine.Harness is not null || machine.Location != this.Location)
         {
-            throw new WorkFailedException($"This supervisor's one machine is environment {environment}'s, not {machine}'s: nothing was run.");
+            throw new WorkFailedException($"This supervisor's one machine is environment {this.Location}'s, not {machine}'s: nothing was run.");
         }
 
         await this.acting.WaitAsync(cancellationToken);

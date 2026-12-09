@@ -34,4 +34,22 @@ public sealed record Connector(string Routes, string IdentityKeyName)
     /// gives the store key's source and what protects the store once its store is settled (ADR-0038).
     /// </summary>
     public HostReport Host { get; init; } = HostReport.Current;
+
+    /// <summary>
+    /// What the supervisor is called, reported with <see cref="Provider"/> at enrolment only (<c>name</c>, protocol
+    /// <c>1.9</c>, ADR-0067): 1 to 64 characters, or none.
+    /// </summary>
+    public string? Name { get; init; }
+
+    /// <summary>The most characters a <see cref="Name"/> holds.</summary>
+    public const int MaxNameLength = 64;
+
+    /// <summary>
+    /// The name a supervisor reports (ADR-0067): the one it is given when there is one, else the machine's host name,
+    /// trimmed and cut to <see cref="MaxNameLength"/>; none when both are empty.
+    /// </summary>
+    public static string? NameOf(string? given, string? hostName) =>
+        (string.IsNullOrWhiteSpace(given) ? hostName : given)?.Trim() is { Length: > 0 } name
+            ? name.Length > MaxNameLength ? name[..MaxNameLength].TrimEnd() : name
+            : null;
 }

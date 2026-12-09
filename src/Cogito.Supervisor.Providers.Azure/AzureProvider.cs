@@ -55,7 +55,20 @@ internal sealed class AzureProvider(
 
     public static string NameOf(string harness) => $"harness-{harness}";
 
-    public Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken) => sizes.GetAsync(environment, cancellationToken);
+    // an environment's location (ADR-0064, ADR-0065): the subscription, the resource group it acts in and the region, so
+    // that a supervisor of another resource group or subscription is in another environment
+    public Task<string> LocationAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        return Task.FromResult(Locations.OfScope(this.Kind, options.Subscription.ToString("D"), options.ResourceGroup, RegionOf(environment)));
+    }
+
+    public Task<IReadOnlyList<ProviderType>> TypesAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) =>
+        sizes.GetAsync(RegionOf(environment), cancellationToken);
+
+    // a cloud environment's region, which its configuration names (ADR-0064)
+    private static string RegionOf(ConfiguredEnvironment environment) =>
+        environment.Region ?? throw new InvalidOperationException("An azure environment is configured with its region.");
 
     public Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) =>
         new AzurePreflight(cloud, options, context.Catalogue, sizes, keys, this.time).RunAsync(cancellationToken);
@@ -370,17 +383,12 @@ internal sealed class AzureProvider(
     // R4, R5, R6: the type the assignment's size is, the region's network, then the VM in one request.
     private async Task<HarnessVm> MakeAsync(IWorkReporter work, string harness, string version, CancellationToken cancellationToken)
     {
-        var region = work.Assignment.Environment is { Length: > 0 } environment
-            ? environment
-            : throw new WorkFailedException("The assignment names no environment to make the harness's VM in.");
-        if (context.Catalogue.Environments.FirstOrDefault(declared => declared.Key == region) is not { } declared)
-        {
-            throw new WorkFailedException($"This supervisor offers no environment {region}: nothing was made.");
-        }
+        var declared = work.Environment ?? throw new WorkFailedException("The assignment names no environment to make the harness's VM in.");
+        var region = RegionOf(declared);
 
         var types = await sizes.GetAsync(region, cancellationToken);
         var size = work.Assignment.Size;
-        if (CatalogueComposer.TypeOf(context.Catalogue, region, size, types) is not { } type)
+        if (CatalogueComposer.TypeOf(declared, size, types) is not { } type)
         {
             throw new WorkFailedException(
                 declared.Sizes.FirstOrDefault(listed => listed.Key == size) is { } listed

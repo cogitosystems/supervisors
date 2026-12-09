@@ -21,10 +21,34 @@ public sealed class InstallCommandTests
     [Test]
     public async Task InstallReadsItsOptions()
     {
-        var options = InstallCommand.ParseInstall(["--data", "/var/lib/cogito/edge-2", "--key", "the-key", "--name", "edge-2", "--store-key", "-"]);
+        var options = InstallCommand.ParseInstall(["--data", "/var/lib/cogito/edge-2", "--key", "the-key", "--unit", "edge-2", "--name", "Edge 2", "--store-key", "-"]);
 
-        await Assert.That(options).IsEqualTo(new InstallOptions("/var/lib/cogito/edge-2", "the-key", "edge-2", true));
+        await Assert.That(options).IsEqualTo(new InstallOptions("/var/lib/cogito/edge-2", "the-key", "edge-2", true, SupervisorName: "Edge 2"));
     }
+
+    // Feature 0048, F7: --name is what the supervisor is called, one line of at most 64 characters
+    [Test]
+    [Arguments("")]
+    [Arguments("   ")]
+    [Arguments("two\nlines")]
+    public async Task ASupervisorNameThatIsNotOneIsRefused(string name)
+    {
+        var output = new StringWriter();
+
+        var exitCode = await InstallCommand.RunAsync(["install", "--data", "/var/lib/cogito/supervisor", "--name", name], new FakeHost(), output);
+
+        await Assert.That(exitCode).IsEqualTo(2);
+        await Assert.That(output.ToString()).Contains("--name is 1 to 64 characters");
+    }
+
+    [Test]
+    public async Task ASupervisorNameOfSixtyFiveCharactersIsRefused() =>
+        await Assert.That(() => InstallCommand.ParseInstall(["--name", new string('n', 65)])).Throws<FormatException>();
+
+    // Feature 0048, F7: --name named the unit until ADR-0067; uninstall says what does now
+    [Test]
+    public async Task UninstallRefusesTheUnitsOldFlag() =>
+        await Assert.That(() => InstallCommand.ParseUninstall(["--name", "edge-2"])).Throws<FormatException>().WithMessageContaining("--unit");
 
     [Test]
     public async Task InstallIsNamedSupervisorUnlessToldOtherwise()
@@ -68,7 +92,7 @@ public sealed class InstallCommandTests
     public async Task UninstallReadsItsOptions()
     {
         await Assert.That(InstallCommand.ParseUninstall([])).IsEqualTo(new UninstallOptions("supervisor", false));
-        await Assert.That(InstallCommand.ParseUninstall(["--delete-data", "--name", "edge-2"])).IsEqualTo(new UninstallOptions("edge-2", true));
+        await Assert.That(InstallCommand.ParseUninstall(["--delete-data", "--unit", "edge-2"])).IsEqualTo(new UninstallOptions("edge-2", true));
     }
 
     [Test]
@@ -107,7 +131,7 @@ public sealed class InstallCommandTests
         var host = new FakeHost { IsRoot = false };
         var output = new StringWriter();
 
-        var exitCode = await InstallCommand.RunAsync(["uninstall", "--name", "edge-2"], host, output);
+        var exitCode = await InstallCommand.RunAsync(["uninstall", "--unit", "edge-2"], host, output);
 
         await Assert.That(exitCode).IsEqualTo(2);
         await Assert.That(output.ToString()).Contains("uninstall needs sudo");

@@ -18,7 +18,7 @@ public sealed class MachineTests : EndToEndTest
         await this.EventuallyAsync(() => this.SupervisorSent("machines/report").Any(report => report.Taken), "the supervisor's machine report");
 
         var report = this.SupervisorSent("machines/report").First(report => report.Taken).Body!.Value;
-        await Assert.That(report.GetProperty("environment").GetString()).IsEqualTo("echo");
+        await Assert.That(report.GetProperty("location").GetString()).IsEqualTo(StandIn.StandInPlatform.Location);
         await Assert.That(report.TryGetProperty("harness", out _)).IsFalse();
         await Assert.That(report.GetProperty("os").GetString()).IsEqualTo("ubuntu 24.04");
         await Assert.That(report.GetProperty("updates_pending").GetInt32()).IsEqualTo(12);
@@ -54,7 +54,7 @@ public sealed class MachineTests : EndToEndTest
             await Assert.That(ended.GetProperty("outcome").GetString()).IsEqualTo("failed").Because(ended.GetRawText());
             await Assert.That(ended.GetProperty("phase").GetString()).IsEqualTo("failed");
             await Assert.That(ended.GetProperty("message").GetString()).IsEqualTo(
-                $"This supervisor's provider, echo-test, has no machines: it can't {action} machine environment {StandIn.StandInPlatform.Environment}.");
+                $"This supervisor's provider, echo-test, has no machines: it can't {action} machine environment {StandIn.StandInPlatform.Location}.");
         }
     }
 
@@ -69,7 +69,7 @@ public sealed class MachineTests : EndToEndTest
         var ended = await this.MachineWorkEndedAsync(configure);
 
         await Assert.That(ended.GetProperty("outcome").GetString()).IsEqualTo("done").Because(ended.GetRawText());
-        await Assert.That(ended.GetProperty("environment").GetString()).IsEqualTo(StandIn.StandInPlatform.Environment);
+        await Assert.That(ended.GetProperty("location").GetString()).IsEqualTo(StandIn.StandInPlatform.Location);
         await Assert.That(this.Platform.MachineWorkReports().Select(report => report.GetProperty("phase").GetString()!)).IsEquivalentTo(["running", "done"]);
 
         // read and reported before it ended
@@ -85,7 +85,7 @@ public sealed class MachineTests : EndToEndTest
             () => (ended = this.Platform.MachineWorkReports()
                 .Cast<System.Text.Json.JsonElement?>()
                 .FirstOrDefault(report => report!.Value.GetProperty("epoch").GetInt32() == work.Epoch && report.Value.TryGetProperty("outcome", out _))) is not null,
-            $"the report that ends {work.Action} of machine {work.Environment} at epoch {work.Epoch}");
+            $"the report that ends {work.Action} of machine {work.Location} at epoch {work.Epoch}");
         return ended!.Value;
     }
 }

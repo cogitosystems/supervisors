@@ -38,7 +38,7 @@ public sealed class RegistrationTests : IDisposable
     {
         var registration = new FakeRegistration();
 
-        var (exitCode, output) = this.Check(registration, "--fake-target", "x", "--Catalogue:Environments:0:Key", "edge");
+        var (exitCode, output) = this.Check(registration, "--fake-target", "x", "--Catalogue:Environments:0:Region", "edge");
 
         await Assert.That(exitCode).IsEqualTo(CheckCommand.Passed);
         await Assert.That(registration.Created.Single().Target).IsEqualTo("x");
@@ -53,7 +53,7 @@ public sealed class RegistrationTests : IDisposable
     {
         var registration = new FakeRegistration();
 
-        var (exitCode, output) = this.Check(registration, "--Catalogue:Environments:0:Key", "edge");
+        var (exitCode, output) = this.Check(registration, "--Catalogue:Environments:0:Region", "edge");
 
         await Assert.That(exitCode).IsEqualTo(SupervisorProgram.BadArgument);
         await Assert.That(output).Contains(FakeRegistration.NoTarget);
@@ -68,8 +68,8 @@ public sealed class RegistrationTests : IDisposable
         var (exitCode, output) = this.Check(
             new FakeRegistration(),
             "--fake-target", "x",
-            "--Catalogue:Environments:0:Key", "edge",
-            "--Catalogue:Environments:1:Key", "core");
+            "--Catalogue:Environments:0:Region", "edge",
+            "--Catalogue:Environments:1:Region", "core");
 
         await Assert.That(exitCode).IsEqualTo(CheckCommand.Passed);
         await Assert.That(output).Contains("catalogue: It declares 2 environments");
@@ -82,7 +82,7 @@ public sealed class RegistrationTests : IDisposable
         var (exitCode, output) = this.Check(
             new FakeRegistration(machineBound: true),
             "--fake-target", "x",
-            "--Catalogue:Environments:0:Key", "edge");
+            "--Catalogue:Environments:0:Region", "edge");
 
         await Assert.That(exitCode).IsEqualTo(2);
         await Assert.That(output).Contains("A machine-bound provider declares one environment, its machine");
@@ -97,14 +97,14 @@ public sealed class RegistrationTests : IDisposable
         var (exitCode, _) = this.Check(
             registration,
             "--fake-target", "x",
-            "--Catalogue:Environments:0:Key", "fsn1",
+            "--Catalogue:Environments:0:Region", "fsn1",
             "--Catalogue:Environments:0:Sizes:0:Key", "standard",
             "--Catalogue:Environments:0:Sizes:0:Type", "small",
-            "--Catalogue:Environments:1:Key", "nbg1");
+            "--Catalogue:Environments:1:Region", "nbg1");
 
         await Assert.That(exitCode).IsEqualTo(CheckCommand.Passed);
         var catalogue = registration.Contexts.Single().Catalogue;
-        await Assert.That(catalogue.Environments.Select(environment => environment.Key)).IsEquivalentTo(["fsn1", "nbg1"]);
+        await Assert.That(catalogue.Environments.Select(environment => environment.Region)).IsEquivalentTo(["fsn1", "nbg1"]);
         await Assert.That(catalogue.Environments[0].Sizes).IsEquivalentTo(new[] { new ConfiguredSize("standard", null, null, "small", false) });
         await Assert.That(catalogue.Environments[1].Sizes).IsEmpty();
     }
@@ -115,11 +115,11 @@ public sealed class RegistrationTests : IDisposable
     {
         var registration = new FakeRegistration(machineBound: true);
 
-        var (exitCode, _) = this.Check(registration, "--fake-target", "x", "--Catalogue:Environment", "pi-2");
+        var (exitCode, _) = this.Check(registration, "--fake-target", "x");
 
         await Assert.That(exitCode).IsEqualTo(CheckCommand.Passed);
         var environment = registration.Contexts.Single().Catalogue.Environments.Single();
-        await Assert.That(environment.Key).IsEqualTo("pi-2");
+        await Assert.That(environment.Region).IsNull();
         await Assert.That(environment.Sizes).IsEmpty();
     }
 
@@ -132,11 +132,11 @@ public sealed class RegistrationTests : IDisposable
         var (exitCode, output) = this.Check(
             registration,
             "--fake-target", "x",
-            "--Catalogue:Environments:0:Key", "fsn1",
-            "--Catalogue:Environments:1:Key", "fsn1");
+            "--Catalogue:Environments:0:Region", "fsn1",
+            "--Catalogue:Environments:1:Region", "fsn1");
 
         await Assert.That(exitCode).IsEqualTo(2);
-        await Assert.That(output).Contains("The environment 'fsn1' is listed twice");
+        await Assert.That(output).Contains("The region 'fsn1' is listed twice");
         await Assert.That(registration.Contexts).IsEmpty();
     }
 

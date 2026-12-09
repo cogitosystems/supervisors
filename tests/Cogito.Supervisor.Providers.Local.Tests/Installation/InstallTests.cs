@@ -336,12 +336,12 @@ public sealed class InstallTests : InstallerTestBase
     [Arguments("edge_2")]
     [Arguments("")]
     [Arguments("abcdefghijklmnopqrstuvwxyz0123456")]
-    public async Task ANameThatIsNotOneIsRefused(string name)
+    public async Task AUnitNameThatIsNotOneIsRefused(string name)
     {
         var exitCode = await this.InstallAsync(name: name);
 
         await Assert.That(exitCode).IsEqualTo(2);
-        await Assert.That(this.Output.ToString()).Contains("--name must be");
+        await Assert.That(this.Output.ToString()).Contains("--unit must be");
         await Assert.That(this.Host.Commands).IsEmpty();
     }
 

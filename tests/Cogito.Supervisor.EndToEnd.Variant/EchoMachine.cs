@@ -8,7 +8,7 @@ namespace Cogito.Supervisor.EndToEnd.Variant;
 /// <see cref="Status"/> says, as Setup's <c>machine-status</c> would, and whose machine work reports its phase and changes
 /// nothing. Without it, the variant has no machines, as <c>process</c> has none.
 /// </summary>
-internal sealed class EchoMachine(IHarnessProvider harnesses, string environment) : IHarnessProvider, IMachineProvider
+internal sealed class EchoMachine(IHarnessProvider harnesses, string location) : IHarnessProvider, IMachineProvider
 {
     /// <summary>What the machine is said to be.</summary>
     public static readonly MachineStatus Status = new(
@@ -36,13 +36,15 @@ internal sealed class EchoMachine(IHarnessProvider harnesses, string environment
 
     public Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) => harnesses.PreflightAsync(cancellationToken);
 
-    public Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken) => harnesses.TypesAsync(environment, cancellationToken);
+    public Task<string> LocationAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) => harnesses.LocationAsync(environment, cancellationToken);
+
+    public Task<IReadOnlyList<ProviderType>> TypesAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) => harnesses.TypesAsync(environment, cancellationToken);
 
     public Task<IReadOnlyList<Machine>> MachinesAsync(CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<Machine>>([Machine.OfEnvironment(environment)]);
+        Task.FromResult<IReadOnlyList<Machine>>([Machine.OfEnvironment(location)]);
 
     public Task<MachineStatus?> StatusAsync(Machine machine, CancellationToken cancellationToken) =>
-        Task.FromResult(machine == Machine.OfEnvironment(environment) ? Status : null);
+        Task.FromResult(machine == Machine.OfEnvironment(location) ? Status : null);
 
     public Task ConfigureAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
         work.ReportAsync(MachinePhases.Running, $"Configuring the machine's updates: {work.Assignment.Maintenance}.", cancellationToken);

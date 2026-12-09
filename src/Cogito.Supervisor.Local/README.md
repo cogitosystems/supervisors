@@ -297,12 +297,16 @@ where it succeeds, `disk` where it fails.
   how you install over a data folder you kept: an existing `secrets.dat` is opened only by the key it was made
   with, and install refuses any other. With `cogito2`, the default or named, it is refused (exit 2): the platform's
   key is the store's; pass `--key-source systemd` to give your own.
-- **Several on one machine.** Give each a `--name` (lower-case letters, digits and hyphens) and a folder of its own:
-  `--name edge-2` makes `cogito-edge-2.service`, the user `cogito-edge-2` and its own credential.
-- **Already installed.** Install refuses a name that has a unit or either credential; uninstall it first.
+- **Its name.** `--name <name>` is what the supervisor is called in the web app (1 to 64 characters), written into its
+  unit and sent once, when it enrols; without it, the machine's host name. Rename it in the web app afterwards
+  ([ADR-0067](../../docs/architecture/0067-a-supervisor-names-itself-at-enrolment-and-stops-on-the-plan-limit.md)).
+- **Several on one machine.** Give each a `--unit` (lower-case letters, digits and hyphens) and a folder of its own:
+  `--unit edge-2` makes `cogito-edge-2.service`, the user `cogito-edge-2` and its own credential. (`--name` once
+  named the unit; it names the supervisor now.)
+- **Already installed.** Install refuses a unit that has a unit or either credential; uninstall it first.
 
 ```bash
-sudo ./supervisor.sh uninstall [--name <name>] [--delete-data]
+sudo ./supervisor.sh uninstall [--unit <unit>] [--delete-data]
 ```
 
 stops and disables the service and deletes its unit and its sealed key, or a weak host's sealed identity. The data
@@ -418,7 +422,7 @@ neither enrols nor reports. A running supervisor holds its store, so stop it fir
 
 A provider that has machines keeps the platform told what each is, so that its owner sees whether it is up to date
 (feature 0029, [ADR-0043](../../docs/architecture/0043-a-provider-that-has-machines-reports-them-daily.md)): `local`'s
-one machine is the environment its catalogue declares (`Catalogue:Environment`), and `azure`'s are its harnesses' VMs.
+one machine is its environment, named by the machine's location, and `azure`'s are its harnesses' VMs.
 The supervisor reads each with Setup's `machine-status` ([launcher contract `2.2`](../../protocol/launcher.md#machine-status)),
 which changes nothing, and reports it, `POST /supervisors/{id}/machines/report` (signed for `cogito2-machine-report`,
 [machines.md](../../protocol/machines.md)): its operating system, the updates pending and how many are security updates,
@@ -465,28 +469,36 @@ A supervisor is added to its account alone, and **its configuration declares the
 (cogito2 feature 0244, cogito2 ADR-0459 to cogito2 ADR-0462). Once it has enrolled it reports its **catalogue**, `POST /supervisors/{id}/catalogue`
 (signed for `cogito2-catalogue`), at every start and again whenever what it composes changes (it compares at every
 preflight run), retrying with the preflight's backoff. The platform joins it to the environment of its account, its
-kind and each key it declares, making any there is not, and takes it out of any it no longer declares.
+kind and each location it declares, making any there is not, and takes it out of any it no longer declares.
 
 The section `Catalogue` says what it declares, and a configuration that is not a catalogue prints why and exits **2**:
 
 | Provider | Configuration | Declares |
 |---|---|---|
-| `local` (machine-bound) | `Catalogue:Environment` (optional, a slug; `default` when none) | one environment, its machine, offering one size, `default`, the machine as it is: its logical processors, memory, the data folder's volume total and free, architecture and operating system |
-| a cloud provider (cogitosystems/cogito2#173) | `Catalogue:Environments`: `[{ Key, DisplayName, Tier, Sizes: [{ Key, DisplayName, Tier, Type, Default }] }]` | each environment listed, offering the listed sizes whose provider `Type` it has there, or every type it has when none are listed |
+| `local` (machine-bound) | none: its environment is this machine | one environment, its machine, offering one size, `default`, the machine as it is: its logical processors, memory, the data folder's volume total and free, architecture and operating system |
+| a cloud provider (cogitosystems/cogito2#173) | `Catalogue:Environments`: `[{ Region, DisplayName, Tier, Sizes: [{ Key, DisplayName, Tier, Type, Default }] }]` | each environment listed, offering the listed sizes whose provider `Type` it has there, or every type it has when none are listed |
 
-Keys are slugs (`[a-z0-9][a-z0-9-]{0,62}`). A machine-bound provider given `Environments`, a cloud one given none, a
-key repeated, or two sizes marked `Default` in one environment, is a configuration error. A size's specification is
+Regions and size keys are slugs (`[a-z0-9][a-z0-9-]{0,62}`). A machine-bound provider given `Environments`, a cloud one
+given none, a region repeated, `Catalogue:Environment` or an environment's `Key` (which named environments before
+protocol `1.9`), or two sizes marked `Default` in one environment, is a configuration error. A size's specification is
 the provider's, never typed. An environment's default size is the one marked `Default`, else the first listed, else
 the smallest by vCPU, then memory, then disk. A harness made with no size named is made at it, and keeps the size it
-was made at for good; an assignment names the environment's key and the harness's size.
+was made at for good; an assignment names the environment's location and the harness's size.
 
-**A second machine of one account names its own key**: two machine-bound supervisors of an account declaring the same
-key are one machine, and the second is refused (`409` `urn:cogito2:supervisor:machine-taken`, logged as an error):
-set `Catalogue:Environment` (for example `pi-2`) and start it again. A catalogue declaring an environment that a
+**An environment is where it is, not a name it is given** (protocol `1.9`,
+[ADR-0064](../../docs/architecture/0064-an-environment-is-named-by-a-location-its-supervisor-derives.md)): a `local`
+supervisor's one environment is named by its location, this OS installation's machine id (`/etc/machine-id`) made
+app-specific under a context every supervisor shares
+([ADR-0065](../../docs/architecture/0065-a-location-is-an-app-specific-id-under-one-published-uuid.md)):
+`systemd-id128 machine-id --app-specific=63a1b00a387e49ad8f61bc9fe700976f` prints it, and its log says it at start. A
+second machine of one account is another environment by itself. A machine with no machine id exits **2** saying how to
+make one; a machine cloned from an image that kept its machine id reports another machine's location and is refused
+(`409` `urn:cogito2:supervisor:machine-taken`, logged as an error): make it a new one (`sudo rm /etc/machine-id && sudo
+systemd-machine-id-setup`) and start it again. A catalogue declaring an environment that a
 supervisor of kind `local` reporting another `machine_bound` created is refused the same way (`409`
 `urn:cogito2:supervisor:kind`, the platform's words logged as an error): it isn't sent again until it changes, and the
-supervisor keeps running. A machine that replaces one, with the same
-configuration, takes over its environment and harnesses once the old supervisor is deleted.
+supervisor keeps running. A supervisor installed again on the same OS installation finds its
+environment again; a machine that replaces one, or an OS installed again, is a new environment.
 
 ## Kind, and being refused
 

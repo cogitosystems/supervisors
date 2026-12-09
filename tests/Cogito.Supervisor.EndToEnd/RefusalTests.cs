@@ -19,6 +19,18 @@ public sealed class RefusalTests : EndToEndTest
         await Assert.That(run.Said()).Contains(detail);
     }
 
+    // Feature 0048, F9: refused for the plan limit at enrolment, it exits 3 saying why and what to do (ADR-0067)
+    [Test]
+    public async Task RefusedForThePlanLimitItExitsThreeSayingWhy()
+    {
+        this.Platform.RefuseEnrolment(HttpStatusCode.Forbidden, "urn:cogito2:supervisor:plan-limit", "The account's plan allows 1 supervisor.");
+
+        var run = this.Start();
+
+        await Assert.That(await run.ExitedAsync(Within)).IsEqualTo(3).Because(run.Said());
+        await Assert.That(run.Said()).Contains("the account's plan allows no more supervisors");
+    }
+
     // Feature 0016: a catalogue refused for its kind's behaviour is final for that catalogue, and the supervisor carries on.
     [Test]
     public async Task RefusedAtItsCatalogueForItsKindItSaysWhyOnceAndKeepsRunning()

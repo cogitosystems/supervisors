@@ -99,7 +99,7 @@ public sealed class MachineReportService(
         var its = machines.Where(machine => machine.Harness == harness).ToList();
         return its.Count > 0
             ? its
-            : machines.Where(machine => machine.Harness is null && (read.Environment is null || machine.Environment == read.Environment));
+            : machines.Where(machine => machine.Harness is null && (read.Location is null || machine.Location == read.Location));
     }
 
     /// <summary>Reads and reports every machine, or those <paramref name="asked"/> names.</summary>
@@ -159,7 +159,7 @@ public sealed class MachineReportService(
     private async Task ReportAsync(string nodeId, Machine machine, MachineStatus status, bool atStart, CancellationToken cancellationToken)
     {
         var report = new MachineReport(
-            machine.Harness is null ? machine.Environment : null,
+            machine.Harness is null ? machine.Location : null,
             machine.Harness,
             status.Os,
             status.UpdatesPending,

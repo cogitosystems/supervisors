@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/enroll-request.schema.json",
   "title": "Enrolment request",
-  "description": "POST /supervisors/{id}/enroll. Not signed: the single-use token is the proof. Protocol 1.1: `build` added. Protocol 1.4: `key_source` and `key_protection` added. Protocol 1.7: `holds_keys` added.",
+  "description": "POST /supervisors/{id}/enroll. Not signed: the single-use token is the proof. Protocol 1.1: `build` added. Protocol 1.4: `key_source` and `key_protection` added. Protocol 1.7: `holds_keys` added. Protocol 1.9: `name` added.",
   "type": "object",
   "required": ["enrollment_token", "public_key"],
   "properties": {
@@ -44,6 +44,12 @@
     "holds_keys": {
       "description": "Whether the supervisor holds its harnesses' store keys when their owners choose (ADR-0047): sent true by one that does, absent otherwise. Added in 1.7.",
       "type": "boolean"
+    },
+    "name": {
+      "description": "What the supervisor is called: the name it was given, or its host name (ADR-0067). Sent only at enrolment; its owner may rename it afterwards. Added in 1.9; absent when it has none.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
     }
   }
 }

@@ -37,6 +37,20 @@ public sealed class EnrolmentTests : EndToEndTest
         await Assert.That(host.GetProperty("key_protection").GetString()).IsEqualTo("platform");
     }
 
+    // Feature 0048, F6: it enrols under the name it is given, and its host name otherwise (ADR-0067)
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ItEnrolsUnderItsName(bool named)
+    {
+        this.Start(withKey: true, more: named ? ["--name", "Edge 2"] : []);
+
+        await this.EventuallyAsync(() => this.SupervisorSent("enroll").Any(enrolment => enrolment.Taken), "the supervisor's enrolment");
+
+        var enrolment = this.SupervisorSent("enroll").Single(enrolment => enrolment.Taken).Body!.Value;
+        await Assert.That(enrolment.GetProperty("name").GetString()).IsEqualTo(named ? "Edge 2" : System.Environment.MachineName);
+    }
+
     [Test]
     public async Task ItDeclaresItself()
     {
@@ -48,7 +62,9 @@ public sealed class EnrolmentTests : EndToEndTest
 
         var catalogue = this.SupervisorSent("catalogue").First(catalogue => catalogue.Taken).Body!.Value;
         var environment = catalogue.GetProperty("environments").EnumerateArray().Single();
-        await Assert.That(environment.GetProperty("key").GetString()).IsEqualTo("echo");
+        // named by its location, derived as the protocol says (feature 0048, ADR-0065), and no longer by a key
+        await Assert.That(environment.GetProperty("location").GetString()).IsEqualTo(StandIn.StandInPlatform.Location);
+        await Assert.That(environment.TryGetProperty("key", out _)).IsFalse();
         var size = environment.GetProperty("sizes").EnumerateArray().Single();
         await Assert.That(size.GetProperty("key").GetString()).IsEqualTo("echo");
         await Assert.That(size.GetProperty("default").GetBoolean()).IsTrue();

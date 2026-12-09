@@ -287,11 +287,12 @@ public sealed class FakePlatform : HttpMessageHandler
             custody = assignment.Custody,
             keep_key = assignment.KeepKey,
             key_of = assignment.KeyOf,
+            location = assignment.Location,
         });
 
         var machines = this.MachineAssignments.Values.Select(assignment => new
         {
-            environment = assignment.Environment,
+            location = assignment.Location,
             harness = assignment.Harness,
             epoch = assignment.Epoch,
             expires_at = DateTimeOffset.UtcNow.AddMinutes(5),
@@ -313,7 +314,7 @@ public sealed class FakePlatform : HttpMessageHandler
             return refusal;
         }
 
-        var key = root.TryGetProperty("harness", out var harness) ? $"harness:{harness.GetString()}" : $"environment:{root.GetProperty("environment").GetString()}";
+        var key = root.TryGetProperty("harness", out var harness) ? $"harness:{harness.GetString()}" : $"environment:{root.GetProperty("location").GetString()}";
         if (!this.MachineAssignments.TryGetValue(key, out var assignment))
         {
             return new HttpResponseMessage(HttpStatusCode.NotFound);
@@ -535,12 +536,13 @@ public sealed record FakeAssignment(
     string? Version = null,
     string? Custody = null,
     bool KeepKey = false,
-    string? KeyOf = null);
+    string? KeyOf = null,
+    string? Location = null);
 
 /// <summary>A piece of a supervisor's machine work, as the fake platform holds it: exactly one of its environment and harness.</summary>
-public sealed record FakeMachineAssignment(string? Environment, string? Harness, int Epoch, string Action, string? Maintenance = "managed")
+public sealed record FakeMachineAssignment(string? Location, string? Harness, int Epoch, string Action, string? Maintenance = "managed")
 {
-    public string Key => this.Harness is { } harness ? $"harness:{harness}" : $"environment:{this.Environment}";
+    public string Key => this.Harness is { } harness ? $"harness:{harness}" : $"environment:{this.Location}";
 }
 
 /// <summary>A Server-Sent Events response body the test writes events to as it goes, and ends.</summary>

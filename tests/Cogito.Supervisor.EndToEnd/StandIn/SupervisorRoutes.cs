@@ -16,8 +16,15 @@ namespace Cogito.Supervisor.EndToEnd.StandIn;
 /// </summary>
 public sealed partial class StandInPlatform
 {
-    /// <summary>The environment and size every assignment is placed on: the variant's one environment, and its one size.</summary>
-    public const string Environment = "echo";
+    /// <summary>The size every assignment is placed on: the variant's one environment's one size.</summary>
+    public const string Size = "echo";
+
+    /// <summary>
+    /// The location of the variant's one environment, the region <c>echo</c>, as catalogue-and-preflight.md says a scope's
+    /// is derived (ADR-0065): computed here from the protocol, not by the supervisor's code, so that a supervisor
+    /// reporting it checks the derivation too.
+    /// </summary>
+    public static readonly string Location = ScopeLocation("echo-test/stand-in/echo");
 
     private readonly ConcurrentDictionary<string, StandInAssignment> assignments = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, StandInMachineWork> machineWork = new(StringComparer.Ordinal);
@@ -61,8 +68,8 @@ public sealed partial class StandInPlatform
     /// </summary>
     public StandInMachineWork AssignMachine(string action, string maintenance = "managed")
     {
-        var work = new StandInMachineWork(Environment, Interlocked.Increment(ref this.epochs), action, maintenance);
-        this.machineWork[work.Environment] = work;
+        var work = new StandInMachineWork(Location, Interlocked.Increment(ref this.epochs), action, maintenance);
+        this.machineWork[work.Location] = work;
         this.Supervisor.Raise(EventNames.Work);
         return work;
     }
@@ -115,8 +122,8 @@ public sealed partial class StandInPlatform
                 ["bundles"] = assignment.Address is null
                     ? null
                     : new JsonArray(new JsonObject { ["rid"] = EchoBundle.Rid, ["address"] = assignment.Address, ["sha256"] = assignment.Sha256 }),
-                ["environment"] = Environment,
-                ["size"] = Environment,
+                ["location"] = Location,
+                ["size"] = Size,
                 ["custody"] = assignment.Custody,
                 ["keep_key"] = assignment.KeepKey,
                 ["key_of"] = assignment.KeyOf,
@@ -128,7 +135,7 @@ public sealed partial class StandInPlatform
         {
             machines.Add(new JsonObject
             {
-                ["environment"] = work.Environment,
+                ["location"] = work.Location,
                 ["epoch"] = work.Epoch,
                 ["expires_at"] = DateTimeOffset.UtcNow.AddMinutes(10).ToString("O"),
                 ["action"] = work.Action,
@@ -143,8 +150,8 @@ public sealed partial class StandInPlatform
     private Answer ReportMachineWork(byte[] body)
     {
         using var report = JsonDocument.Parse(body);
-        if (!report.RootElement.TryGetProperty("environment", out var environment)
-            || this.machineWork.GetValueOrDefault(environment.GetString() ?? string.Empty) is not { } work)
+        if (!report.RootElement.TryGetProperty("location", out var location)
+            || this.machineWork.GetValueOrDefault(location.GetString() ?? string.Empty) is not { } work)
         {
             return new Answer(HttpStatusCode.NotFound);
         }
@@ -153,13 +160,13 @@ public sealed partial class StandInPlatform
         {
             return new Answer(
                 HttpStatusCode.Conflict,
-                Problem(HttpStatusCode.Conflict, ConnectionClient.AssignmentLostProblemType, $"Machine {work.Environment} has work at epoch {work.Epoch} now."),
+                Problem(HttpStatusCode.Conflict, ConnectionClient.AssignmentLostProblemType, $"Machine {work.Location} has work at epoch {work.Epoch} now."),
                 Problem: true);
         }
 
         if (report.RootElement.TryGetProperty("outcome", out var outcome) && outcome.ValueKind == JsonValueKind.String)
         {
-            this.machineWork.TryRemove(new KeyValuePair<string, StandInMachineWork>(work.Environment, work));
+            this.machineWork.TryRemove(new KeyValuePair<string, StandInMachineWork>(work.Location, work));
         }
 
         return new Answer(HttpStatusCode.NoContent);
@@ -211,4 +218,14 @@ public sealed partial class StandInPlatform
             HttpStatusCode.Conflict,
             Problem(HttpStatusCode.Conflict, ConnectionClient.AssignmentLostProblemType, $"Harness {assignment.Harness} is assigned at epoch {assignment.Epoch} now."),
             Problem: true);
+
+    // HMAC-SHA256 keyed by the context over the scope, its first 16 bytes shaped as a version 4 UUID (ADR-0065)
+    private static string ScopeLocation(string scope)
+    {
+        var hash = System.Security.Cryptography.HMACSHA256.HashData(Convert.FromHexString("63a1b00a387e49ad8f61bc9fe700976f"), Encoding.UTF8.GetBytes(scope));
+        var id = hash[..16];
+        id[6] = (byte)((id[6] & 0x0F) | 0x40);
+        id[8] = (byte)((id[8] & 0x3F) | 0x80);
+        return Convert.ToHexStringLower(id);
+    }
 }

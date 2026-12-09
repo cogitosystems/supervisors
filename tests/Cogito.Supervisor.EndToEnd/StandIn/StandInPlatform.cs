@@ -37,7 +37,7 @@ public sealed record StandInAssignment(
     bool KeepKey = false, string? KeyOf = null);
 
 /// <summary>Machine work as the stand-in holds it (machines.md): on its environment's machine, until a report ends it.</summary>
-public sealed record StandInMachineWork(string Environment, int Epoch, string Action, string Maintenance);
+public sealed record StandInMachineWork(string Location, int Epoch, string Action, string Maintenance);
 
 /// <summary>
 /// The platform, standing in (ADR-0013): an ASP.NET Core server on a loopback port speaking <c>protocol/</c> to one

@@ -1,4 +1,5 @@
 using System.Net;
+using Cogito.Supervisor.Host.Catalogue;
 using Cogito.Supervisor.Host.Machines;
 using Cogito.Supervisor.Host.Preflight;
 using Cogito.Supervisor.Host.Work;
@@ -56,6 +57,36 @@ public sealed class WorkServiceTests : IAsyncDisposable
         await Assert.That(end.GetProperty("phase").GetString()).IsEqualTo(WorkPhases.Started);
         await Assert.That(end.GetProperty("reference").GetString()).IsEqualTo("process:42");
         await Assert.That(end.GetProperty("epoch").GetInt32()).IsEqualTo(1);
+    }
+
+    // Feature 0048, F5 (ADR-0064): work names its environment by location; the provider is given the environment it names,
+    // and work at a location the supervisor does not declare fails before its provider sees it
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task WorkIsGivenTheEnvironmentItsLocationNames(bool declared)
+    {
+        var provider = new RecordingProvider();
+        var westeurope = new ConfiguredEnvironment("westeurope", null, null, []);
+        var catalogue = new CatalogueSource(provider, new CatalogueOptions([westeurope]));
+        await this.StartAsync(provider, catalogue: catalogue);
+
+        var harness = Guid.NewGuid().ToString("N");
+        var location = declared ? Locations.OfScope("fake", "westeurope") : Locations.OfScope("fake", "northeurope");
+        this.platform.Assign(new FakeAssignment(harness, 1, WorkAssignment.Deploy, Location: location));
+
+        var end = await this.EndOfAsync(harness);
+        if (declared)
+        {
+            await Assert.That(end.GetProperty("outcome").GetString()).IsEqualTo("done");
+            await Assert.That(provider.Environments).IsEquivalentTo([westeurope]);
+        }
+        else
+        {
+            await Assert.That(provider.Actions).IsEmpty();
+            await Assert.That(end.GetProperty("outcome").GetString()).IsEqualTo("failed");
+            await Assert.That(end.GetProperty("message").GetString()).IsEqualTo($"The location {location} is not one of this supervisor's environments.");
+        }
     }
 
     // Feature 0031 R2: a supervisor that holds no keys can't hold a harness's, and fails it before its provider sees it
@@ -315,7 +346,7 @@ public sealed class WorkServiceTests : IAsyncDisposable
 
         var end = await this.EndOfMachineAsync("environment:default");
         await Assert.That(provider.Work).IsEquivalentTo([(MachineAssignment.Configure, "environment:default", 1, "security")]);
-        await Assert.That(end.GetProperty("environment").GetString()).IsEqualTo("default");
+        await Assert.That(end.GetProperty("location").GetString()).IsEqualTo("default");
         await Assert.That(end.TryGetProperty("harness", out _)).IsFalse();
         await Assert.That(end.GetProperty("phase").GetString()).IsEqualTo(MachinePhases.Done);
         await Assert.That(end.GetProperty("outcome").GetString()).IsEqualTo("done");
@@ -485,7 +516,7 @@ public sealed class WorkServiceTests : IAsyncDisposable
     }
 
     private static string KeyOf(System.Text.Json.JsonElement report) =>
-        report.TryGetProperty("harness", out var harness) ? $"harness:{harness.GetString()}" : $"environment:{report.GetProperty("environment").GetString()}";
+        report.TryGetProperty("harness", out var harness) ? $"harness:{harness.GetString()}" : $"environment:{report.GetProperty("location").GetString()}";
 
     /// <summary>Serves the signal's reads as the report service would, recording each machine with how many machine work reports had been sent.</summary>
     private Reads ServeReads(MachineReadSignal machines)
@@ -525,15 +556,21 @@ public sealed class WorkServiceTests : IAsyncDisposable
         public List<(Machine Machine, int Reported)> Machines { get; } = [];
     }
 
-    private async Task StartAsync(IHarnessProvider provider, PreflightSignal? signal = null, MachineReadSignal? machines = null, ConnectionClient? client = null)
+    private async Task StartAsync(
+        IHarnessProvider provider, PreflightSignal? signal = null, MachineReadSignal? machines = null, ConnectionClient? client = null, CatalogueSource? catalogue = null)
     {
-        await this.ServeAsync(provider, signal, machines: machines, client: client);
+        await this.ServeAsync(provider, signal, machines: machines, client: client, catalogue: catalogue);
         await WaitUntilAsync(() => this.platform.StreamsOpened > 0);
     }
 
     /// <summary>Starts the service without waiting for its stream, which a refused supervisor never opens.</summary>
     private async Task ServeAsync(
-        IHarnessProvider provider, PreflightSignal? signal = null, IRefusalState? refusals = null, MachineReadSignal? machines = null, ConnectionClient? client = null)
+        IHarnessProvider provider,
+        PreflightSignal? signal = null,
+        IRefusalState? refusals = null,
+        MachineReadSignal? machines = null,
+        ConnectionClient? client = null,
+        CatalogueSource? catalogue = null)
     {
         this.service = new WorkService(
             client ?? this.client,
@@ -543,7 +580,8 @@ public sealed class WorkServiceTests : IAsyncDisposable
             NullLogger<WorkService>.Instance,
             signal,
             refusals: refusals,
-            machines: machines);
+            machines: machines,
+            catalogue: catalogue);
 
         await this.service.StartAsync(CancellationToken.None);
     }
@@ -627,7 +665,10 @@ public sealed class WorkServiceTests : IAsyncDisposable
 
         public Task RemoveAsync(IWorkReporter work, CancellationToken cancellationToken) => Fail();
 
-        public Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken) =>
+        public Task<string> LocationAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) =>
+            Task.FromResult(Locations.OfScope("fake", environment.Region ?? "machine"));
+
+        public Task<IReadOnlyList<ProviderType>> TypesAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ProviderType>>([new ProviderType("default", new SizeSpecification(2, 4096, 40, 20, "x64", "Linux"), "Default")]);
 
         public Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) =>
@@ -672,7 +713,10 @@ public sealed class WorkServiceTests : IAsyncDisposable
 
         public Task RemoveAsync(IWorkReporter work, CancellationToken cancellationToken) => this.harnesses.RemoveAsync(work, cancellationToken);
 
-        public Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken) => this.harnesses.TypesAsync(environment, cancellationToken);
+        public Task<string> LocationAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) =>
+            Task.FromResult(Locations.OfScope("fake", environment.Region ?? "machine"));
+
+        public Task<IReadOnlyList<ProviderType>> TypesAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) => this.harnesses.TypesAsync(environment, cancellationToken);
 
         public Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) => this.harnesses.PreflightAsync(cancellationToken);
 
@@ -723,6 +767,8 @@ public sealed class WorkServiceTests : IAsyncDisposable
     {
         public List<(string Action, string Harness)> Actions { get; } = [];
 
+        public List<ConfiguredEnvironment?> Environments { get; } = [];
+
         public int Lost { get; private set; }
 
         public int Reached { get; private set; }
@@ -741,7 +787,10 @@ public sealed class WorkServiceTests : IAsyncDisposable
 
         public Task RemoveAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, WorkPhases.Gone, cancellationToken);
 
-        public Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken) =>
+        public Task<string> LocationAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) =>
+            Task.FromResult(Locations.OfScope("fake", environment.Region ?? "machine"));
+
+        public Task<IReadOnlyList<ProviderType>> TypesAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ProviderType>>([new ProviderType("default", new SizeSpecification(2, 4096, 40, 20, "x64", "Linux"), "Default")]);
 
         public Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) =>
@@ -752,6 +801,7 @@ public sealed class WorkServiceTests : IAsyncDisposable
             lock (this.Actions)
             {
                 this.Actions.Add((work.Assignment.Action, work.Assignment.Harness));
+                this.Environments.Add(work.Environment);
             }
 
             try

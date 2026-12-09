@@ -100,10 +100,10 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
     {
         this.RequireLinuxAsRoot("install");
 
-        var name = options.Name;
+        var name = options.Unit;
         if (!SystemdUnit.IsName(name))
         {
-            throw Refuse("--name must be 1 to 32 of the characters a-z, 0-9 and '-'.");
+            throw Refuse("--unit must be 1 to 32 of the characters a-z, 0-9 and '-'.");
         }
 
         if (string.IsNullOrWhiteSpace(options.DataDirectory))
@@ -203,7 +203,7 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         await this.SudoersRuleAsync(name);
 
         // 7. The unit, the folder given to the service's user, and the service started.
-        host.WriteFile(unitPath, SystemdUnit.Render(name, binary, data, service, source, protection), UnitMode);
+        host.WriteFile(unitPath, SystemdUnit.Render(name, binary, data, service, source, protection, options.SupervisorName), UnitMode);
         await this.Run("chown", ["-R", $"{service}:", data]);
         await this.Run("chmod", ["700", data]);
         await this.Run("systemctl", ["daemon-reload"]);
@@ -429,10 +429,10 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
     {
         this.RequireLinuxAsRoot("uninstall");
 
-        var name = options.Name;
+        var name = options.Unit;
         if (!SystemdUnit.IsName(name))
         {
-            throw Refuse("--name must be 1 to 32 of the characters a-z, 0-9 and '-'.");
+            throw Refuse("--unit must be 1 to 32 of the characters a-z, 0-9 and '-'.");
         }
 
         var service = SystemdUnit.ServiceName(name);

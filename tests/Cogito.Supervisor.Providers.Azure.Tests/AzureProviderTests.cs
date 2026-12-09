@@ -17,7 +17,7 @@ public sealed class AzureProviderTests
 {
     private static readonly AzureOptions Options = new(Guid.Parse("00000000-0000-0000-0000-000000000001"), "harnesses");
 
-    private static readonly CatalogueOptions Catalogue = new(
+    internal static readonly CatalogueOptions Catalogue = new(
     [
         new ConfiguredEnvironment(
             "westeurope",
@@ -164,11 +164,11 @@ public sealed class AzureProviderTests
     }
 
     [Test]
-    public async Task ADeployToAnEnvironmentTheCatalogueDoesNotDeclareFails()
+    public async Task ADeployToAnEnvironmentTheSupervisorDoesNotDeclareFails()
     {
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, environment: "northeurope")), CancellationToken.None));
 
-        await Assert.That(failed!.Message).Contains("no environment northeurope");
+        await Assert.That(failed!.Message).Contains("names no environment");
         await Assert.That(this.cloud.Created).IsEmpty();
     }
 
@@ -814,7 +814,7 @@ public sealed class AzureProviderTests
     [Test]
     public async Task ItsTypesAreAzuresSizesOfTheRegion()
     {
-        var types = await this.Provider().TypesAsync("westeurope", CancellationToken.None);
+        var types = await this.Provider().TypesAsync(Catalogue.Environments[0], CancellationToken.None);
 
         await Assert.That(types.Select(type => type.Type)).IsEquivalentTo(["Standard_B2s", "Standard_D4s_v5", "Standard_D2ps_v5"]);
     }
@@ -1064,6 +1064,17 @@ public sealed class AzureProviderTests
             WorkAssignment.Start => provider.StartAsync(work, CancellationToken.None),
             _ => provider.RemoveAsync(work, CancellationToken.None),
         };
+    }
+
+    // Feature 0048, F3 (ADR-0065): an environment's location is the subscription, the resource group and the region's
+    [Test]
+    public async Task AnEnvironmentsLocationIsItsSubscriptionResourceGroupAndRegions()
+    {
+        var location = await this.Provider().LocationAsync(Catalogue.Environments[0], CancellationToken.None);
+
+        await Assert.That(location).IsEqualTo(Locations.OfScope("azure", "00000000-0000-0000-0000-000000000001", "harnesses", "westeurope"));
+        await Assert.That(await this.Provider().LocationAsync(new ConfiguredEnvironment("northeurope", null, null, []), CancellationToken.None)).IsNotEqualTo(location);
+        await Assert.That(this.cloud.Calls).IsEmpty();
     }
 
     private AzureProvider Provider() =>

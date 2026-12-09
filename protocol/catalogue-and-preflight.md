@@ -10,7 +10,7 @@ supervisor's whole catalogue: an environment left out is one the supervisor no l
 
 | Property | |
 |---|---|
-| `environments[].key` | The environment's key: 1 to 63 lower-case letters, digits and hyphens, starting with a letter or digit; once in the catalogue. A machine-bound kind declares exactly one environment, `default` unless configured otherwise. |
+| `environments[].location` | Where the environment is: 32 lower-case hexadecimal digits the supervisor derives ([below](#how-a-location-is-derived)); once in the catalogue. Never shown to a person. A machine-bound kind declares exactly one environment, its machine. Since `1.9`, replacing `key`. |
 | `environments[].display_name`, `.tier` | Optional: a name of 1 to 64 characters, and a tier slug of 1 to 32. |
 | `environments[].sizes[]` | At most 200 sizes. |
 | `sizes[].key` | The size's key, a slug as above, once in its environment. |
@@ -30,11 +30,28 @@ what it last sent (it checks at every preflight run).
 |---|---|---|
 | `2xx` | Recorded. | |
 | `400` | A validation problem: `errors` names the field (`environments[0].sizes[1].vcpu`) and why. | Log it; don't send it again until it changes. |
-| `409` `urn:cogito2:supervisor:machine-taken` | A machine-bound environment it declared is another supervisor's machine. | Log the `detail`; don't send it again until it changes. |
+| `409` `urn:cogito2:supervisor:machine-taken` | A machine-bound environment it declared is another supervisor's machine: two supervisors on one machine, or a machine cloned from an image that kept its machine id. | Log the `detail`; don't send it again until it changes. |
 | `409` `urn:cogito2:supervisor:kind` | An environment it declared holds another behaviour for its kind: the supervisor that created it reported another `machine_bound` (ADR-0012), or, since `1.7`, another `holds_keys` (ADR-0047), which the `detail` names. Nothing is saved. | Log the `detail`; don't send it again until it changes. |
 | `409` with no problem type | It hasn't enrolled yet. | Try again after a backoff. |
 | `403` | Refused ([refusals.md](refusals.md)). | |
 | `5xx`, no answer | | Try again after a backoff (1 second, doubling up to 30). |
+
+### How a location is derived
+
+A location names where an environment is, so that two supervisors deploying to the same place name it alike and the
+same supervisor installed again finds it again ([ADR-0064](../docs/architecture/0064-an-environment-is-named-by-a-location-its-supervisor-derives.md)).
+Every location is an identifier made app-specific under one published context, `63a1b00a387e49ad8f61bc9fe700976f`
+([ADR-0065](../docs/architecture/0065-a-location-is-an-app-specific-id-under-one-published-uuid.md)), its first 16
+bytes shaped as a version 4 UUID (`id[6] = id[6] & 0x0F | 0x40`, `id[8] = id[8] & 0x3F | 0x80`) and written as 32
+lower-case hexadecimal digits:
+
+| Where | Location |
+|---|---|
+| A machine (machine-bound) | systemd's app-specific id of the machine id: HMAC-SHA256 keyed by the 16 bytes of `/etc/machine-id` over the context's 16 bytes, as `systemd-id128 machine-id --app-specific=63a1b00a387e49ad8f61bc9fe700976f` prints it. |
+| A cloud | HMAC-SHA256 keyed by the context's 16 bytes over the UTF-8 of its scope, lower case, its parts joined by `/`: `azure/<subscription>/<resource group>/<region>` (the subscription as `D`-format GUID), `aws/<account>/<group>/<region>`. |
+
+[vectors/locations.json](vectors/locations.json) holds worked examples. A machine with no machine id can't name its
+environment: the supervisor exits `2`.
 
 ## `POST /supervisors/{id}/preflight`
 

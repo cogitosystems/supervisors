@@ -31,6 +31,9 @@ public static class SupervisorProgram
     /// <summary>Where <c>--on-refusal exit|wait</c> is read from configuration (ADR-0333).</summary>
     internal const string OnRefusalKey = "OnRefusal";
 
+    /// <summary>Where <c>--name</c>, what the supervisor is called at enrolment, is read from configuration (ADR-0067).</summary>
+    internal const string NameKey = "Connection:Name";
+
     /// <summary>The exit code for an argument, or a provider's option, that is not one the supervisor takes.</summary>
     public const int BadArgument = 1;
 
@@ -96,6 +99,7 @@ public static class SupervisorProgram
         var switches = new Dictionary<string, string>(StoreKeyOptions.SwitchMappings)
         {
             ["--key"] = "Connection:Key",
+            ["--name"] = NameKey,
             ["--data"] = "DataDirectory",
             ["--on-refusal"] = OnRefusalKey,
             ["--log"] = LogKey,
@@ -139,9 +143,14 @@ public static class SupervisorProgram
             output.WriteLine(exception.Message);
             return BadArgument;
         }
+        catch (CatalogueException exception)
+        {
+            // an environment the provider cannot tell where it is, as local without a machine id (ADR-0065)
+            output.WriteLine(exception.Message);
+            return BadCatalogue;
+        }
 
-        // the environments and sizes it declares (R1, ADR-0459): a machine-bound provider's machine, keyed by
-        // Catalogue:Environment, default unless it names another
+        // the environments and sizes it declares (R1, ADR-0459): a machine-bound provider's machine, or a cloud's regions
         CatalogueOptions catalogue;
         try
         {
@@ -183,8 +192,8 @@ public static class SupervisorProgram
         var logger = loggers.CreateLogger("Cogito.Supervisor.Host");
 
         // It reports the provider it runs harnesses on when it enrolls, which its environment takes as its kind
-        // (ADR-0254), and what the kind means (ADR-0012).
-        var connector = provider.Connector;
+        // (ADR-0254), and what the kind means (ADR-0012), and what it is called: `--name`, or the host name (ADR-0067).
+        var connector = provider.Connector with { Name = Connector.NameOf(builder.Configuration[NameKey], Environment.MachineName) };
 
         // With the key source cogito2 the platform releases the key at every start, so the identity and the connection
         // it is asked with live beside the store, not in it (ADR-0276): the source settles both before the store opens.
@@ -290,7 +299,7 @@ public static class SupervisorProgram
         builder.Services.AddSingleton<PreflightSignal>();
         builder.Services.AddSingleton(catalogue);
         builder.Services.AddSingleton<CatalogueSignal>();
-        builder.Services.AddSingleton(sp => new CatalogueSource(sp.GetRequiredService<IHarnessProvider>(), catalogue));
+        builder.Services.AddSingleton(sp => new CatalogueSource(sp.GetRequiredService<IHarnessProvider>(), catalogue, sp.GetRequiredService<ILogger<CatalogueSource>>()));
         builder.Services.AddSingleton<IPreflightMachine, PreflightMachine>();
         builder.Services.AddSingleton(sp =>
         {
