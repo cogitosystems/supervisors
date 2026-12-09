@@ -35,4 +35,5 @@ order they're refined in.
 | [0038](0038-a-forks-variant-declares-the-cloud-packages-it-carries.md) | A fork's variant declares the cloud packages it carries (`<SupervisorClouds>`) | Complete | [#38](https://github.com/cogitosystems/supervisors/issues/38) |
 | [0040](0040-the-local-supervisor-carries-its-own-launcher.md) | The local supervisor carries its own launcher, which runs the Setup of the bundle it is given (launcher contract 2.5) | Complete | [#40](https://github.com/cogitosystems/supervisors/issues/40) |
 | [0041](0041-imachinescripts-describes-any-providers-channel-and-rights.md) | `IMachineScripts` describes any provider's channel and rights | Complete | [#41](https://github.com/cogitosystems/supervisors/issues/41) |
+| [0048](0048-a-supervisor-reports-its-environments-locations-and-its-own-name.md) | A supervisor reports its environments' locations and its own name (protocol 1.9, two phases) | Ready | [#48](https://github.com/cogitosystems/supervisors/issues/48) |
 | 0013 | The supervisors repository is made public | Provisional | [#13](https://github.com/cogitosystems/supervisors/issues/13) |
