@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/enroll-request.schema.json",
   "title": "Enrolment request",
-  "description": "POST /supervisors/{id}/enroll. Not signed: the single-use token is the proof. Protocol 1.1: `build` added. Protocol 1.4: `key_source` and `key_protection` added. Protocol 1.7: `holds_keys` added. Protocol 1.9: `name` added.",
+  "description": "POST /supervisors/{id}/enroll. Not signed: the single-use token is the proof. Protocol 1.1: `build` added. Protocol 1.4: `key_source` and `key_protection` added. Protocol 1.7: `holds_keys` added. Protocol 1.9: `name` added. Protocol 1.10: `os`, `architecture` and `version`, the rest of the host report, added.",
   "type": "object",
   "required": ["enrollment_token", "public_key"],
   "properties": {
@@ -50,6 +50,18 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 64
+    },
+    "os": {
+      "description": "The host's operating system, as a person names it: part of the host report, as the heartbeat's (ADR-0073). Shown, and with the kind, version and build judged Official at enrolment; never relied on for authorization. Added in 1.10.",
+      "type": ["string", "null"]
+    },
+    "architecture": {
+      "description": "The host's architecture: x64, arm64. Part of the host report, as the heartbeat's (ADR-0073). Added in 1.10.",
+      "type": ["string", "null"]
+    },
+    "version": {
+      "description": "The supervisor program's version: part of the host report, as the heartbeat's. With the kind and build, the platform judges from it whether the supervisor is Official (ADR-0073). Added in 1.10; absent when the program doesn't know it.",
+      "type": ["string", "null"]
     }
   }
 }

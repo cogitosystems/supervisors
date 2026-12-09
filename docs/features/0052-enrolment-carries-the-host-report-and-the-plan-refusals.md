@@ -2,7 +2,7 @@
 
 | Field  | Value                                                         |
 |--------|---------------------------------------------------------------|
-| Status | Ready                                                         |
+| Status | Complete                                                      |
 | Issue  | [#52](https://github.com/cogitosystems/supervisors/issues/52) |
 | ADRs   | ADR-0073                                                      |
 

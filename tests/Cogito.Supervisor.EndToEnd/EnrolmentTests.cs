@@ -35,6 +35,13 @@ public sealed class EnrolmentTests : EndToEndTest
         await Assert.That(enrolment.GetProperty("key_protection").GetString()).IsEqualTo("platform");
         await Assert.That(host.GetProperty("key_source").GetString()).IsEqualTo("cogito2");
         await Assert.That(host.GetProperty("key_protection").GetString()).IsEqualTo("platform");
+
+        // the rest of its host report goes with enrolment too, as the beat carries it, so the platform can judge it
+        // Official before it beats (feature 0052, F1, ADR-0073)
+        foreach (var property in new[] { "os", "architecture", "version" })
+        {
+            await Assert.That(enrolment.GetProperty(property).GetString()).IsEqualTo(host.GetProperty(property).GetString());
+        }
     }
 
     // Feature 0048, F6: it enrols under the name it is given, and its host name otherwise (ADR-0067)

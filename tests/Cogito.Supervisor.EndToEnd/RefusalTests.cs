@@ -31,6 +31,21 @@ public sealed class RefusalTests : EndToEndTest
         await Assert.That(run.Said()).Contains("the account's plan allows no more supervisors");
     }
 
+    // Feature 0052, F2-F3: refused by the plan for its kind or its build, it exits 3 saying why and what to do (ADR-0073)
+    [Test]
+    [Arguments("urn:cogito2:supervisor:kind-not-offered", "the account's plan does not offer this supervisor's kind", "run a kind it offers")]
+    [Arguments("urn:cogito2:supervisor:not-official", "this is not an official build", "an official release of this supervisor, or change the plan")]
+    public async Task RefusedByThePlanItExitsThreeSayingWhy(string type, string reason, string remedy)
+    {
+        this.Platform.RefuseEnrolment(HttpStatusCode.Forbidden, type, "The account's plan doesn't admit this supervisor.");
+
+        var run = this.Start();
+
+        await Assert.That(await run.ExitedAsync(Within)).IsEqualTo(3).Because(run.Said());
+        await Assert.That(run.Said()).Contains(reason);
+        await Assert.That(run.Said()).Contains(remedy);
+    }
+
     // Feature 0016: a catalogue refused for its kind's behaviour is final for that catalogue, and the supervisor carries on.
     [Test]
     public async Task RefusedAtItsCatalogueForItsKindItSaysWhyOnceAndKeepsRunning()

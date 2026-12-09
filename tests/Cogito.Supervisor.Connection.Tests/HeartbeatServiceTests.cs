@@ -273,6 +273,8 @@ public sealed class HeartbeatServiceTests
     [Arguments("urn:cogito2:supervisor:account-suspended", 3)]
     [Arguments("urn:cogito2:supervisor:deleted", 5)]
     [Arguments("urn:cogito2:harness:replaced", 5)]
+    [Arguments("urn:cogito2:supervisor:kind-not-offered", 3)]
+    [Arguments("urn:cogito2:supervisor:not-official", 3)]
     [Arguments("urn:cogito2:supervisor:something-new", 3)]
     [Arguments("about:blank", 3)]
     public async Task ARefusedHeartbeatExitsWithItsReasonsCode(string problemType, int exitCode)

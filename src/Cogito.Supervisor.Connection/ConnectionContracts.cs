@@ -7,7 +7,9 @@ namespace Cogito.Supervisor.Connection;
 /// the provider it runs harnesses on and what its kind means: whether it is bound to its machine (ADR-0012), with its
 /// build digest (ADR-0018), its store key's source and what protects its store (ADR-0038), and whether it holds its
 /// harnesses' store keys (<c>holds_keys</c>, protocol <c>1.7</c>, ADR-0047), sent only when it does, and what it is called
-/// (<c>name</c>, protocol <c>1.9</c>, ADR-0067). Each is left out when it is null.
+/// (<c>name</c>, protocol <c>1.9</c>, ADR-0067), and the rest of its host report: its operating system, architecture and
+/// version (protocol <c>1.10</c>, ADR-0073), from which, with its kind and build, the platform judges it Official at
+/// enrolment. Each is left out when it is null.
 /// </summary>
 public sealed record EnrollRequest(
     string EnrollmentToken,
@@ -18,7 +20,10 @@ public sealed record EnrollRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KeySource = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KeyProtection = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HoldsKeys = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Os = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Architecture = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Version = null);
 
 /// <summary>
 /// A signed heartbeat (also used for goodbye): a UTC timestamp and a base64 ECDSA signature, and on a heartbeat the

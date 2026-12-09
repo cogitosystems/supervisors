@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.9
+# The supervisor protocol, version 1.10
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -68,7 +68,14 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.9`.** Nothing in a request names a version. `1.9` names an environment by its
+- **This document is version `1.10`.** Nothing in a request names a version. `1.10` added the rest of the host report,
+  `os`, `architecture` and `version`, to enrolment, so that the platform can judge a supervisor Official before it
+  beats, and the problem types `urn:cogito2:supervisor:kind-not-offered` and `…:not-official`, by which an account's
+  plan refuses an enrolment for its kind or its build, exit `3`
+  ([enrolment-and-presence.md](enrolment-and-presence.md#the-build-build), [refusals.md](refusals.md),
+  [ADR-0073](../docs/architecture/0073-a-plan-may-require-the-official-label-which-still-proves-nothing.md)); a
+  platform before `1.10` ignores the fields and never sends the types, and a supervisor before it reads them as
+  `disabled`. `1.9` names an environment by its
   location, not a key: `location`, 32 lower-case hexadecimal digits the supervisor derives from where the environment is,
   replaces `environments[].key` in a catalogue and `environment` on an assignment, a machine and the reports on them
   ([catalogue-and-preflight.md](catalogue-and-preflight.md#how-a-location-is-derived),

@@ -19,6 +19,8 @@ public sealed class RefusalsTests
     [Arguments("urn:cogito2:harness:deleted", Refusal.Deleted)]
     [Arguments("urn:cogito2:harness:replaced", Refusal.Replaced)]
     [Arguments("urn:cogito2:supervisor:plan-limit", Refusal.PlanLimit)]
+    [Arguments("urn:cogito2:supervisor:kind-not-offered", Refusal.KindNotOffered)]
+    [Arguments("urn:cogito2:supervisor:not-official", Refusal.NotOfficial)]
     [Arguments("urn:cogito2:harness:a-reason-not-known-yet", Refusal.Disabled)]
     [Arguments("https://tools.ietf.org/html/rfc9110#section-15.5.4", Refusal.Disabled)]
     [Arguments(null, Refusal.Disabled)]
@@ -33,6 +35,8 @@ public sealed class RefusalsTests
     [Arguments(Refusal.Deleted, 5, true)]
     [Arguments(Refusal.Replaced, 5, true)]
     [Arguments(Refusal.PlanLimit, 3, false)]
+    [Arguments(Refusal.KindNotOffered, 3, false)]
+    [Arguments(Refusal.NotOfficial, 3, false)]
     public async Task ARefusalThatCanBeUndoneExitsThreeAndOneForGoodFive(Refusal refusal, int exitCode, bool final)
     {
         await Assert.That(refusal.ExitCode()).IsEqualTo(exitCode);
@@ -45,5 +49,20 @@ public sealed class RefusalsTests
     {
         await Assert.That(Refusal.PlanLimit.Reason()).IsEqualTo("the account's plan allows no more supervisors");
         await Assert.That(Refusal.PlanLimit.Remedy()).Contains("new connection key");
+    }
+
+    // Feature 0052, F2-F3, ADR-0073: the plan's refusals at enrolment say why in their own words, and what the owner does
+    [Test]
+    public async Task AKindThePlanDoesNotOfferSaysWhyAndWhatToDo()
+    {
+        await Assert.That(Refusal.KindNotOffered.Reason()).IsEqualTo("the account's plan does not offer this supervisor's kind");
+        await Assert.That(Refusal.KindNotOffered.Remedy()).IsEqualTo("change the plan to one that offers it, or run a kind it offers");
+    }
+
+    [Test]
+    public async Task ABuildThatIsNotOfficialSaysWhyAndWhatToDo()
+    {
+        await Assert.That(Refusal.NotOfficial.Reason()).IsEqualTo("the account's plan admits only official supervisors, and this is not an official build");
+        await Assert.That(Refusal.NotOfficial.Remedy()).IsEqualTo("run an official release of this supervisor, or change the plan");
     }
 }
