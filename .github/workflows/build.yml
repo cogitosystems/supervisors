@@ -33,18 +33,22 @@ jobs:
 
       - run: ./build.sh default inputs
 
+      # Only the inputs job reads it, in the same run, so the upload has that job's condition (a push to main or a fork
+      # uploads nothing) and lasts a day: a rerun of that job after a day reruns every job.
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: success() && github.repository == 'cogitosystems/supervisors' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         with:
           name: inputs
           path: artifacts/inputs/
           if-no-files-found: error
+          retention-days: 1
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: test-results-x64
           path: artifacts/test-results/
+          retention-days: 7
 
   arm64:
     runs-on: ubuntu-24.04-arm
@@ -64,6 +68,7 @@ jobs:
         with:
           name: test-results-arm64
           path: artifacts/test-results/
+          retention-days: 7
 
   # A release of the tag's name holding what the x64 job built and tested: the archives, install-<version>.sh,
   # supervisor.pem and SHA256SUMS, unsigned. Nothing here signs, and it needs no secret; a release that exists is never
