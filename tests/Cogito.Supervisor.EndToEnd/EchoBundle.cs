@@ -25,6 +25,15 @@ internal static class EchoBundle
         ["win-x64"] = "d9d7e4972e44607b6776989f97a0f987e439949412f9d7d329bf3b565ee3edc3",
     };
 
+    private const int Attempts = 3;
+
+    private static readonly TimeSpan StallAfter = TimeSpan.FromSeconds(30);
+
+    private static readonly TimeSpan AttemptWithin = TimeSpan.FromMinutes(5);
+
+    // the attempts' deadlines are the download's; the client's own would stop at the headers
+    private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
+
     private static readonly Lazy<Task<string>> Downloaded = new(DownloadAsync);
 
     /// <summary>This machine's runtime identifier, as the release names its bundles.</summary>
@@ -90,12 +99,24 @@ internal static class EchoBundle
         }
 
         var partial = path + ".partial";
-        using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) })
-        await using (var file = File.Create(partial))
+        var uri = new Uri($"{Downloads}echo/{Version}/{name}");
+        for (var attempt = 1; ; attempt++)
         {
-            using var response = await http.GetAsync(new Uri($"{Downloads}echo/{Version}/{name}"), HttpCompletionOption.ResponseHeadersRead);
-            response.EnsureSuccessStatusCode();
-            await response.Content.CopyToAsync(file);
+            try
+            {
+                await DownloadOnceAsync(uri, partial);
+                break;
+            }
+            catch (Exception exception) when (exception is HttpRequestException or IOException or TimeoutException)
+            {
+                // a transfer that stalls is abandoned and tried again, rather than waited on forever (#56)
+                if (attempt == Attempts)
+                {
+                    throw new InvalidOperationException($"{uri} could not be downloaded in {Attempts} attempts.", exception);
+                }
+
+                Console.Error.WriteLine($"{uri}: attempt {attempt} of {Attempts} failed, trying again: {exception.Message}");
+            }
         }
 
         var sha256 = await Sha256Of(partial);
@@ -107,6 +128,41 @@ internal static class EchoBundle
 
         File.Move(partial, path, overwrite: true);
         return path;
+    }
+
+    /// <summary>
+    /// One attempt at the download into <paramref name="partial"/>. An attempt is abandoned when nothing arrives for
+    /// <see cref="StallAfter"/>, or when the whole of it takes longer than <see cref="AttemptWithin"/>:
+    /// <see cref="HttpClient.Timeout"/> would not do, since it stops at the response's headers and a body that stalls
+    /// would be waited on forever (#56).
+    /// </summary>
+    private static async Task DownloadOnceAsync(Uri uri, string partial)
+    {
+        using var within = new CancellationTokenSource(AttemptWithin);
+        using var stalled = new CancellationTokenSource(StallAfter);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(within.Token, stalled.Token);
+        try
+        {
+            using var response = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, either.Token);
+            response.EnsureSuccessStatusCode();
+            await using var body = await response.Content.ReadAsStreamAsync(either.Token);
+            await using var file = File.Create(partial);
+            var buffer = new byte[81920];
+            int read;
+            while ((read = await body.ReadAsync(buffer, either.Token)) > 0)
+            {
+                await file.WriteAsync(buffer.AsMemory(0, read), either.Token);
+                stalled.CancelAfter(StallAfter);
+            }
+        }
+        catch (OperationCanceledException) when (stalled.IsCancellationRequested)
+        {
+            throw new TimeoutException($"{uri} sent nothing for {StallAfter.TotalSeconds:0}s.");
+        }
+        catch (OperationCanceledException) when (within.IsCancellationRequested)
+        {
+            throw new TimeoutException($"{uri} was not downloaded within {AttemptWithin.TotalMinutes:0} minutes.");
+        }
     }
 
     private static async Task<string> Sha256Of(string path)
