@@ -904,12 +904,12 @@ public sealed partial class LocalProviderTests : IDisposable
     private IEnumerable<string> BundlesLeft =>
         Directory.Exists(Path.Combine(this.data, "bundles")) ? Directory.EnumerateFileSystemEntries(Path.Combine(this.data, "bundles")) : [];
 
-    private LocalProvider Provider(string? rid = Rid, string environment = CatalogueOptions.DefaultKey, Func<string?>? bootId = null) =>
+    private LocalProvider Provider(string? rid = Rid, string environment = "default", Func<string?>? bootId = null) =>
         new(
             this.launcher,
             new AssignmentBundles(this.data, new HttpClient(this.downloads), NullLogger<AssignmentBundles>.Instance, rid),
             this.logger,
-            environment: environment,
+            location: () => environment,
             data: this.data,
             bootId: bootId ?? (() => "boot-1"));
 

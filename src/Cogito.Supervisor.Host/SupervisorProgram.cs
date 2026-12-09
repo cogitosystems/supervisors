@@ -143,9 +143,14 @@ public static class SupervisorProgram
             output.WriteLine(exception.Message);
             return BadArgument;
         }
+        catch (CatalogueException exception)
+        {
+            // an environment the provider cannot tell where it is, as local without a machine id (ADR-0065)
+            output.WriteLine(exception.Message);
+            return BadCatalogue;
+        }
 
-        // the environments and sizes it declares (R1, ADR-0459): a machine-bound provider's machine, keyed by
-        // Catalogue:Environment, default unless it names another
+        // the environments and sizes it declares (R1, ADR-0459): a machine-bound provider's machine, or a cloud's regions
         CatalogueOptions catalogue;
         try
         {
@@ -294,7 +299,7 @@ public static class SupervisorProgram
         builder.Services.AddSingleton<PreflightSignal>();
         builder.Services.AddSingleton(catalogue);
         builder.Services.AddSingleton<CatalogueSignal>();
-        builder.Services.AddSingleton(sp => new CatalogueSource(sp.GetRequiredService<IHarnessProvider>(), catalogue));
+        builder.Services.AddSingleton(sp => new CatalogueSource(sp.GetRequiredService<IHarnessProvider>(), catalogue, sp.GetRequiredService<ILogger<CatalogueSource>>()));
         builder.Services.AddSingleton<IPreflightMachine, PreflightMachine>();
         builder.Services.AddSingleton(sp =>
         {

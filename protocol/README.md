@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.8
+# The supervisor protocol, version 1.9
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -68,7 +68,17 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.8`.** Nothing in a request names a version. `1.8` added keeping and sharing a
+- **This document is version `1.9`.** Nothing in a request names a version. `1.9` names an environment by its
+  location, not a key: `location`, 32 lower-case hexadecimal digits the supervisor derives from where the environment is,
+  replaces `environments[].key` in a catalogue and `environment` on an assignment, a machine and the reports on them
+  ([catalogue-and-preflight.md](catalogue-and-preflight.md#how-a-location-is-derived),
+  [ADR-0064](../docs/architecture/0064-an-environment-is-named-by-a-location-its-supervisor-derives.md),
+  [ADR-0065](../docs/architecture/0065-a-location-is-an-app-specific-id-under-one-published-uuid.md)). Like `1.2`, it
+  is an exception to the rule below, taken outright ([ADR-0066](../docs/architecture/0066-protocol-1-9-breaks-version-1-outright-as-1-2-did.md)):
+  a supervisor and a platform move to it together, and every supervisor is installed again. It also added the optional
+  `name` at enrolment and the problem type `urn:cogito2:supervisor:plan-limit`
+  ([enrolment-and-presence.md](enrolment-and-presence.md), [ADR-0067](../docs/architecture/0067-a-supervisor-names-itself-at-enrolment-and-stops-on-the-plan-limit.md)),
+  which an older platform ignores and never sends. `1.8` added keeping and sharing a
   harness's store key: `keep_key` on an assignment, which leaves the key in the supervisor's vault on `remove`, and
   `key_of`, the harness whose key a restored harness reads, on every assignment ([work.md](work.md), [ADR-0059](../docs/architecture/0059-a-harnesss-key-is-kept-while-the-platform-says-and-a-restore-reads-the-key-it-names.md));
   a supervisor reporting `holds_keys` honours both, and a platform before `1.8` sends neither, which a supervisor reads

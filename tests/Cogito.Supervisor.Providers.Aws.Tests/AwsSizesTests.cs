@@ -30,7 +30,7 @@ public sealed class AwsSizesTests
         ComposedCatalogue composed = null!;
         for (var time = 0; time < 2; time++)
         {
-            composed = CatalogueComposer.Compose(catalogue, new Dictionary<string, IReadOnlyList<ProviderType>> { ["eu-west-1"] = await sizes.GetAsync("eu-west-1", CancellationToken.None) });
+            composed = CatalogueComposer.Compose([new DeclaredEnvironment(catalogue.Environments[0], Locations.OfScope("test", "eu-west-1"), await sizes.GetAsync("eu-west-1", CancellationToken.None))]);
             this.time.Advance(TimeSpan.FromHours(23));
         }
 

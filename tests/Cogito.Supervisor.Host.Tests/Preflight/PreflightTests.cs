@@ -234,7 +234,10 @@ public sealed class PreflightTests : IDisposable
 
         public Task RemoveAsync(IWorkReporter work, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken) =>
+        public Task<string> LocationAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) =>
+            Task.FromResult(Locations.OfScope("fake", environment.Region ?? "machine"));
+
+        public Task<IReadOnlyList<ProviderType>> TypesAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ProviderType>>([new ProviderType("default", new SizeSpecification(2, 4096, 40, 20, "x64", "Linux"), this.TypeName)]);
 
         public async Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken)

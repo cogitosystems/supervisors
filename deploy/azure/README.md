@@ -108,7 +108,7 @@ only the disk and the address.
    |---|---|
    | `Azure:Subscription` | The subscription's id. |
    | `Azure:ResourceGroup` | The harnesses' group: the same as `harnessGroup` below. |
-   | `Catalogue:Environments` | Each a region (`Key`, as `westeurope`) and the VM sizes it offers, each by your name (`Key`) and Azure's (`Type`, as `Standard_B2s`); one is the `Default`. Every environment lists at least one size (ADR-0034). Azure says what each size is: its vCPUs, memory and architecture, x64 or Arm64. |
+   | `Catalogue:Environments` | Each a region (`Region`, as `westeurope`) and the VM sizes it offers, each by your name (`Key`) and Azure's (`Type`, as `Standard_B2s`); one is the `Default`. Every environment lists at least one size (ADR-0034). Azure says what each size is: its vCPUs, memory and architecture, x64 or Arm64. |
 
 ## Deploying it
 

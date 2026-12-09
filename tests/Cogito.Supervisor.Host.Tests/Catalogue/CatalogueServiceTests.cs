@@ -47,17 +47,17 @@ public sealed class CatalogueServiceTests : IAsyncDisposable
 
     // Scenario: A self-hosted supervisor declares its machine.
     [Test]
-    public async Task ItReportsItsMachineAsDefaultOnceEnrolled()
+    public async Task ItReportsItsMachineAtItsLocationOnceEnrolled()
     {
         var refusals = 2;
         this.platform.CatalogueRefusal = () => refusals-- > 0 ? new HttpResponseMessage(HttpStatusCode.Conflict) : null;
 
-        await this.StartAsync(new CatalogueOptions([new ConfiguredEnvironment("default", null, null, [])]));
+        await this.StartAsync(new CatalogueOptions([new ConfiguredEnvironment(null, null, null, [])]));
 
         await Waits.UntilAsync(() => this.platform.Catalogues.Count == 1, "the catalogue taken");
         var environment = this.platform.Catalogues.Single().GetProperty("environments").EnumerateArray().Single();
         var size = environment.GetProperty("sizes").EnumerateArray().Single();
-        await Assert.That(environment.GetProperty("key").GetString()).IsEqualTo("default");
+        await Assert.That(environment.GetProperty("location").GetString()).IsEqualTo(Locations.OfScope("fake", "machine"));
         await Assert.That(size.GetProperty("key").GetString()).IsEqualTo("default");
         await Assert.That(size.GetProperty("display_name").GetString()).IsEqualTo("Default");
         await Assert.That(size.GetProperty("default").GetBoolean()).IsTrue();
@@ -79,7 +79,7 @@ public sealed class CatalogueServiceTests : IAsyncDisposable
         await Waits.UntilAsync(() => time.Made(PreflightTimings.DefaultEvery) >= 2, "the service waiting again");
 
         await Assert.That(this.platform.Catalogues.Count).IsEqualTo(1);
-        await Assert.That(this.platform.Catalogues.Single().GetProperty("environments")[0].GetProperty("key").GetString()).IsEqualTo("pi-2");
+        await Assert.That(this.platform.Catalogues.Single().GetProperty("environments")[0].GetProperty("location").GetString()).IsEqualTo(Locations.OfScope("fake", "pi-2"));
     }
 
     // Feature 0016, R2: a catalogue refused for its kind's behaviour (ADR-0012) is final until what it composes changes.
@@ -127,7 +127,7 @@ public sealed class CatalogueServiceTests : IAsyncDisposable
         var output = new StringWriter();
 
         var exitCode = FakeRegistration.Run(
-            ["--environment", "Production", "--data", this.folder, "--Catalogue:Environments:0:Key", "fsn1"],
+            ["--environment", "Production", "--data", this.folder, "--Catalogue:Environments:0:Region", "fsn1"],
             output);
 
         await Assert.That(exitCode).IsEqualTo(2);

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Cogito.Supervisor.Host.Catalogue;
 using Cogito.Supervisor.Host.Machines;
 using Cogito.Supervisor.Host.Preflight;
 using Cogito.Supervisor.Connection;
@@ -31,7 +32,8 @@ public sealed class WorkService(
     ILogger<WorkService> logger,
     PreflightSignal? preflight = null,
     IRefusalState? refusals = null,
-    MachineReadSignal? machines = null) : BackgroundService
+    MachineReadSignal? machines = null,
+    CatalogueSource? catalogue = null) : BackgroundService
 {
     /// <summary>How long machine work waits for its machine to be read and reported before it goes on without.</summary>
     internal static readonly TimeSpan MachineReadLimit = TimeSpan.FromMinutes(5);
@@ -232,6 +234,14 @@ public sealed class WorkService(
         string? message = null;
         try
         {
+            // the environment its location names, of those the supervisor declares (ADR-0064): one it doesn't declare fails
+            // before the provider sees it
+            if (assignment.Location is { Length: > 0 } location && catalogue is not null)
+            {
+                reporter.Environment = await catalogue.EnvironmentAtAsync(location, cancellationToken)
+                    ?? throw new WorkFailedException($"The location {location} is not one of this supervisor's environments.");
+            }
+
             await this.ActAsync(reporter, cancellationToken);
             outcome = "done";
         }
@@ -260,7 +270,7 @@ public sealed class WorkService(
         var ended = await reporter.EndAsync(outcome, message, cancellationToken);
 
         // the action changed its machine, or tried to: it is read and reported again (R6, ADR-0043)
-        machines?.Request(assignment.Harness, assignment.Environment);
+        machines?.Request(assignment.Harness, assignment.Location);
 
         // a failed action may be the supervisor's own want, which its next preflight says (ADR-0329)
         if (outcome == "failed")

@@ -87,7 +87,7 @@ public sealed record WorkAssignment(
     WorkTarget? Target,
     string? Runtime = null,
     IReadOnlyList<WorkBundle>? Bundles = null,
-    string? Environment = null,
+    string? Location = null,
     string? Size = null,
     string? Custody = null,
     bool KeepKey = false,
@@ -114,13 +114,13 @@ public sealed record WorkAssignment(
 
 /// <summary>
 /// A piece of machine work the platform gives a supervisor (feature 0029, ADR-0044, protocol <c>1.6</c>): the machine,
-/// named by exactly one of <see cref="Environment"/>, the catalogue key of a machine-bound environment, or
+/// named by exactly one of <see cref="Location"/>, the location of a machine-bound environment (protocol <c>1.9</c>), or
 /// <see cref="Harness"/>, 32 hexadecimal digits; the epoch every report carries; when it expires unless a report renews
 /// it; the one action to take, <c>configure</c>, <c>update</c> or <c>reboot</c>; and the maintenance level the
 /// environment's owner chose, which <c>configure</c> configures the machine to.
 /// </summary>
 public sealed record MachineAssignment(
-    string? Environment,
+    string? Location,
     string? Harness,
     int Epoch,
     DateTimeOffset ExpiresAt,
@@ -134,7 +134,7 @@ public sealed record MachineAssignment(
     public const string Reboot = "reboot";
 
     /// <summary>The machine as a log line names it: <c>environment default</c>, <c>harness 0f8e…</c>.</summary>
-    public string Named => this.Harness is { } harness ? $"harness {harness}" : $"environment {this.Environment}";
+    public string Named => this.Harness is { } harness ? $"harness {harness}" : $"environment {this.Location}";
 }
 
 /// <summary>
@@ -164,8 +164,9 @@ public sealed record PreflightReport(IReadOnlyList<PreflightCheckBody> Checks);
 // A supervisor's catalogue (ADR-0462): every environment it deploys into, each with its sizes and their specifications.
 public sealed record CatalogueBody(IReadOnlyList<CatalogueEnvironmentBody> Environments);
 
+// An environment, named by its location (protocol 1.9, ADR-0064).
 public sealed record CatalogueEnvironmentBody(
-    string Key,
+    string Location,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DisplayName,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Tier,
     IReadOnlyList<CatalogueSizeBody> Sizes);
@@ -186,12 +187,12 @@ public sealed record CatalogueSizeBody(
 public sealed record CatalogueGpuBody(int Count, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Model);
 
 /// <summary>
-/// A supervisor's report of one of its machines (feature 0029, ADR-0043): exactly one of <see cref="Environment"/>, the
-/// catalogue key of a machine-bound environment, or <see cref="Harness"/>, 32 hexadecimal digits, the other left out; then
+/// A supervisor's report of one of its machines (feature 0029, ADR-0043): exactly one of <see cref="Location"/>, the
+/// location of a machine-bound environment (protocol <c>1.9</c>), or <see cref="Harness"/>, 32 hexadecimal digits, the other left out; then
 /// the machine as Setup's <c>machine-status</c> says it is, every field written, nulls too.
 /// </summary>
 public sealed record MachineReport(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Environment,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Location,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Harness,
     string? Os,
     int UpdatesPending,
@@ -208,7 +209,7 @@ public sealed record MachineReport(
 /// left out.
 /// </summary>
 public sealed record MachineWorkReport(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Environment,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Location,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Harness,
     int Epoch,
     string Phase,

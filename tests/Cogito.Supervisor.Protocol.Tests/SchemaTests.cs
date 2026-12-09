@@ -192,9 +192,9 @@ public sealed class SchemaTests
 
     // Feature 0029, R7: the machine work report as the machine work reporter builds it, naming its machine either way
     [Test]
-    [Arguments("default", null, MachinePhases.Running, "Updating the machine's packages.", null)]
+    [Arguments("c93af13b7a01449a86dbfab4b3f7b0ec", null, MachinePhases.Running, "Updating the machine's packages.", null)]
     [Arguments(null, Harness, MachinePhases.Rebooting, "Restarting harness-a1b2 through Azure.", null)]
-    [Arguments("default", null, MachinePhases.Done, null, "done")]
+    [Arguments("c93af13b7a01449a86dbfab4b3f7b0ec", null, MachinePhases.Done, null, "done")]
     [Arguments(null, Harness, MachinePhases.Failed, "Setup refused machine-update (error: podman 4.9.3 is below 5.0.)", "failed")]
     public async Task AMachineWorkReportIsValid(string? environment, string? harness, string phase, string? message, string? outcome)
     {
@@ -210,7 +210,7 @@ public sealed class SchemaTests
     [Test]
     public async Task AMachineWorkReportNamingBothMachinesOrNeitherIsInvalid()
     {
-        await Assert.That(Protocol.Errors("machine-work-report", """{"environment":"default","harness":"a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d","epoch":2,"phase":"running"}""")).IsNotEmpty();
+        await Assert.That(Protocol.Errors("machine-work-report", """{"location":"c93af13b7a01449a86dbfab4b3f7b0ec","harness":"a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d","epoch":2,"phase":"running"}""")).IsNotEmpty();
         await Assert.That(Protocol.Errors("machine-work-report", """{"epoch":2,"phase":"running"}""")).IsNotEmpty();
     }
 
@@ -231,13 +231,10 @@ public sealed class SchemaTests
     public async Task TheCatalogueIsValid()
     {
         var platform = new Capturing();
-        var types = new Dictionary<string, IReadOnlyList<ProviderType>>
-        {
-            [CatalogueOptions.DefaultKey] = [new ProviderType("this-machine", new SizeSpecification(8, 32768, 512, 300, "x64", "Ubuntu 24.04.3 LTS", 1, "NVIDIA L4"))],
-        };
+        ProviderType[] types = [new ProviderType("this-machine", new SizeSpecification(8, 32768, 512, 300, "x64", "Ubuntu 24.04.3 LTS", 1, "NVIDIA L4"))];
 
-        // as the host composes it, for a machine-bound kind
-        var catalogue = CatalogueComposer.Compose(new CatalogueOptions([new ConfiguredEnvironment(CatalogueOptions.DefaultKey, null, null, [])]), types);
+        // as the host composes it, for a machine-bound kind, at its machine's location (ADR-0065)
+        var catalogue = CatalogueComposer.Compose([new DeclaredEnvironment(new ConfiguredEnvironment(null, null, null, []), Locations.OfMachine("4b1d5c3a2e6f47a8b9c0d1e2f3a4b5c6"), types)]);
         await platform.Client(LocalRegistration.Instance.Connector).ReportCatalogueAsync(NodeId, catalogue.Body, CancellationToken.None);
 
         await Assert.That(Protocol.Errors("catalogue", platform.Body)).IsEmpty();
@@ -273,7 +270,7 @@ public sealed class SchemaTests
 
         // and its machine work (feature 0029, R7)
         var machine = assignments.Machines!.Single();
-        await Assert.That(machine.Environment).IsEqualTo("default");
+        await Assert.That(machine.Location).IsEqualTo("c93af13b7a01449a86dbfab4b3f7b0ec");
         await Assert.That(machine.Harness).IsNull();
         await Assert.That(machine.Epoch).IsEqualTo(2);
         await Assert.That(machine.Action).IsEqualTo(MachineAssignment.Update);

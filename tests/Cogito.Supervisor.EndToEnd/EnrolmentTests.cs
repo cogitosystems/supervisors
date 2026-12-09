@@ -62,7 +62,9 @@ public sealed class EnrolmentTests : EndToEndTest
 
         var catalogue = this.SupervisorSent("catalogue").First(catalogue => catalogue.Taken).Body!.Value;
         var environment = catalogue.GetProperty("environments").EnumerateArray().Single();
-        await Assert.That(environment.GetProperty("key").GetString()).IsEqualTo("echo");
+        // named by its location, derived as the protocol says (feature 0048, ADR-0065), and no longer by a key
+        await Assert.That(environment.GetProperty("location").GetString()).IsEqualTo(StandIn.StandInPlatform.Location);
+        await Assert.That(environment.TryGetProperty("key", out _)).IsFalse();
         var size = environment.GetProperty("sizes").EnumerateArray().Single();
         await Assert.That(size.GetProperty("key").GetString()).IsEqualTo("echo");
         await Assert.That(size.GetProperty("default").GetBoolean()).IsTrue();

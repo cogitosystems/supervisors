@@ -50,13 +50,27 @@ internal sealed class AwsProvider(
     // runs one target at a time on it (launcher contract 2.2).
     private readonly ConcurrentDictionary<string, SemaphoreSlim> locks = new(StringComparer.Ordinal);
 
+    // the account the credentials are in, once STS has said (ADR-0065)
+    private string? account;
+
     public string Kind => AwsRegistration.Name;
 
     public static string NameOf(string harness) => $"harness-{harness}";
 
     public static string NameOf(HarnessInstance instance) => instance.Name ?? instance.Id;
 
-    public Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken) => sizes.GetAsync(environment, cancellationToken);
+    // an environment's location (ADR-0064, ADR-0065): the account the credentials are in, the group it acts on and the
+    // region, so that a supervisor of another group or account is in another environment; the account is asked of STS
+    // once, and asked again while it cannot be
+    public async Task<string> LocationAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        this.account ??= await cloud.AccountAsync(cancellationToken);
+        return Locations.OfScope(this.Kind, this.account, options.Group, RegionOf(environment));
+    }
+
+    public Task<IReadOnlyList<ProviderType>> TypesAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) =>
+        sizes.GetAsync(RegionOf(environment), cancellationToken);
 
     public Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) =>
         new AwsPreflight(cloud, options, context.Catalogue, sizes, this.time).RunAsync(cancellationToken);
@@ -248,7 +262,7 @@ internal sealed class AwsProvider(
     private async Task StopOnInstanceAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var harness = SetupActions.HarnessOf(work);
-        var instance = await this.LocateAsync(harness, work.Assignment.Environment, cancellationToken) ?? throw None(harness);
+        var instance = await this.LocateAsync(harness, work.Environment?.Region, cancellationToken) ?? throw None(harness);
         switch (instance.State)
         {
             case InstanceState.Stopped:
@@ -273,7 +287,7 @@ internal sealed class AwsProvider(
     private async Task RemoveOnInstanceAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var harness = SetupActions.HarnessOf(work);
-        if (await this.LocateAsync(harness, work.Assignment.Environment, cancellationToken) is not { } instance)
+        if (await this.LocateAsync(harness, work.Environment?.Region, cancellationToken) is not { } instance)
         {
             var noKey = await this.ForgetKeyAsync(work, harness, cancellationToken);
             await work.ReportAsync(WorkPhases.Gone, $"There is no instance for harness {harness}{noKey}.", cancellationToken: cancellationToken);
@@ -336,18 +350,22 @@ internal sealed class AwsProvider(
     }
 
     // The catalogue's regions, where the group's instances may be.
-    private IReadOnlyList<string> Regions => [.. context.Catalogue.Environments.Select(environment => environment.Key)];
+    private IReadOnlyList<string> Regions => [.. context.Catalogue.Environments.Select(RegionOf)];
 
     private static WorkFailedException None(string harness) =>
         new($"There is no instance for harness {harness}: deploy it first.");
 
     private static bool Runs(IWorkReporter work) => work.Assignment.Target?.Run != "stopped";
 
-    // R4: the assignment's region, its environment.
+    // R4: the assignment's region, its environment's (ADR-0064).
     private static string RegionOf(IWorkReporter work) =>
-        work.Assignment.Environment is { Length: > 0 } environment
-            ? environment
+        work.Environment is { } environment
+            ? RegionOf(environment)
             : throw new WorkFailedException("The assignment names no environment to make the harness's instance in.");
+
+    // a cloud environment's region, which its configuration names
+    private static string RegionOf(ConfiguredEnvironment environment) =>
+        environment.Region ?? throw new InvalidOperationException("An aws environment is configured with its region.");
 
     // The instance as R4 names it, refused unless the group's.
     private bool IsHarnesss(HarnessInstance instance) =>
@@ -368,7 +386,7 @@ internal sealed class AwsProvider(
     private async Task<(HarnessInstance Instance, SetupActions Actions, GatewayStatus Status)> ReachAsync(IWorkReporter work, CancellationToken cancellationToken)
     {
         var harness = SetupActions.HarnessOf(work);
-        var instance = await this.LocateAsync(harness, work.Assignment.Environment, cancellationToken) ?? throw None(harness);
+        var instance = await this.LocateAsync(harness, work.Environment?.Region, cancellationToken) ?? throw None(harness);
         instance = await this.RunningAsync(instance, cancellationToken);
         var actions = this.Actions(instance);
         await this.ReadyAsync(work, instance, actions, made: false, cancellationToken);
@@ -412,14 +430,11 @@ internal sealed class AwsProvider(
     // R4, R5, R6, R8, R25: the type the assignment's size is, the region's network, the image, then the instance.
     private async Task<HarnessInstance> MakeAsync(IWorkReporter work, string harness, string version, string region, CancellationToken cancellationToken)
     {
-        if (context.Catalogue.Environments.FirstOrDefault(declared => declared.Key == region) is not { } declared)
-        {
-            throw new WorkFailedException($"This supervisor offers no environment {region}: nothing was made.");
-        }
+        var declared = work.Environment ?? throw new WorkFailedException($"This supervisor offers no environment {region}: nothing was made.");
 
         var types = await sizes.GetAsync(region, cancellationToken);
         var size = work.Assignment.Size;
-        if (CatalogueComposer.TypeOf(context.Catalogue, region, size, types) is not { } typeName
+        if (CatalogueComposer.TypeOf(declared, size, types) is not { } typeName
             || await sizes.TypeAsync(region, typeName, cancellationToken) is not { } type)
         {
             throw new WorkFailedException(

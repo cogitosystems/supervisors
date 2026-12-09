@@ -12,7 +12,7 @@ public sealed class AwsRegistrationTests
         ["Store"] = "secretsmanager",
         ["StoreUri"] = "https://secretsmanager.eu-west-1.amazonaws.com/",
         ["StoreName"] = "eu-1",
-        ["Catalogue:Environments:0:Key"] = "eu-west-1",
+        ["Catalogue:Environments:0:Region"] = "eu-west-1",
         ["Catalogue:Environments:0:Sizes:0:Key"] = "small",
         ["Catalogue:Environments:0:Sizes:0:Type"] = "t3.medium",
         ["Catalogue:Environments:0:Sizes:1:Key"] = "arm",
@@ -79,7 +79,7 @@ public sealed class AwsRegistrationTests
     [Test]
     public async Task AnEnvironmentWithNoSizesIsRefused()
     {
-        var settings = new Dictionary<string, string?>(Valid) { ["Catalogue:Environments:1:Key"] = "eu-central-1" };
+        var settings = new Dictionary<string, string?>(Valid) { ["Catalogue:Environments:1:Region"] = "eu-central-1" };
 
         var refused = Assert.Throws<ProviderOptionsException>(() => AwsRegistration.Instance.Validate(Configuration(settings)));
 

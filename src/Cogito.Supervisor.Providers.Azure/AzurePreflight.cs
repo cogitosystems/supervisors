@@ -148,17 +148,17 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
         var unknown = new List<string>();
         foreach (var environment in catalogue.Environments)
         {
-            if (!await cloud.IsRegionAsync(environment.Key, cancellationToken))
+            if (!await cloud.IsRegionAsync(environment.Region!, cancellationToken))
             {
-                unknown.Add(environment.Key);
+                unknown.Add(environment.Region!);
             }
         }
 
         return unknown.Count == 0
-            ? PreflightCheck.Passed(Regions, $"Each environment is a region of the subscription: {string.Join(", ", catalogue.Environments.Select(environment => environment.Key))}.")
+            ? PreflightCheck.Passed(Regions, $"Each environment is a region of the subscription: {string.Join(", ", catalogue.Environments.Select(environment => environment.Region!))}.")
             : PreflightCheck.Failed(
                 Regions,
-                $"{string.Join(", ", unknown)} {(unknown.Count == 1 ? "is not a region" : "are not regions")} of subscription {options.Subscription}: an environment's Key is an Azure region's name, such as westeurope.");
+                $"{string.Join(", ", unknown)} {(unknown.Count == 1 ? "is not a region" : "are not regions")} of subscription {options.Subscription}: an environment's Region is an Azure region's name, such as westeurope.");
     }
 
     private async Task<PreflightCheck> SizesAsync(CancellationToken cancellationToken)
@@ -166,10 +166,10 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
         var missing = new List<string>();
         foreach (var environment in catalogue.Environments)
         {
-            var offered = await sizes.GetAsync(environment.Key, cancellationToken);
+            var offered = await sizes.GetAsync(environment.Region!, cancellationToken);
             missing.AddRange(environment.Sizes
                 .Where(size => !offered.Any(type => string.Equals(type.Type, size.Type, StringComparison.OrdinalIgnoreCase)))
-                .Select(size => $"{size.Type} in {environment.Key}"));
+                .Select(size => $"{size.Type} in {environment.Region!}"));
         }
 
         return missing.Count == 0
@@ -186,12 +186,12 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
         var noRoom = new List<string>();
         foreach (var environment in catalogue.Environments)
         {
-            var quotas = (await cloud.QuotasAsync(environment.Key, cancellationToken))
+            var quotas = (await cloud.QuotasAsync(environment.Region!, cancellationToken))
                 .GroupBy(quota => quota.Name, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
             foreach (var configured in environment.Sizes)
             {
-                if (await sizes.FindAsync(environment.Key, configured.Type, cancellationToken) is not { } size)
+                if (await sizes.FindAsync(environment.Region!, configured.Type, cancellationToken) is not { } size)
                 {
                     continue;
                 }
@@ -201,7 +201,7 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
                 {
                     if (name is not null && quotas.TryGetValue(name, out var quota) && quota.Limit - quota.Used < vcpu)
                     {
-                        noRoom.Add($"{configured.Type} in {environment.Key} ({vcpu} vCPUs; {quota.Name}: {quota.Used} of {quota.Limit} used)");
+                        noRoom.Add($"{configured.Type} in {environment.Region!} ({vcpu} vCPUs; {quota.Name}: {quota.Used} of {quota.Limit} used)");
                         break;
                     }
                 }

@@ -15,7 +15,7 @@ Each route here is a signed request ([signing.md](signing.md)), for its own purp
 ## `POST /supervisors/{id}/machines/report`
 
 Signed for `cogito2-machine-report`. Since `1.5`. Body: [`machine-report`](schemas/machine-report.schema.json): one
-machine, named by exactly one of `environment` and `harness`, and what `machine-status` printed of it.
+machine, named by exactly one of `location` and `harness`, and what `machine-status` printed of it.
 
 ```json
 { "environment": "default", "os": "ubuntu 24.04", "updates_pending": 12, "security_updates_pending": 3,
@@ -25,7 +25,7 @@ machine, named by exactly one of `environment` and `harness`, and what `machine-
 
 | Property | |
 |---|---|
-| `environment` | The machine of a machine-bound environment: the environment's key in the supervisor's catalogue ([catalogue-and-preflight.md](catalogue-and-preflight.md)). |
+| `location` | The machine of a machine-bound environment: the environment's location in the supervisor's catalogue ([catalogue-and-preflight.md](catalogue-and-preflight.md#how-a-location-is-derived)). Since `1.9`, replacing `environment`. |
 | `harness` | The machine of a harness, where the supervisor's kind makes a machine per harness: the harness, 32 hexadecimal digits. |
 | `os` | The operating system, `ID` and `VERSION_ID` of `/etc/os-release` (`ubuntu 24.04`), at most 64 characters; `null` when it can't be read. |
 | `updates_pending` | How many packages have an update the package manager would install, from 0. |
@@ -35,7 +35,7 @@ machine, named by exactly one of `environment` and `harness`, and what `machine-
 | `booted_at` | When the machine last booted. |
 | `maintenance` | The level Setup last configured the machine's updates to, `off`, `security` or `managed`, or `null` when it has configured none. |
 
-Every field but the one of `environment` and `harness` that isn't the machine's is written, nulls too.
+Every field but the one of `location` and `harness` that isn't the machine's is written, nulls too.
 
 A supervisor reads and reports **every machine at its start**, once it is enrolled; **every machine once a day** after
 that; and **a machine again after any harness action or machine work on it ends**, done or failed: a harness's own
@@ -47,7 +47,7 @@ harness action or machine work on the same machine.
 | Answer | Meaning | What a supervisor does |
 |---|---|---|
 | `204` | Recorded as the machine's latest. | |
-| `400` | Both of `environment` and `harness`, or neither, or a field out of range. | Log it; report the machine again at its next read. |
+| `400` | Both of `location` and `harness`, or neither, or a field out of range. | Log it; report the machine again at its next read. |
 | `404` | No such machine of this supervisor's (an environment it doesn't hold, a harness not assigned it), or a platform before `1.5`, which doesn't know the route. | Log a warning; report the machine again at its next read. |
 | `409` | It hasn't enrolled yet. | At start, try again after a backoff (1 second, doubling up to 30); otherwise at the next read. |
 | `403` | Refused ([refusals.md](refusals.md)). | |
@@ -75,7 +75,7 @@ assignment is live there.
 
 | Property | |
 |---|---|
-| `environment`, `harness` | The machine, named by exactly one, as a report names it ([above](#post-supervisorsidmachinesreport)). |
+| `location`, `harness` | The machine, named by exactly one, as a report names it ([above](#post-supervisorsidmachinesreport)). |
 | `epoch` | The work's epoch. Every report on it carries it; newer work on the machine has a greater one. |
 | `expires_at` | When the work lapses unless a report renews it. Every accepted report renews it. |
 | `action` | `configure`, `update` or `reboot`. |
@@ -108,7 +108,7 @@ Signed for `cogito2-machine-work-report`. Body: [`machine-work-report`](schemas/
 
 | Property | |
 |---|---|
-| `environment`, `harness` | The machine, named by exactly one, as the work names it. |
+| `location`, `harness` | The machine, named by exactly one, as the work names it. |
 | `epoch` | The work's, an integer. Required. |
 | `phase` | Required. What the supervisor observes: `pending`, `running`, `rebooting`, `done` or `failed`. |
 | `message` | Optional. What is happening, for people (`Updating the machine's packages.`); on a failure, why. |

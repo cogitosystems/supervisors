@@ -9,6 +9,9 @@ internal interface IAwsCloud
     // The task role is who STS says the caller is (R17, aws-identity).
     Task AuthenticateAsync(CancellationToken ct);
 
+    // The account the credentials are in (ADR-0065), as STS says it: twelve digits.
+    Task<string> AccountAsync(CancellationToken ct);
+
     // The instance types offered in the region whose architecture is x86_64 or arm64 and that support HVM and EBS, each
     // with whether it supports NitroTPM 2.0 and UEFI boot (R3, R25); none for a region AWS doesn't know or the account
     // hasn't enabled.

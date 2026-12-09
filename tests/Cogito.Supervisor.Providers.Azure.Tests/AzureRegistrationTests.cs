@@ -12,7 +12,7 @@ public sealed class AzureRegistrationTests
         ["Store"] = "keyvault",
         ["StoreUri"] = "https://cogito-vault.vault.azure.net/",
         ["StoreName"] = "eu-1",
-        ["Catalogue:Environments:0:Key"] = "westeurope",
+        ["Catalogue:Environments:0:Region"] = "westeurope",
         ["Catalogue:Environments:0:Sizes:0:Key"] = "small",
         ["Catalogue:Environments:0:Sizes:0:Type"] = "Standard_B2s",
         ["Catalogue:Environments:0:Sizes:1:Key"] = "large",
@@ -64,7 +64,7 @@ public sealed class AzureRegistrationTests
     [Test]
     public async Task AnEnvironmentWithNoSizesIsRefused()
     {
-        var settings = new Dictionary<string, string?>(Valid) { ["Catalogue:Environments:1:Key"] = "northeurope" };
+        var settings = new Dictionary<string, string?>(Valid) { ["Catalogue:Environments:1:Region"] = "northeurope" };
 
         var refused = Assert.Throws<ProviderOptionsException>(() => AzureRegistration.Instance.Validate(Configuration(settings)));
 

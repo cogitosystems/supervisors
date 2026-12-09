@@ -85,6 +85,11 @@ internal sealed class FakeAwsCloud : IAwsCloud
 
     public Task AuthenticateAsync(CancellationToken ct) => this.Call(nameof(this.AuthenticateAsync), ct, () => this.AuthenticationFailure is { } failure ? throw failure : 0);
 
+    // The account the credentials are in.
+    public string Account { get; set; } = "123456789012";
+
+    public Task<string> AccountAsync(CancellationToken ct) => this.Call(nameof(this.AccountAsync), ct, () => this.AuthenticationFailure is { } failure ? throw failure : this.Account);
+
     public Task<IReadOnlyList<AwsType>> TypesAsync(string region, CancellationToken ct) =>
         this.Call(nameof(this.TypesAsync), ct, () =>
         {

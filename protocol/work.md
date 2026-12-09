@@ -40,7 +40,7 @@ every live assignment of this supervisor.
 | `target` | `generation`, the harness's desired generation, and `run`: `running`, `stopped` (a disabled harness) or `absent`. |
 | `runtime` | The runtime the harness runs. |
 | `bundles` | The version's bundles, one per runtime identifier: `rid`, `address` to download it from, and its `sha256` (lower-case hexadecimal). `null` when no version is targeted. |
-| `environment`, `size` | The keys, of the supervisor's catalogue, of the environment and size the harness is placed on. |
+| `location`, `size` | The environment the harness is placed in, by its location in the supervisor's catalogue (since `1.9`, replacing `environment`), and the key of its size there. A supervisor fails work at a location it doesn't declare. |
 | `custody` | Who holds the harness's store key: `cogito2`, the platform, or `supervisor`, the supervisor's vault (below). Absent: `cogito2`. Since `1.7`. |
 | `keep_key` | On `remove`: whether the harness's store key stays in the supervisor's vault (below). Absent: `false`. Since `1.8`. |
 | `key_of` | The harness, 32 hexadecimal digits, whose store key this harness reads: set for a harness restored from another's archive, on every assignment of it (below). Absent: the harness itself. Since `1.8`. |

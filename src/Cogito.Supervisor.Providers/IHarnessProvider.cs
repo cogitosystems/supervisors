@@ -31,7 +31,12 @@ public interface IHarnessProvider
     /// </summary>
     Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken);
 
-    // The provider's own types in the environment its configuration declares (R2, ADR-0460), each with its
+    // The location of an environment its configuration declares (ADR-0064, ADR-0065): derived, never configured, and the
+    // same every time; a machine-bound provider's is its machine's. Throws when it cannot be derived yet (a cloud it
+    // could not reach), and the supervisor asks again later.
+    Task<string> LocationAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken);
+
+    // The provider's own types in an environment its configuration declares (R2, ADR-0460), each with its
     // specification; a machine-bound provider has one, its machine, whatever the environment.
-    Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken);
+    Task<IReadOnlyList<ProviderType>> TypesAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken);
 }

@@ -7,21 +7,29 @@ namespace Cogito.Supervisor.Providers;
 // in their environment, each "environment/size (type)".
 public sealed record ComposedCatalogue(CatalogueBody Body, IReadOnlyList<string> Missing);
 
+// An environment the configuration declares, with the location its provider derived for it (ADR-0064) and the
+// provider's types there.
+public sealed record DeclaredEnvironment(ConfiguredEnvironment Configured, string Location, IReadOnlyList<ProviderType> Types)
+{
+    // The environment as a log line names it: its region, or "machine" for a machine-bound kind's.
+    public string Named => this.Configured.Region ?? "machine";
+}
+
 // Makes the catalogue (R3, ADR-0460): per environment, the configured sizes whose type the provider has there, keeping
 // their key, name, tier and default; or, with none configured, every type the provider has, keyed and named by its type.
 // The default is the one marked, else the first listed, else the smallest by vCPU, then memory, then disk.
 public static partial class CatalogueComposer
 {
-    public static ComposedCatalogue Compose(CatalogueOptions configured, IReadOnlyDictionary<string, IReadOnlyList<ProviderType>> typesByEnvironment)
+    public static ComposedCatalogue Compose(IReadOnlyList<DeclaredEnvironment> declared)
     {
-        ArgumentNullException.ThrowIfNull(configured);
-        ArgumentNullException.ThrowIfNull(typesByEnvironment);
+        ArgumentNullException.ThrowIfNull(declared);
 
         var environments = new List<CatalogueEnvironmentBody>();
         var missing = new List<string>();
-        foreach (var environment in configured.Environments)
+        foreach (var each in declared)
         {
-            var types = typesByEnvironment.GetValueOrDefault(environment.Key) ?? [];
+            var environment = each.Configured;
+            var types = each.Types;
             var sizes = new List<(string Key, string? DisplayName, string? Tier, bool Marked, SizeSpecification Specification)>();
 
             if (environment.Sizes.Count == 0)
@@ -45,7 +53,7 @@ public static partial class CatalogueComposer
                     }
                     else
                     {
-                        missing.Add($"{environment.Key}/{size.Key} ({size.Type})");
+                        missing.Add($"{each.Named}/{size.Key} ({size.Type})");
                     }
                 }
             }
@@ -66,7 +74,7 @@ public static partial class CatalogueComposer
             }
 
             environments.Add(new CatalogueEnvironmentBody(
-                environment.Key,
+                each.Location,
                 environment.DisplayName,
                 environment.Tier,
                 [
@@ -90,17 +98,12 @@ public static partial class CatalogueComposer
 
     // The provider's type a size in an environment is (#244 R3): the size named, or the environment's default when none
     // is, as Compose declares them; none when the environment does not offer it.
-    public static string? TypeOf(CatalogueOptions configured, string environment, string? size, IReadOnlyList<ProviderType> types)
+    public static string? TypeOf(ConfiguredEnvironment declared, string? size, IReadOnlyList<ProviderType> types)
     {
-        ArgumentNullException.ThrowIfNull(configured);
+        ArgumentNullException.ThrowIfNull(declared);
         ArgumentNullException.ThrowIfNull(types);
 
-        if (configured.Environments.FirstOrDefault(held => held.Key == environment) is not { } declared)
-        {
-            return null;
-        }
-
-        var sizes = Compose(new CatalogueOptions([declared]), new Dictionary<string, IReadOnlyList<ProviderType>> { [environment] = types })
+        var sizes = Compose([new DeclaredEnvironment(declared, new string('0', 32), types)])
             .Body.Environments.Single().Sizes;
         if ((size is null ? sizes.FirstOrDefault(held => held.Default) : sizes.FirstOrDefault(held => held.Key == size)) is not { } chosen)
         {

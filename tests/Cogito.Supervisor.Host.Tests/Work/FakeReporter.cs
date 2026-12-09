@@ -10,6 +10,8 @@ internal sealed class FakeReporter(WorkAssignment assignment) : IWorkReporter
 
     public WorkAssignment Assignment => assignment;
 
+    public ConfiguredEnvironment? Environment { get; set; }
+
     public List<(string Phase, string? Message, string? Reference)> Reports { get; } = [];
 
     public int KeysAsked { get; private set; }

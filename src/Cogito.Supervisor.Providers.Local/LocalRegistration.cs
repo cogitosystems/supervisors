@@ -17,6 +17,17 @@ public sealed class LocalRegistration : ProviderRegistration
 
     public override string Kind => LocalProvider.Name;
 
+    // its environment is this machine, known by its machine id (ADR-0065): on Linux, where its harnesses run, one that
+    // cannot be read stops it at start (exit 2) rather than leave it serving no environment
+    public override void Validate(Microsoft.Extensions.Configuration.IConfiguration configuration)
+    {
+        base.Validate(configuration);
+        if (OperatingSystem.IsLinux())
+        {
+            LocalMachineId.Location();
+        }
+    }
+
     public override bool MachineBound => true;
 
     public override IHarnessProvider Create(ProviderContext context)
@@ -31,8 +42,6 @@ public sealed class LocalRegistration : ProviderRegistration
                 AssignmentBundles.RidOf(OperatingSystem.IsLinux(), RuntimeInformation.ProcessArchitecture)),
             context.Loggers.CreateLogger<LocalProvider>(),
             machine: () => HostSpecification.Read(context.DataDirectory),
-            // its one machine is the one environment its catalogue declares (feature 0029)
-            environment: context.Catalogue.Environments.FirstOrDefault()?.Key ?? CatalogueOptions.DefaultKey,
             // where it remembers the reboot it ran, so that its work read again once the machine is back isn't run again
             data: context.DataDirectory);
     }

@@ -73,13 +73,13 @@ public interface IMachineWorkReporter
 }
 
 /// <summary>
-/// One of a provider's machines (ADR-0043): exactly one of <paramref name="Environment"/>, the catalogue key of a
-/// machine-bound environment, or <paramref name="Harness"/>, the harness's id as 32 hexadecimal digits.
+/// One of a provider's machines (ADR-0043): exactly one of <paramref name="Location"/>, the location of a
+/// machine-bound environment (ADR-0064), or <paramref name="Harness"/>, the harness's id as 32 hexadecimal digits.
 /// </summary>
-public sealed record Machine(string? Environment, string? Harness)
+public sealed record Machine(string? Location, string? Harness)
 {
     /// <summary>The machine of a machine-bound environment.</summary>
-    public static Machine OfEnvironment(string environment) => new(environment, null);
+    public static Machine OfEnvironment(string location) => new(location, null);
 
     /// <summary>The machine of a harness, named by its id in any form a GUID takes; written as 32 hexadecimal digits.</summary>
     public static Machine OfHarness(string harness) =>
@@ -89,14 +89,14 @@ public sealed record Machine(string? Environment, string? Harness)
     public static Machine Of(MachineAssignment assignment)
     {
         ArgumentNullException.ThrowIfNull(assignment);
-        return assignment.Harness is { } harness ? OfHarness(harness) : OfEnvironment(assignment.Environment ?? string.Empty);
+        return assignment.Harness is { } harness ? OfHarness(harness) : OfEnvironment(assignment.Location ?? string.Empty);
     }
 
-    /// <summary>What tells it apart from every other machine: <c>environment:&lt;key&gt;</c> or <c>harness:&lt;id&gt;</c>.</summary>
-    public string Key => this.Harness is { } harness ? $"harness:{harness}" : $"environment:{this.Environment}";
+    /// <summary>What tells it apart from every other machine: <c>environment:&lt;location&gt;</c> or <c>harness:&lt;id&gt;</c>.</summary>
+    public string Key => this.Harness is { } harness ? $"harness:{harness}" : $"environment:{this.Location}";
 
-    /// <summary>The machine as a log line names it: <c>environment default</c>, <c>harness 0f8e…</c>.</summary>
-    public override string ToString() => this.Harness is { } harness ? $"harness {harness}" : $"environment {this.Environment}";
+    /// <summary>The machine as a log line names it: <c>environment 3f8e…</c>, <c>harness 0f8e…</c>.</summary>
+    public override string ToString() => this.Harness is { } harness ? $"harness {harness}" : $"environment {this.Location}";
 }
 
 /// <summary>

@@ -9,6 +9,11 @@ internal sealed class FakeWork(WorkAssignment assignment) : IWorkReporter
 
     public WorkAssignment Assignment => assignment;
 
+    // the environment the assignment's location names, as the supervisor resolves it before its provider acts (ADR-0064):
+    // these tests name an environment by its region, of those the provider's tests declare
+    public ConfiguredEnvironment? Environment { get; set; } =
+        assignment.Location is { } region ? AzureProviderTests.Catalogue.Environments.FirstOrDefault(declared => declared.Region == region) : null;
+
     public List<(string Phase, string? Message, string? Reference)> Reports { get; } = [];
 
     public int KeysAsked { get; private set; }

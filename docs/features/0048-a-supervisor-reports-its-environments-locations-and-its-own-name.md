@@ -2,7 +2,7 @@
 
 | Field  | Value                                                         |
 |--------|---------------------------------------------------------------|
-| Status | Ready                                                         |
+| Status | Complete                                                      |
 | Issue  | [#48](https://github.com/cogitosystems/supervisors/issues/48) |
 | ADRs   | ADR-0064, ADR-0065, ADR-0066, ADR-0067                        |
 
@@ -327,8 +327,8 @@ A provider keeps its declared environments by location once derived (`Environmen
 - `SupervisorProgram`: `["--name"] = "Connection:Name"`.
 - `CatalogueService`/`CatalogueSource`: for each configured environment, `LocationAsync` then `TypesAsync`; a failure of
   either is the existing retry; logs `{Region}: location {Location}` (or `machine: location {Location}`).
-- `CatalogueComposer.Compose`: takes each environment's location; duplicates refused (two regions cannot collide, but
-  the check is the composer's).
+- `CatalogueComposer.Compose`: takes each environment's location (`DeclaredEnvironment`). `CatalogueSource` derives the
+  locations once and refuses a duplicate or a malformed one (two regions cannot collide, but a provider is checked).
 - `WorkService`, `MachineReportService`, `MachineReadSignal`, `MachineWorkReporter`: `Location` for `Environment`.
 
 ### Providers

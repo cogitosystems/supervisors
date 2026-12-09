@@ -25,6 +25,13 @@ public interface IWorkReporter
     /// <summary>The assignment being carried out.</summary>
     WorkAssignment Assignment { get; }
 
+    /// <summary>
+    /// The environment the assignment's <c>location</c> names, of those the configuration declares (ADR-0064): its region,
+    /// for a cloud kind. None when the assignment names no location; the supervisor fails an assignment naming one it
+    /// does not declare before its provider is asked.
+    /// </summary>
+    ConfiguredEnvironment? Environment { get; }
+
     /// <summary>Reports a phase, with a message for people and the provider's reference for the machine.</summary>
     /// <exception cref="AssignmentLostException">The assignment is no longer this supervisor's: stop.</exception>
     Task ReportAsync(string phase, string? message = null, string? reference = null, CancellationToken cancellationToken = default);

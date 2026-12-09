@@ -136,17 +136,17 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
         var unknown = new List<string>();
         foreach (var environment in catalogue.Environments)
         {
-            if (!await cloud.IsRegionAsync(environment.Key, cancellationToken))
+            if (!await cloud.IsRegionAsync(environment.Region!, cancellationToken))
             {
-                unknown.Add(environment.Key);
+                unknown.Add(environment.Region!);
             }
         }
 
         return unknown.Count == 0
-            ? PreflightCheck.Passed(Regions, $"Each environment is a region enabled for the account: {string.Join(", ", catalogue.Environments.Select(environment => environment.Key))}.")
+            ? PreflightCheck.Passed(Regions, $"Each environment is a region enabled for the account: {string.Join(", ", catalogue.Environments.Select(environment => environment.Region!))}.")
             : PreflightCheck.Failed(
                 Regions,
-                $"{string.Join(", ", unknown)} {(unknown.Count == 1 ? "is not a region" : "are not regions")} enabled for the account: an environment's Key is an AWS region's name, such as eu-west-1, which the account has enabled.");
+                $"{string.Join(", ", unknown)} {(unknown.Count == 1 ? "is not a region" : "are not regions")} enabled for the account: an environment's Region is an AWS region's name, such as eu-west-1, which the account has enabled.");
     }
 
     // R17: each listed type offered in its region; one without NitroTPM 2.0 passes, named as a weak host (ADR-0058).
@@ -158,13 +158,13 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
         {
             foreach (var size in environment.Sizes)
             {
-                if (await sizes.TypeAsync(environment.Key, size.Type, cancellationToken) is not { } offered)
+                if (await sizes.TypeAsync(environment.Region!, size.Type, cancellationToken) is not { } offered)
                 {
-                    missing.Add($"{size.Type} in {environment.Key}");
+                    missing.Add($"{size.Type} in {environment.Region!}");
                 }
                 else if (!offered.Tpm)
                 {
-                    weak.Add($"{size.Key} ({size.Type}) in {environment.Key}");
+                    weak.Add($"{size.Key} ({size.Type}) in {environment.Region!}");
                 }
             }
         }

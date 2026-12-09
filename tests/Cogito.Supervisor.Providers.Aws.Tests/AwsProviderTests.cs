@@ -15,7 +15,7 @@ public sealed class AwsProviderTests
 {
     private static readonly AwsOptions Options = new(FakeAwsCloud.Group);
 
-    private static readonly CatalogueOptions Catalogue = new(
+    internal static readonly CatalogueOptions Catalogue = new(
     [
         new ConfiguredEnvironment(
             "eu-west-1",
@@ -148,7 +148,7 @@ public sealed class AwsProviderTests
     {
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, environment: "eu-central-1")), CancellationToken.None));
 
-        await Assert.That(failed!.Message).Contains("no environment eu-central-1");
+        await Assert.That(failed!.Message).Contains("names no environment");
         await Assert.That(this.cloud.Run).IsEmpty();
     }
 
@@ -598,6 +598,45 @@ public sealed class AwsProviderTests
             WorkAssignment.Start => provider.StartAsync(work, CancellationToken.None),
             _ => provider.RemoveAsync(work, CancellationToken.None),
         };
+    }
+
+    // Feature 0048, F3 (ADR-0065): an environment's location is the account STS names, the group and the region's; the
+    // account is asked once
+    [Test]
+    public async Task AnEnvironmentsLocationIsItsAccountGroupAndRegions()
+    {
+        var provider = this.Provider();
+
+        var location = await provider.LocationAsync(Catalogue.Environments[0], CancellationToken.None);
+        var again = await provider.LocationAsync(Catalogue.Environments[0], CancellationToken.None);
+
+        await Assert.That(location).IsEqualTo(Locations.OfScope("aws", "123456789012", FakeAwsCloud.Group, "eu-west-1"));
+        await Assert.That(again).IsEqualTo(location);
+        await Assert.That(this.cloud.Calls.Count(call => call == nameof(IAwsCloud.AccountAsync))).IsEqualTo(1);
+    }
+
+    // Scenario: two aws groups in one account are two environments
+    [Test]
+    public async Task AnotherAccountIsAnotherLocation()
+    {
+        var ours = await this.Provider().LocationAsync(Catalogue.Environments[0], CancellationToken.None);
+        this.cloud.Account = "210987654321";
+
+        await Assert.That(await this.Provider().LocationAsync(Catalogue.Environments[0], CancellationToken.None)).IsNotEqualTo(ours);
+        await Assert.That(Locations.OfScope("aws", "123456789012", "other", "eu-west-1")).IsNotEqualTo(ours);
+    }
+
+    // Scenario: the cloud cannot be reached at start: no location, so no catalogue, until it can be
+    [Test]
+    public async Task WithoutTheAccountThereIsNoLocationYet()
+    {
+        this.cloud.AuthenticationFailure = new InvalidOperationException("no credentials");
+        var provider = this.Provider();
+
+        await Assert.That(() => provider.LocationAsync(Catalogue.Environments[0], CancellationToken.None)).Throws<InvalidOperationException>();
+
+        this.cloud.AuthenticationFailure = null;
+        await Assert.That(await provider.LocationAsync(Catalogue.Environments[0], CancellationToken.None)).IsEqualTo(Locations.OfScope("aws", "123456789012", FakeAwsCloud.Group, "eu-west-1"));
     }
 
     private AwsProvider Provider()

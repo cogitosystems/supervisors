@@ -56,7 +56,21 @@ public sealed class LocalCheckTests : IDisposable
         await Assert.That(output.ToString()).Contains("with the local provider");
         await Assert.That(output.ToString()).Contains("  failed  setup: ");
         await Assert.That(output.ToString()).DoesNotContain("releases");
-        await Assert.That(output.ToString()).Contains("  passed  catalogue: ");
+        // its environment is this machine, known by its machine id: where there is none (not Linux), the check says so (ADR-0065)
+        await Assert.That(output.ToString()).Contains(
+            HasMachineId() ? "  passed  catalogue: " : "  failed  catalogue: /etc/machine-id ");
+    }
+
+    private static bool HasMachineId()
+    {
+        try
+        {
+            return LocalMachineId.Location() is not null;
+        }
+        catch (CatalogueException)
+        {
+            return false;
+        }
     }
 
     [Test]

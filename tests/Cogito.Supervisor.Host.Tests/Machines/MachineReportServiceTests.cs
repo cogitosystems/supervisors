@@ -65,7 +65,7 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
 
         await WaitUntilAsync(() => this.platform.MachineReports.Count == 1, "the machine's report");
         var report = this.platform.MachineReports.Single();
-        await Assert.That(report.GetProperty("environment").GetString()).IsEqualTo("default");
+        await Assert.That(report.GetProperty("location").GetString()).IsEqualTo("default");
         await Assert.That(report.TryGetProperty("harness", out _)).IsFalse();
         await Assert.That(report.GetProperty("os").GetString()).IsEqualTo("ubuntu 24.04");
         await Assert.That(report.GetProperty("updates_pending").GetInt32()).IsEqualTo(12);
@@ -362,7 +362,10 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
 
         public Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<PreflightCheck>>([]);
 
-        public Task<IReadOnlyList<ProviderType>> TypesAsync(string environment, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<ProviderType>>([]);
+        public Task<string> LocationAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) =>
+            Task.FromResult(Locations.OfScope("fake", environment.Region ?? "machine"));
+
+        public Task<IReadOnlyList<ProviderType>> TypesAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<ProviderType>>([]);
     }
 
     /// <summary>What the service logged, a line a record, its level first.</summary>

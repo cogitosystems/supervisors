@@ -1,0 +1,12 @@
+{
+  "description": "How a supervisor derives an environment's location (catalogue-and-preflight.md, ADR-0065): 32 lower-case hexadecimal digits under the context below. A machine's is systemd's app-specific machine id (the value below was printed by systemd-id128 machine-id --app-specific=<context> on a machine whose /etc/machine-id held the machine id); a cloud scope's is HMAC-SHA256 keyed by the context over the scope, both cut to 16 bytes and shaped as a version 4 UUID. The ids are made up for this vector.",
+  "context": "63a1b00a387e49ad8f61bc9fe700976f",
+  "machines": [
+    { "machine_id": "4b1d5c3a2e6f47a8b9c0d1e2f3a4b5c6", "location": "c93af13b7a01449a86dbfab4b3f7b0ec" }
+  ],
+  "scopes": [
+    { "scope": ["azure", "0b1f6471-1bf0-4dda-aec3-cb9272f09590", "harnesses", "westeurope"], "location": "be7daba3620246a09e1bc9910e18d4dd" },
+    { "scope": ["aws", "123456789012", "harnesses", "eu-west-1"], "location": "a2813c37c1a746a99ea041b2f0c28e06" },
+    { "scope": ["aws", "123456789012", "other", "eu-west-1"], "location": "b4d61d628ba34cbcbbc4ef3f11b81f13" }
+  ]
+}

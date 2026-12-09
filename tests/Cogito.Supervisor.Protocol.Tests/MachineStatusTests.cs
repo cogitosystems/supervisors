@@ -52,7 +52,7 @@ public sealed class MachineStatusTests
     }
 
     [Test]
-    [Arguments("default", null)]
+    [Arguments("c93af13b7a01449a86dbfab4b3f7b0ec", null)]
     [Arguments(null, "a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d")]
     public async Task AMachineReportIsValid(string? environment, string? harness)
     {
@@ -70,13 +70,13 @@ public sealed class MachineStatusTests
     }
 
     [Test]
-    [Arguments("""{"environment":"default","harness":"a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d"}""")]
+    [Arguments("""{"location":"c93af13b7a01449a86dbfab4b3f7b0ec","harness":"a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d"}""")]
     [Arguments("""{}""")]
-    [Arguments("""{"environment":null,"harness":null}""")]
+    [Arguments("""{"location":null,"harness":null}""")]
     public async Task AReportNamingBothMachinesOrNeitherIsInvalid(string naming)
     {
         var report = System.Text.Json.Nodes.JsonNode.Parse(Protocol.Sample("machine-report"))!.AsObject();
-        report.Remove("environment");
+        report.Remove("location");
         foreach (var (name, value) in System.Text.Json.Nodes.JsonNode.Parse(naming)!.AsObject().ToList())
         {
             report[name] = value?.DeepClone();
@@ -91,7 +91,7 @@ public sealed class MachineStatusTests
         var status = SchemaProperties("machine-status");
         var report = SchemaProperties("machine-report");
 
-        await Assert.That(report).IsEquivalentTo(["environment", "harness", .. status]);
+        await Assert.That(report).IsEquivalentTo(["location", "harness", .. status]);
     }
 
     private static IReadOnlyList<string> SchemaProperties(string name)

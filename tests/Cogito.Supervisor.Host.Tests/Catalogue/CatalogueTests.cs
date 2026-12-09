@@ -12,15 +12,27 @@ public sealed class CatalogueTests
 
     private static readonly SizeSpecification Eight = new(8, 16384, 160, null, "x64", "Ubuntu 24.04");
 
+    // Feature 0048, F4: a machine-bound supervisor configures no environment: its one is its machine
     [Test]
-    public async Task AMachineBoundSupervisorDeclaresDefaultUnlessItNamesAnother()
+    public async Task AMachineBoundSupervisorDeclaresItsMachineAndConfiguresNothing()
     {
-        var unnamed = CatalogueOptions.Read(Configuration(), machineBound: true);
-        var named = CatalogueOptions.Read(Configuration(("Catalogue:Environment", "pi-2")), machineBound: true);
+        var options = CatalogueOptions.Read(Configuration(), machineBound: true);
 
-        await Assert.That(unnamed.Environments.Select(environment => environment.Key)).IsEquivalentTo(["default"]);
-        await Assert.That(named.Environments.Select(environment => environment.Key)).IsEquivalentTo(["pi-2"]);
-        await Assert.That(named.Environments.Single().Sizes).IsEmpty();
+        var machine = options.Environments.Single();
+        await Assert.That(machine.Region).IsNull();
+        await Assert.That(machine.Sizes).IsEmpty();
+    }
+
+    // Feature 0048, F4: the settings that named environments before protocol 1.9 are refused, naming what replaces them
+    [Test]
+    [Arguments(true, "Catalogue:Environment", "pi-2", "Catalogue:Environment is no longer read")]
+    [Arguments(false, "Catalogue:Environment", "default", "Catalogue:Environment is no longer read")]
+    [Arguments(false, "Catalogue:Environments:0:Key", "westeurope", "Catalogue:Environments:0:Region")]
+    public async Task TheOldSettingsAreRefusedNamingTheirReplacement(bool machineBound, string key, string value, string why)
+    {
+        var refusal = await Assert.That(() => CatalogueOptions.Read(Configuration((key, value)), machineBound)).Throws<CatalogueException>();
+
+        await Assert.That(refusal!.Message).Contains(why);
     }
 
     [Test]
@@ -28,7 +40,7 @@ public sealed class CatalogueTests
     {
         var options = CatalogueOptions.Read(
             Configuration(
-                ("Catalogue:Environments:0:Key", "fsn1"),
+                ("Catalogue:Environments:0:Region", "fsn1"),
                 ("Catalogue:Environments:0:DisplayName", "Falkenstein"),
                 ("Catalogue:Environments:0:Tier", "standard"),
                 ("Catalogue:Environments:0:Sizes:0:Key", "small"),
@@ -37,10 +49,10 @@ public sealed class CatalogueTests
                 ("Catalogue:Environments:0:Sizes:1:Key", "medium"),
                 ("Catalogue:Environments:0:Sizes:1:Type", "cax21"),
                 ("Catalogue:Environments:0:Sizes:1:Default", "true"),
-                ("Catalogue:Environments:1:Key", "nbg1")),
+                ("Catalogue:Environments:1:Region", "nbg1")),
             machineBound: false);
 
-        await Assert.That(options.Environments.Select(environment => environment.Key)).IsEquivalentTo(["fsn1", "nbg1"]);
+        await Assert.That(options.Environments.Select(environment => environment.Region)).IsEquivalentTo(["fsn1", "nbg1"]);
         var fsn1 = options.Environments[0];
         await Assert.That(fsn1.DisplayName).IsEqualTo("Falkenstein");
         await Assert.That(fsn1.Tier).IsEqualTo("standard");
@@ -52,9 +64,10 @@ public sealed class CatalogueTests
     }
 
     [Test]
-    [Arguments("machine-bound with a list", true, "Catalogue:Environments:0:Key", "fsn1", "one environment, its machine")]
-    [Arguments("cloud with none", false, "Catalogue:Environment", "default", "list at least one")]
-    [Arguments("a key that is not a slug", true, "Catalogue:Environment", "Pi 2", "a key is 1 to 63")]
+    [Arguments("machine-bound with a list", true, "Catalogue:Environments:0:Region", "fsn1", "one environment, its machine")]
+    [Arguments("cloud with none", false, "Unrelated", "x", "list at least one")]
+    [Arguments("an environment with no region", false, "Catalogue:Environments:0:DisplayName", "Nowhere", "Catalogue:Environments:0:Region is ''")]
+    [Arguments("a region that is not a slug", false, "Catalogue:Environments:0:Region", "West Europe", "a key is 1 to 63")]
     public async Task AConfigurationThatIsNoCatalogueSaysWhy(string what, bool machineBound, string key, string value, string why)
     {
         var refusal = await Assert.That(() => CatalogueOptions.Read(Configuration((key, value)), machineBound)).Throws<CatalogueException>();
@@ -63,14 +76,14 @@ public sealed class CatalogueTests
     }
 
     [Test]
-    public async Task AKeyRepeatedOrTwoDefaultsAreRefused()
+    public async Task ARegionRepeatedOrTwoDefaultsAreRefused()
     {
         var repeated = await Assert.That(() => CatalogueOptions.Read(
-            Configuration(("Catalogue:Environments:0:Key", "fsn1"), ("Catalogue:Environments:1:Key", "fsn1")),
+            Configuration(("Catalogue:Environments:0:Region", "fsn1"), ("Catalogue:Environments:1:Region", "fsn1")),
             machineBound: false)).Throws<CatalogueException>();
         var defaults = await Assert.That(() => CatalogueOptions.Read(
             Configuration(
-                ("Catalogue:Environments:0:Key", "fsn1"),
+                ("Catalogue:Environments:0:Region", "fsn1"),
                 ("Catalogue:Environments:0:Sizes:0:Key", "small"),
                 ("Catalogue:Environments:0:Sizes:0:Type", "cax11"),
                 ("Catalogue:Environments:0:Sizes:0:Default", "true"),
@@ -96,7 +109,7 @@ public sealed class CatalogueTests
                 [new ConfiguredSize("small", "Small", "standard", "a", false), new ConfiguredSize("large", "Large", null, "z", false)]),
         ]);
 
-        var composed = CatalogueComposer.Compose(configured, Types(("fsn1", [new("a", Two), new("b", Four), new("c", Eight)])));
+        var composed = Compose(configured, Types(("fsn1", [new("a", Two), new("b", Four), new("c", Eight)])));
 
         var fsn1 = composed.Body.Environments.Single();
         await Assert.That(fsn1.DisplayName).IsEqualTo("Falkenstein");
@@ -113,7 +126,7 @@ public sealed class CatalogueTests
     {
         var configured = new CatalogueOptions([new ConfiguredEnvironment("fsn1", null, null, [])]);
 
-        var composed = CatalogueComposer.Compose(configured, Types(("fsn1", [new("Standard_B4", Four), new("Standard_B2", Two)])));
+        var composed = Compose(configured, Types(("fsn1", [new("Standard_B4", Four), new("Standard_B2", Two)])));
 
         var sizes = composed.Body.Environments.Single().Sizes;
         await Assert.That(sizes.Select(size => (size.Key, size.DisplayName))).IsEquivalentTo(new (string Key, string? DisplayName)[] { ("standard-b4", "Standard_B4"), ("standard-b2", "Standard_B2") });
@@ -128,8 +141,8 @@ public sealed class CatalogueTests
         var first = new CatalogueOptions([new ConfiguredEnvironment("fsn1", null, null, [new("large", null, null, "c", false), new("small", null, null, "a", false)])]);
         var types = Types(("fsn1", [new("a", Two), new("c", Eight)]));
 
-        await Assert.That(CatalogueComposer.Compose(marked, types).Body.Environments[0].Sizes.Single(size => size.Default).Key).IsEqualTo("small");
-        await Assert.That(CatalogueComposer.Compose(first, types).Body.Environments[0].Sizes.Single(size => size.Default).Key).IsEqualTo("large");
+        await Assert.That(Compose(marked, types).Body.Environments[0].Sizes.Single(size => size.Default).Key).IsEqualTo("small");
+        await Assert.That(Compose(first, types).Body.Environments[0].Sizes.Single(size => size.Default).Key).IsEqualTo("large");
     }
 
     // Feature 0018 (ADR-0027): the type a provider deploys for an assignment's environment and size.
@@ -139,8 +152,8 @@ public sealed class CatalogueTests
         var configured = new CatalogueOptions([new ConfiguredEnvironment("fsn1", null, null, [new("small", null, null, "cx22", false), new("large", null, null, "cx52", true)])]);
         ProviderType[] types = [new("cx22", Two), new("cx52", Eight)];
 
-        await Assert.That(CatalogueComposer.TypeOf(configured, "fsn1", "small", types)).IsEqualTo("cx22");
-        await Assert.That(CatalogueComposer.TypeOf(configured, "fsn1", null, types)).IsEqualTo("cx52");
+        await Assert.That(TypeOf(configured, "fsn1", "small", types)).IsEqualTo("cx22");
+        await Assert.That(TypeOf(configured, "fsn1", null, types)).IsEqualTo("cx52");
     }
 
     [Test]
@@ -149,9 +162,9 @@ public sealed class CatalogueTests
         var configured = new CatalogueOptions([new ConfiguredEnvironment("fsn1", null, null, [new("small", null, null, "cx22", true)])]);
         ProviderType[] types = [new("cx22", Two)];
 
-        await Assert.That(CatalogueComposer.TypeOf(configured, "fsn1", "huge", types)).IsNull();
-        await Assert.That(CatalogueComposer.TypeOf(configured, "hel1", "small", types)).IsNull();
-        await Assert.That(CatalogueComposer.TypeOf(configured, "hel1", null, types)).IsNull();
+        await Assert.That(TypeOf(configured, "fsn1", "huge", types)).IsNull();
+        await Assert.That(TypeOf(configured, "hel1", "small", types)).IsNull();
+        await Assert.That(TypeOf(configured, "hel1", null, types)).IsNull();
     }
 
     [Test]
@@ -160,12 +173,23 @@ public sealed class CatalogueTests
         var configured = new CatalogueOptions([new ConfiguredEnvironment("nbg1", null, null, [])]);
         ProviderType[] types = [new("cx52", Eight), new("cx22", Two)];
 
-        await Assert.That(CatalogueComposer.TypeOf(configured, "nbg1", null, types)).IsEqualTo("cx22");
-        await Assert.That(CatalogueComposer.TypeOf(configured, "nbg1", "cx52", types)).IsEqualTo("cx52");
+        await Assert.That(TypeOf(configured, "nbg1", null, types)).IsEqualTo("cx22");
+        await Assert.That(TypeOf(configured, "nbg1", "cx52", types)).IsEqualTo("cx52");
     }
 
     private static IConfiguration Configuration(params (string Key, string Value)[] values) =>
         new ConfigurationBuilder().AddInMemoryCollection(values.Select(value => KeyValuePair.Create(value.Key, (string?)value.Value))).Build();
+
+    // the catalogue of the environments configured, each at a location of its region, with the types given by region
+    private static ComposedCatalogue Compose(CatalogueOptions configured, Dictionary<string, IReadOnlyList<ProviderType>> types) =>
+        CatalogueComposer.Compose([.. configured.Environments.Select(environment =>
+            new DeclaredEnvironment(environment, Locations.OfScope("test", environment.Region!), types.GetValueOrDefault(environment.Region!) ?? []))]);
+
+    // the type of a size in the environment of a region, none where none is configured, as the supervisor finds it
+    private static string? TypeOf(CatalogueOptions configured, string region, string? size, ProviderType[] types) =>
+        configured.Environments.FirstOrDefault(environment => environment.Region == region) is { } declared
+            ? CatalogueComposer.TypeOf(declared, size, types)
+            : null;
 
     private static Dictionary<string, IReadOnlyList<ProviderType>> Types(params (string Environment, ProviderType[] Types)[] environments) =>
         environments.ToDictionary(environment => environment.Environment, environment => (IReadOnlyList<ProviderType>)environment.Types);

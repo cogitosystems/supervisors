@@ -44,7 +44,7 @@ public sealed class MachineClientTests : IDisposable
         await Assert.That(outcome).IsEqualTo(MachineReportOutcome.Taken);
         await Assert.That(this.platform.Paths).Contains($"/supervisors/{NodeId}/machines/report");
         var sent = this.platform.MachineReports.Single();
-        await Assert.That(sent.GetProperty("environment").GetString()).IsEqualTo("default");
+        await Assert.That(sent.GetProperty("location").GetString()).IsEqualTo("default");
         await Assert.That(sent.GetProperty("updates_pending").GetInt32()).IsEqualTo(12);
     }
 
@@ -78,7 +78,7 @@ public sealed class MachineClientTests : IDisposable
     [Test]
     public async Task TheReportIsSnakeCaseNamingOneMachine()
     {
-        var json = JsonSerializer.Serialize(Report with { Environment = null, Harness = "0f8e7d6c5b4a49388271605f4e3d2c1b", SecurityUpdatesPending = null }, ConnectionJsonContext.Default.MachineReport);
+        var json = JsonSerializer.Serialize(Report with { Location = null, Harness = "0f8e7d6c5b4a49388271605f4e3d2c1b", SecurityUpdatesPending = null }, ConnectionJsonContext.Default.MachineReport);
 
         using var document = JsonDocument.Parse(json);
         await Assert.That(document.RootElement.EnumerateObject().Select(property => property.Name)).IsEquivalentTo(
@@ -96,7 +96,7 @@ public sealed class MachineClientTests : IDisposable
         var work = await this.client.GetWorkAsync(NodeId, CancellationToken.None);
 
         await Assert.That(work!.Assignments).IsEmpty();
-        var configure = work.Machines!.Single(machine => machine.Environment == "default");
+        var configure = work.Machines!.Single(machine => machine.Location == "default");
         await Assert.That(configure.Harness).IsNull();
         await Assert.That(configure.Epoch).IsEqualTo(2);
         await Assert.That(configure.Action).IsEqualTo(MachineAssignment.Configure);
@@ -117,7 +117,7 @@ public sealed class MachineClientTests : IDisposable
         await Assert.That(outcome).IsEqualTo(ReportOutcome.Taken);
         await Assert.That(this.platform.Paths).Contains($"/supervisors/{NodeId}/machines/work/report");
         var sent = this.platform.MachineWorkReports.Single();
-        await Assert.That(sent.EnumerateObject().Select(property => property.Name)).IsEquivalentTo(["environment", "epoch", "phase", "outcome"]);
+        await Assert.That(sent.EnumerateObject().Select(property => property.Name)).IsEquivalentTo(["location", "epoch", "phase", "outcome"]);
         await Assert.That(this.platform.MachineAssignments).IsEmpty();
     }
 
