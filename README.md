@@ -6,9 +6,8 @@ machine's own harnesses under systemd, `azure`, which runs each harness on a VM 
 runs each harness on an EC2 instance of its own in AWS, and `gcp`, which runs each harness on a Compute Engine VM of
 its own in Google Cloud. How the
 supervisor runs, installs and is configured is in [src/Cogito.Supervisor.Local/README.md](src/Cogito.Supervisor.Local/README.md);
-how an `azure` supervisor is stood up in Azure, in [deploy/azure/](deploy/azure/README.md), and an `aws` one in AWS, in
-[deploy/aws/](deploy/aws/README.md)., and a `gcp` one in Google Cloud, in
-[deploy/gcp/](deploy/gcp/README.md) What a supervisor and the
+how an `azure` supervisor is stood up in Azure, in [deploy/azure/](deploy/azure/README.md), an `aws` one in AWS, in
+[deploy/aws/](deploy/aws/README.md), and a `gcp` one in Google Cloud, in [deploy/gcp/](deploy/gcp/README.md). What a supervisor and the
 platform say to each other, and what it expects of the Setup it drives, is the [protocol](protocol/README.md), version
 1.3.
 
