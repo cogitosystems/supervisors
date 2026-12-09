@@ -67,7 +67,7 @@ with a Setup: the bundle's, given `--bundle`, or one that answers for the gatewa
   - it refuses (`2`) to run unless it is root, and its own file, the resident and every folder above them are root's and
     writable by no one else.
   - Setup's output and exit code are its own; its own lines start `cogito-launcher:`, and never `sudo:`.
-- **`azure`'s and `aws`'s launcher**: `/usr/local/sbin/cogito-gateway-setup`, owned by root, `0755`. It is a Setup,
+- **`azure`'s, `aws`'s and `gcp`'s launcher**: `/usr/local/sbin/cogito-gateway-setup`, owned by root, `0755`. It is a Setup,
   placed on the VM from the first bundle it is given, and Setup keeps it current as versions are installed, never
   replacing it with an older version's. It runs the target with the Setup of the version installed for the harness
   named, or of the bundle given.

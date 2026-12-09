@@ -2,11 +2,12 @@
 
 Supervisors for the Cogito² platform, used to manage harness deployments. A supervisor enrols with the platform, holds
 its signed event stream, and carries out each harness's work through its **provider**: `local`, which runs the
-machine's own harnesses under systemd, `azure`, which runs each harness on a VM of its own in Azure, and `aws`, which
-runs each harness on an EC2 instance of its own in AWS. How the
+machine's own harnesses under systemd, `azure`, which runs each harness on a VM of its own in Azure, `aws`, which
+runs each harness on an EC2 instance of its own in AWS, and `gcp`, which runs each harness on a Compute Engine VM of
+its own in Google Cloud. How the
 supervisor runs, installs and is configured is in [src/Cogito.Supervisor.Local/README.md](src/Cogito.Supervisor.Local/README.md);
-how an `azure` supervisor is stood up in Azure, in [deploy/azure/](deploy/azure/README.md), and an `aws` one in AWS, in
-[deploy/aws/](deploy/aws/README.md). What a supervisor and the
+how an `azure` supervisor is stood up in Azure, in [deploy/azure/](deploy/azure/README.md), an `aws` one in AWS, in
+[deploy/aws/](deploy/aws/README.md), and a `gcp` one in Google Cloud, in [deploy/gcp/](deploy/gcp/README.md). What a supervisor and the
 platform say to each other, and what it expects of the Setup it drives, is the [protocol](protocol/README.md), version
 1.3.
 
@@ -65,14 +66,17 @@ otherwise, as a fork's or a local build's is. The label is for people: it grants
 | `src/Cogito.Supervisor.Azure` | `azure`'s variant, a container variant: its image is `ghcr.io/cogitosystems/supervisor-azure` |
 | `src/Cogito.Supervisor.Providers.Aws` | the provider `aws`: an EC2 instance per harness, scoped by its group's tag, driven by Setup through SSM Run Command |
 | `src/Cogito.Supervisor.Aws` | `aws`'s variant, a container variant: its image is `ghcr.io/cogitosystems/supervisor-aws` |
+| `src/Cogito.Supervisor.Providers.Gcp` | the provider `gcp`: a Compute Engine VM per harness in the group's project, private behind Cloud NAT, driven by Setup over SSH through OS Login |
+| `src/Cogito.Supervisor.Gcp` | `gcp`'s variant, a container variant: its image is `ghcr.io/cogitosystems/supervisor-gcp` |
 | `src/Cogito.Supervisor.Connection`, `src/Cogito.Supervisor.Sealing` | connecting to the platform, and sealing what it sends |
-| `src/Cogito.Supervisor.Secrets`, `src/Cogito.Supervisor.Secrets.Azure`, `src/Cogito.Supervisor.Secrets.Aws` | the secret store (a file, a Key Vault or Secrets Manager: `Store`) and its key sources |
+| `src/Cogito.Supervisor.Secrets`, `src/Cogito.Supervisor.Secrets.Azure`, `src/Cogito.Supervisor.Secrets.Aws`, `src/Cogito.Supervisor.Secrets.Gcp` | the secret store (a file, a Key Vault, Secrets Manager or Secret Manager: `Store`) and its key sources |
 | `src/Cogito.Supervisor.Bundles` | checking a harness bundle's signature and checksums, as Setup does |
 | `protocol/` | the supervisor protocol: its pages, JSON Schemas, samples and test vectors |
 | `install/` | the installer, `install.sh`, which the build writes the bundle keys and the download host into |
 | `deploy/container/` | a worked example of a container variant's supervisor, run unattended with Docker Compose |
 | `deploy/azure/` | a template that stands an `azure` supervisor up in Azure Container Apps, its store in a Key Vault of its own |
 | `deploy/aws/` | a CloudFormation template that stands an `aws` supervisor up on ECS Fargate, its store in Secrets Manager |
+| `deploy/gcp/` | a Terraform template, run by Infrastructure Manager, that stands a `gcp` supervisor up as a Cloud Run worker pool in its VPC, its store in Secret Manager |
 | `tests/` | their unit tests; `Cogito.Supervisor.Protocol.Tests` checks the client against `protocol/`; `Cogito.Supervisor.EndToEnd` runs the supervisor end to end against a stand-in platform (below); `Cogito.Supervisor.Install.Tests` runs the installer in a container against a stand-in download host; `Cogito.Supervisor.Image.Tests` runs the test variant's image against the stand-in platform |
 | `build/` | the build program, and `container/Dockerfile`, every container variant's image |
 
@@ -90,9 +94,9 @@ comes from nuget.org, so restore needs no token. Then:
 |---|---|
 | `build` | builds every project in Release, writing `artifacts/variants/`: the variants the projects under `src/` declare (`SupervisorVariant`, ADR-0024) |
 | `test` | runs every test project; the reports go to `artifacts/test-results`. On Linux this includes the end-to-end suite, which downloads the published echo harness once into `artifacts/echo/`, and the image tests, for which it first builds the test variant's image |
-| `archive` | writes `artifacts/archives/supervisor-<variant>-<version>-<rid>.tar.gz` for each variant declared (`aws`, `azure`, `local`) on `linux-x64` and `linux-arm64`, logging each one's SHA-256, and fails a variant whose packages hold another cloud's SDK (`local` none, `azure` no AWS, `aws` no Azure) |
+| `archive` | writes `artifacts/archives/supervisor-<variant>-<version>-<rid>.tar.gz` for each variant declared (`aws`, `azure`, `gcp`, `local`) on `linux-x64` and `linux-arm64`, logging each one's SHA-256, and fails a variant whose packages hold another cloud's SDK (`local` none, each cloud's variant no other cloud's) |
 | `inputs` | gathers what a tag publishes into `artifacts/inputs/`: the archives (each with an `inputs.json` naming its variant, version, runtime identifier and commit), `install-<version>.sh` with the bundle keys and `https://downloads.cogito2.ai` written in, `supervisor.pem` holding those keys (the releases repository signs only with one of them), and `SHA256SUMS` over them |
-| `smoke` | on Linux, runs each variant's archive for this machine with no key source, and expects it to refuse, saying why, with exit code 2, or 1 when its provider refuses its options (`azure` and `aws`, given none) |
+| `smoke` | on Linux, runs each variant's archive for this machine with no key source, and expects it to refuse, saying why, with exit code 2, or 1 when its provider refuses its options (`azure`, `aws` and `gcp`, given none) |
 | `image` | builds a container variant's image for this machine's architecture and loads it as `supervisor-<variant>:<version>`, reporting its size: `--variant <project>`, the project folder of a container variant (`<SupervisorContainer>true</SupervisorContainer>`) or of the test variant, `tests/Cogito.Supervisor.EndToEnd.Variant` |
 | `images-push` | builds each container variant's image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/<owner>/supervisor-<variant>:<version>`, or with `--variant <project>` (repeatable) only those; with none declared, as today, it pushes nothing and says so |
 | `standalone` | fails if a project references or imports anything outside the repository, or restores a package from a source other than nuget.org |
@@ -146,9 +150,9 @@ executable under `src/` named `cogito-supervisor` that declares nothing fails th
 declaration (`SV0002` to `SV0005`).
 
 A variant carries a cloud's packages only if its project declares that cloud (ADR-0060):
-`<SupervisorClouds>azure</SupervisorClouds>`, a `;`-separated list of the clouds the build knows, `azure` (`Azure.*`)
-and `aws` (`AWSSDK.*`). A variant that opens `keyvault` through `Cogito.Supervisor.Secrets.Azure`, for example,
-declares `azure`. Its name counts for nothing: `azure` and `aws` declare theirs, and `local` none. Publishing a variant
+`<SupervisorClouds>azure</SupervisorClouds>`, a `;`-separated list of the clouds the build knows, `azure` (`Azure.*`),
+`aws` (`AWSSDK.*`) and `gcp` (`Google.Cloud.*`). A variant that opens `keyvault` through `Cogito.Supervisor.Secrets.Azure`, for example,
+declares `azure`. Its name counts for nothing: `azure`, `aws` and `gcp` declare theirs, and `local` none. Publishing a variant
 that carries a cloud it doesn't declare fails, naming the packages and the line to add. A cloud the build doesn't know
 is refused, and a malformed entry, or the property on a project that isn't a variant, fails the build (`SV0005`).
 

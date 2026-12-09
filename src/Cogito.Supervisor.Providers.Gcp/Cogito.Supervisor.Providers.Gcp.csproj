@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>The provider gcp (feature 0051): a Compute Engine VM per harness in the group's project, private behind Cloud NAT, bootstrapped by cloud-init and driven by Setup over SSH as the supervisor's service account through OS Login (ADR-0068 to ADR-0072).</Description>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cogito.Supervisor.Providers.Gcp</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Google.Cloud.Compute.V1" />
+    <PackageReference Include="Google.Cloud.OsLogin.V1" />
+    <PackageReference Include="Google.Cloud.ResourceManager.V3" />
+    <PackageReference Include="Google.Cloud.SecretManager.V1" />
+    <PackageReference Include="SSH.NET" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Cogito.Supervisor.Providers/Cogito.Supervisor.Providers.csproj" />
+    <ProjectReference Include="../Cogito.Supervisor.Secrets.Gcp/Cogito.Supervisor.Secrets.Gcp.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Cogito.Supervisor.Providers.Setup" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cogito.Supervisor.Providers.Gcp.Tests" />
+  </ItemGroup>
+
+</Project>

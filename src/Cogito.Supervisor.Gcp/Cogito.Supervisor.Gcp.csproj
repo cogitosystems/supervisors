@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cogito.Supervisor.Gcp</RootNamespace>
+    <!-- The variant this executable is (ADR-0024), and a container variant: its archives are
+         supervisor-gcp-<version>-<rid>.tar.gz, and its image ghcr.io/cogitosystems/supervisor-gcp (ADR-0021). -->
+    <SupervisorVariant>gcp</SupervisorVariant>
+    <SupervisorContainer>true</SupervisorContainer>
+    <!-- The cloud whose packages it carries, and the only one (ADR-0060): the build refuses any other's. -->
+    <SupervisorClouds>gcp</SupervisorClouds>
+    <!-- Every variant's binary is cogito-supervisor (#3, D4): the variant is told apart by its archive. -->
+    <AssemblyName>cogito-supervisor</AssemblyName>
+    <UserSecretsId>cogito-supervisor-host</UserSecretsId>
+    <!-- Nothing the supervisor does depends on a culture, so it needs no ICU: the image is chiseled, without libicu. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!-- One self-contained file beside its settings, the one its image runs (ADR-0022). It is published for a runtime
+       identifier; an ordinary build names none. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Cogito.Supervisor.Host/Cogito.Supervisor.Host.csproj" />
+    <ProjectReference Include="../Cogito.Supervisor.Providers.Gcp/Cogito.Supervisor.Providers.Gcp.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
