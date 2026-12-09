@@ -1,6 +1,6 @@
 # A gcp supervisor in Google Cloud (feature 0051 R20; ADR-0069 to ADR-0071): its service account and roles on the
-# group's project, the VPC cogito and its one SSH rule, its own region's router and NAT, its settings and connection key
-# in Secret Manager, and one Cloud Run worker pool running the gcp image. Deployed by Infrastructure Manager (README.md);
+# group's project, the VPC cogito and its one SSH rule, its own region's router and NAT, its settings in Secret
+# Manager, and one Cloud Run worker pool running the gcp image. Deployed by Infrastructure Manager (README.md);
 # plain Terraform runs it too.
 
 terraform {
@@ -128,7 +128,7 @@ resource "google_artifact_registry_repository" "ghcr" {
   depends_on = [google_project_service.apis]
 }
 
-# ADR-0071: its settings, mounted as /settings/appsettings.json; and the connection key, which enrols it once.
+# ADR-0071: its settings, mounted as /settings/appsettings.json.
 resource "google_secret_manager_secret" "settings" {
   secret_id = "${local.name}-settings"
   labels    = { cogito-supervisor = "settings" }
@@ -143,22 +143,6 @@ resource "google_secret_manager_secret" "settings" {
 resource "google_secret_manager_secret_version" "settings" {
   secret      = google_secret_manager_secret.settings.id
   secret_data = file("${path.module}/${var.settings_file}")
-}
-
-resource "google_secret_manager_secret" "connection_key" {
-  secret_id = "${local.name}-connection-key"
-  labels    = { cogito-supervisor = "connection-key" }
-
-  replication {
-    auto {}
-  }
-
-  depends_on = [google_project_service.apis]
-}
-
-resource "google_secret_manager_secret_version" "connection_key" {
-  secret      = google_secret_manager_secret.connection_key.id
-  secret_data = var.connection_key
 }
 
 # ADR-0071: one instance, always, in the VPC with the tag the SSH rule admits; its log is Cloud Logging's.
@@ -219,14 +203,10 @@ resource "google_cloud_run_v2_worker_pool" "supervisor" {
         value = var.supervisor_name != "" ? var.supervisor_name : var.store_name
       }
 
+      # Not a secret: a connection key enrols once, and is spent once the supervisor has connected (ADR-0023).
       env {
-        name = "Connection__InitialKey"
-        value_source {
-          secret_key_ref {
-            secret  = google_secret_manager_secret.connection_key.secret_id
-            version = "latest"
-          }
-        }
+        name  = "Connection__InitialKey"
+        value = var.connection_key
       }
 
       volume_mounts {
@@ -250,7 +230,6 @@ resource "google_cloud_run_v2_worker_pool" "supervisor" {
   depends_on = [
     google_project_iam_member.supervisor,
     google_secret_manager_secret_version.settings,
-    google_secret_manager_secret_version.connection_key,
     google_compute_router_nat.cogito,
     google_compute_firewall.ssh,
   ]

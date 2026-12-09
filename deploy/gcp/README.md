@@ -12,7 +12,7 @@ account reaches Google Cloud and the VPC ([the container README](../container/RE
 
 | File | What |
 |---|---|
-| [`main.tf`](main.tf) | The APIs, the service account and its roles, the VPC and its SSH rule, this region's router and NAT, the remote repository of ghcr.io, the settings and connection key secrets, and the worker pool. |
+| [`main.tf`](main.tf) | The APIs, the service account and its roles, the VPC and its SSH rule, this region's router and NAT, the remote repository of ghcr.io, the settings secret, and the worker pool. |
 | [`variables.tf`](variables.tf) | What you give it. |
 | [`appsettings.json`](appsettings.json) | The supervisor's environments and their sizes, put in a secret and mounted as `/settings/appsettings.json`. An example: edit it. |
 
@@ -30,10 +30,12 @@ In the group's project:
   else is admitted, and no VM has an external address (ADR-0070);
 - this region's **router and NAT**, `cogito-<region>`, through which the supervisor and the region's VMs reach out;
 - a **remote repository**, `ghcr`, of `ghcr.io`: Cloud Run pulls only from Artifact Registry and Docker Hub;
-- two **secrets**: `cogito-supervisor-settings` (`appsettings.json`) and `cogito-supervisor-connection-key`;
+- a **secret**, `cogito-supervisor-settings` (`appsettings.json`);
 - a **Cloud Run worker pool**, `cogito-supervisor`, of exactly one instance (1 vCPU, 512 MiB), with Direct VPC egress
   into this region's `cogito` subnet, tagged `cogito-supervisor`, with `Gcp:Project`, `Store=secretmanager`,
-  `StoreUri`, `StoreName`, its name and the connection key (`Connection__InitialKey`, from its secret) set.
+  `StoreUri`, `StoreName`, its name and the connection key (`Connection__InitialKey`) set. The connection key is a
+  plain environment variable, which anyone who may read the worker pool can see: it enrols the supervisor once, and is
+  spent once it has connected (ADR-0023).
 
 The supervisor makes everything else itself, as it deploys harnesses: in each other region of its settings, the router
 and NAT `cogito-<region>` (kept); per harness a VM `harness-<id>` with its disk, labelled `cogito-harness=<id>`,
@@ -46,7 +48,7 @@ trying the region's zones that offer its type in turn when one has no capacity; 
 (ADR-0072).
 
 What it costs, roughly: the worker pool (about $25 a month at 1 vCPU), each region's NAT (about $1 a month per VM and
-$0.045 a GB), and Secret Manager ($0.06 a month a secret version: six for the supervisor, one per harness that keeps its
+$0.045 a GB), and Secret Manager ($0.06 a month a secret version: five for the supervisor, one per harness that keeps its
 key there). Each harness is its VM and a 64 GiB balanced disk; while it is disabled, only the disk.
 
 ## Before

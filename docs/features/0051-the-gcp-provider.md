@@ -778,7 +778,7 @@ Where the template departs from R20:
 - **`Gcp:Project` and the store are the worker pool's environment**, set from the template's variables. So
   `appsettings.json` holds only the catalogue, and can't name another project than the one deployed to.
 - **The worker pool has 1 vCPU, not 0.5**: whether a worker pool takes less than one is for Procedure G to find.
-- **The connection key is a secret** (`cogito-supervisor-connection-key`), read as `Connection__InitialKey`, as R20
-  says. `aws` and `azure` moved theirs to a plain environment variable (feature 0010, session 3); the owner may want the
-  same here.
+- **The connection key is the worker pool's plain environment variable** `Connection__InitialKey`, not a secret
+  (owner, 2026-12-09), as on `aws` and `azure` (feature 0010, session 3): it enrols once and is spent once the
+  supervisor has connected (ADR-0023).
 - **`store_name` can't be `cogito` or `cogito-supervisor`**, whose entries the template's own secrets would be.
