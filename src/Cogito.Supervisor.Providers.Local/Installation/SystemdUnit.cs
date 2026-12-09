@@ -54,7 +54,7 @@ internal static partial class SystemdUnit
     /// connects once it is back.
     /// </para>
     /// </summary>
-    public static string Render(string name, string binaryPath, string dataDirectory, string user, StoreKeySource source, string? protection)
+    public static string Render(string name, string binaryPath, string dataDirectory, string user, StoreKeySource source, string? protection, string? supervisorName = null)
     {
         var (start, credential, prevented) = source switch
         {
@@ -77,7 +77,7 @@ internal static partial class SystemdUnit
 
             [Service]
             User={user}
-            ExecStart={binaryPath} --data {dataDirectory} {start}
+            ExecStart={binaryPath} --data {dataDirectory} {start}{(supervisorName is null ? string.Empty : $" --name {Quoted(supervisorName)}")}
             {credential}Restart=on-failure
             RestartSec=10
             RestartPreventExitStatus={prevented}
@@ -90,6 +90,13 @@ internal static partial class SystemdUnit
 
             """.ReplaceLineEndings("\n");
     }
+
+    /// <summary>
+    /// One argument of <c>ExecStart</c>, double-quoted as systemd reads it: <c>\</c> and <c>"</c> escaped, and the
+    /// specifier and variable signs <c>%</c> and <c>$</c> doubled, so that a name is passed as it was given (ADR-0067).
+    /// </summary>
+    public static string Quoted(string value) =>
+        $"\"{value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("%", "%%").Replace("$", "$$")}\"";
 
     /// <summary>The data folder a unit was written for, or <see langword="null"/> when it names none.</summary>
     public static string? DataDirectory(string unit)

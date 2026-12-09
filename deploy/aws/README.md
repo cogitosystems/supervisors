@@ -110,7 +110,9 @@ aws cloudformation deploy --stack-name eu-1 --template-file deploy/aws/superviso
 ```
 
 The stack's name is the supervisor's: its resources', and what its secrets begin with (`StoreName`, unless you give
-one). It is then a store name too: 1 to 24 lower-case letters, digits and single hyphens, and not `harness`. Within a
+one). It is then a store name too: 1 to 24 lower-case letters, digits and single hyphens, and not `harness`. It is
+also what the web app calls the supervisor, unless `SupervisorName` gives another (up to 64 characters, sent once when
+it enrols, ADR-0067; rename it in the web app afterwards). Within a
 few minutes the web app shows the supervisor present, and its catalogue the regions and sizes the settings list.
 
 **Another supervisor of the group**, in this account (of this region or another), gives `MakesHarnessRole=false`: the

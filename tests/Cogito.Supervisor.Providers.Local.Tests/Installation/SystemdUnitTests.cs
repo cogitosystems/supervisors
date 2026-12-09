@@ -90,6 +90,24 @@ public sealed class SystemdUnitTests
         await Assert.That(SystemdUnit.DataDirectory(unit)).IsEqualTo("/var/lib/cogito/supervisor");
     }
 
+    // Feature 0048, F7: the supervisor's name is carried into the unit's command line, quoted as systemd reads it
+    [Test]
+    public async Task TheSupervisorsNameIsOnItsCommandLine()
+    {
+        var unit = SystemdUnit.Render("edge-2", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/edge-2", "cogito-edge-2", StoreKeySource.Cogito2, null, "Edge \"2\" 100% $HOME");
+
+        await Assert.That(unit).Contains(
+            "ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/edge-2 --key-source cogito2 --name \"Edge \\\"2\\\" 100%% $$HOME\"\n");
+    }
+
+    [Test]
+    public async Task WithoutANameTheUnitCarriesNone()
+    {
+        var unit = SystemdUnit.Render("supervisor", "/opt/cogito/supervisor/cogito-supervisor", "/var/lib/cogito/supervisor", "cogito-supervisor", StoreKeySource.Cogito2, null);
+
+        await Assert.That(unit).DoesNotContain("--name");
+    }
+
     [Test]
     public async Task TheSudoersRuleNamesTheLauncherAlone()
     {

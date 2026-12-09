@@ -55,7 +55,7 @@ public sealed partial class ConnectionClient
     {
         var host = this.connector.Host;
         var request = this.connector.Provider is { } provider
-            ? new EnrollRequest(token, publicKeySpki, provider, this.connector.MachineBound, host.Build, host.KeySource, host.KeyProtection, this.connector.HoldsKeys ? true : null)
+            ? new EnrollRequest(token, publicKeySpki, provider, this.connector.MachineBound, host.Build, host.KeySource, host.KeyProtection, this.connector.HoldsKeys ? true : null, this.connector.Name)
             : new EnrollRequest(token, publicKeySpki);
         using var response = await this.http.PostAsJsonAsync(
             $"{this.segment}/{nodeId}/enroll", request, ConnectionJsonContext.Default.EnrollRequest, cancellationToken);

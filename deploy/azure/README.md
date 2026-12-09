@@ -117,7 +117,9 @@ az deployment group create -g supervisor -f deploy/azure/main.bicep \
   -p name=eu-1 harnessGroup=harnesses version=<version> connectionKey=<connection key>
 ```
 
-`name` is the supervisor's: its resources', and what its secrets in the vault begin with. The deployment's outputs are
+`name` is the supervisor's: its resources', and what its secrets in the vault begin with. It is also what the
+web app calls the supervisor, unless `supervisorName` gives another (up to 64 characters, sent once when it enrols,
+ADR-0067). The deployment's outputs are
 the vault's address (`vault`) and resource id (`vaultId`).
 
 **Another supervisor of the organization** (of this environment, or another) shares the vault: deploy it with its own

@@ -5,22 +5,24 @@ namespace Cogito.Supervisor.Providers.Local.Installation;
 /// <summary>What <c>install</c> was asked for.</summary>
 /// <param name="DataDirectory">The supervisor's data folder, <c>--data</c>.</param>
 /// <param name="ConnectionKey">The connection key, <c>--key</c>, or <see langword="null"/> to be asked for it.</param>
-/// <param name="Name">The installation's name, <c>--name</c>.</param>
+/// <param name="Unit">The installation's name, <c>--unit</c>: its service, user and credentials.</param>
 /// <param name="StoreKeyFromStandardInput">Whether the person supplies the store key on standard input, <c>--store-key -</c>.</param>
 /// <param name="KeySource">
 /// The store key's source, <c>--key-source</c>: <see cref="StoreKeySource.Systemd"/> or <see cref="StoreKeySource.Cogito2"/>,
 /// or <see langword="null"/> when none is named, which is <see cref="StoreKeySource.Cogito2"/> on every machine (Feature
 /// 0030, ADR-0045).
 /// </param>
+/// <param name="SupervisorName">What the supervisor is called at enrolment, <c>--name</c>, or <see langword="null"/> for the host name (ADR-0067).</param>
 internal sealed record InstallOptions(
     string? DataDirectory,
     string? ConnectionKey,
-    string Name,
+    string Unit,
     bool StoreKeyFromStandardInput,
-    StoreKeySource? KeySource = null);
+    StoreKeySource? KeySource = null,
+    string? SupervisorName = null);
 
 /// <summary>What <c>uninstall</c> was asked for.</summary>
-internal sealed record UninstallOptions(string Name, bool DeleteData);
+internal sealed record UninstallOptions(string Unit, bool DeleteData);
 
 /// <summary>
 /// The verbs <c>install</c> and <c>uninstall</c>, which <c>supervisor.sh</c> fronts (ADR-0264): they are read off the
@@ -35,8 +37,8 @@ public static class InstallCommand
     private const string Usage =
         """
         Usage:
-          sudo ./supervisor.sh install --data <folder> --key <connection key> [--name <name>] [--key-source systemd|cogito2] [--store-key -]
-          sudo ./supervisor.sh uninstall [--name <name>] [--delete-data]
+          sudo ./supervisor.sh install --data <folder> --key <connection key> [--name <name>] [--unit <unit>] [--key-source systemd|cogito2] [--store-key -]
+          sudo ./supervisor.sh uninstall [--unit <unit>] [--delete-data]
         """;
 
     public static bool Handles(string[] args) => args.Length > 0 && args[0] is Install or Uninstall;
@@ -63,8 +65,8 @@ public static class InstallCommand
 
     internal static InstallOptions ParseInstall(ReadOnlySpan<string> args)
     {
-        string? data = null, key = null;
-        var name = SystemdUnit.DefaultName;
+        string? data = null, key = null, supervisorName = null;
+        var unit = SystemdUnit.DefaultName;
         var storeKey = false;
         StoreKeySource? keySource = null;
 
@@ -79,7 +81,16 @@ public static class InstallCommand
                     key = Value(args, ref i);
                     break;
                 case "--name":
-                    name = Value(args, ref i);
+                    // What the supervisor is called at enrolment (ADR-0067), carried into the unit's command line.
+                    supervisorName = Value(args, ref i);
+                    if (!IsSupervisorName(supervisorName))
+                    {
+                        throw new FormatException($"--name is 1 to {Connection.Connector.MaxNameLength} characters, none of them a control character.");
+                    }
+
+                    break;
+                case "--unit":
+                    unit = Value(args, ref i);
                     break;
                 case "--store-key":
                     // Only ever read from standard input: a key given here would sit in the shell's history and the process list.
@@ -104,21 +115,24 @@ public static class InstallCommand
             }
         }
 
-        return new InstallOptions(data, key, name, storeKey, keySource);
+        return new InstallOptions(data, key, unit, storeKey, keySource, supervisorName);
     }
 
     internal static UninstallOptions ParseUninstall(ReadOnlySpan<string> args)
     {
-        var name = SystemdUnit.DefaultName;
+        var unit = SystemdUnit.DefaultName;
         var deleteData = false;
 
         for (var i = 0; i < args.Length; i++)
         {
             switch (args[i])
             {
-                case "--name":
-                    name = Value(args, ref i);
+                case "--unit":
+                    unit = Value(args, ref i);
                     break;
+                case "--name":
+                    // --name named the unit until ADR-0067: say what does now, rather than uninstall another one
+                    throw new FormatException("uninstall names the installation with --unit, not --name.");
                 case "--delete-data":
                     deleteData = true;
                     break;
@@ -127,8 +141,12 @@ public static class InstallCommand
             }
         }
 
-        return new UninstallOptions(name, deleteData);
+        return new UninstallOptions(unit, deleteData);
     }
+
+    // A supervisor's name (ADR-0067): 1 to 64 characters, none a control character, so that it fits one line of a unit.
+    private static bool IsSupervisorName(string name) =>
+        name.Trim().Length is > 0 and <= Connection.Connector.MaxNameLength && !name.Any(char.IsControl);
 
     private static string Value(ReadOnlySpan<string> args, ref int index)
     {

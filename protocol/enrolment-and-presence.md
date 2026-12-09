@@ -36,6 +36,7 @@ Body: [`enroll-request`](schemas/enroll-request.schema.json). Not signed: the to
 | `build` | The build digest ([below](#the-build-build)). Optional; added in `1.1`. |
 | `key_source`, `key_protection` | The store key's source and what protects the store ([below](#the-stores-protection-key_source-and-key_protection)). Optional; added in `1.4`. |
 | `holds_keys` | `true` when the supervisor holds its harnesses' store keys when their owners choose (below). Optional; added in `1.7`. |
+| `name` | What the supervisor is called: the name it was given (`--name`, `Connection:Name`), or its host name, 1 to 64 characters ([below](#its-name-name)). Optional; added in `1.9`. |
 
 A supervisor enrols when the platform says it isn't enrolled: at its first heartbeat (`409`), and when asking for its
 store key (`409`, [store-key.md](store-key.md)). Enrolling with the key already enrolled is harmless; enrolling a new key
@@ -45,11 +46,20 @@ with a used token is refused.
 |---|---|---|
 | `204` | Enrolled: the platform holds the public key. | Beat at once. |
 | `403` | Refused for a reason the problem type names ([refusals.md](refusals.md)). | Exit `3` or `5`, or wait. |
+| `403` `urn:cogito2:supervisor:plan-limit` | The account's plan allows no more supervisors (since `1.9`; [refusals.md](refusals.md)). | Exit `3`, or wait. |
 | `409` `urn:cogito2:supervisor:kind`, `…:machine-taken` | It can't join its environment ([refusals.md](refusals.md)). | Print the `detail`, exit `4`. |
 | `400` | The body is missing the token or key, or `provider` isn't a slug. | Log it, and try again after a backoff. |
 | `401` | The token is wrong or has expired. | Log that its owner must reissue the connection key, and try again after a backoff. |
 | `404` | No supervisor has that id. | As `401`. |
 | `409` with no problem type | It isn't registered, or its record changed while it enrolled. | Try again after a backoff. |
+
+### Its name: `name`
+
+The platform creates a supervisor when it enrols, so nothing names it beforehand: the supervisor says what it is called
+([ADR-0067](../docs/architecture/0067-a-supervisor-names-itself-at-enrolment-and-stops-on-the-plan-limit.md)). It
+sends the name it was given (`--name`, the setting `Connection:Name`; `local`'s install writes `--name` into its unit,
+and the cloud deployments set it from their `SupervisorName` parameter), else its host name, trimmed and cut to 64
+characters. Only enrolment carries it: a name changed afterwards changes nothing, and its owner renames it in the web app.
 
 ### What the kind means: `machine_bound`
 

@@ -19,6 +19,7 @@ On any route (enrolment, a beat, any signed request), before anything else is lo
 | `urn:cogito2:supervisor:account-removed` | Its account was removed. | Restoring the account. | `3` |
 | `urn:cogito2:supervisor:account-suspended` | Its account is suspended. | Support lifting the suspension. | `3` |
 | `urn:cogito2:supervisor:deleted` | It was deleted. | Nothing: remove it from its machine. | `5` |
+| `urn:cogito2:supervisor:plan-limit` | At enrolment: its account's plan allows no more supervisors (since `1.9`, ADR-0067). | Removing a supervisor, or changing the plan; then a new connection key, since its own may have expired. | `3` |
 
 A `403` with any other `type`, or none, is read as `disabled`.
 
@@ -75,7 +76,7 @@ What a supervisor process ends with, so that a service manager, or a person, kno
 | `0` | Stopped when asked. | |
 | `1` | An argument, or a provider's option, isn't one it takes. | No: fix the command line. |
 | `2` | It can't open its store: no key from its key source, or a key that doesn't open the store; or its `Catalogue` configuration isn't one it can declare. | No: fix its configuration or key source; but yes for a weak host whose platform couldn't be reached. |
-| `3` | Refused until allowed: disabled, tenant not enabled, account removed or suspended. | Once it's let back in. |
+| `3` | Refused until allowed: disabled, tenant not enabled, account removed or suspended, the plan limit. | Once it's let back in. |
 | `4` | It can't join its environment: another kind, another `machine_bound` for its kind, another supervisor's machine. | No: move it to another environment, or change what's there. |
 | `5` | Refused for good: deleted. | Never. |
 

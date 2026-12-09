@@ -31,6 +31,9 @@ public static class SupervisorProgram
     /// <summary>Where <c>--on-refusal exit|wait</c> is read from configuration (ADR-0333).</summary>
     internal const string OnRefusalKey = "OnRefusal";
 
+    /// <summary>Where <c>--name</c>, what the supervisor is called at enrolment, is read from configuration (ADR-0067).</summary>
+    internal const string NameKey = "Connection:Name";
+
     /// <summary>The exit code for an argument, or a provider's option, that is not one the supervisor takes.</summary>
     public const int BadArgument = 1;
 
@@ -96,6 +99,7 @@ public static class SupervisorProgram
         var switches = new Dictionary<string, string>(StoreKeyOptions.SwitchMappings)
         {
             ["--key"] = "Connection:Key",
+            ["--name"] = NameKey,
             ["--data"] = "DataDirectory",
             ["--on-refusal"] = OnRefusalKey,
             ["--log"] = LogKey,
@@ -183,8 +187,8 @@ public static class SupervisorProgram
         var logger = loggers.CreateLogger("Cogito.Supervisor.Host");
 
         // It reports the provider it runs harnesses on when it enrolls, which its environment takes as its kind
-        // (ADR-0254), and what the kind means (ADR-0012).
-        var connector = provider.Connector;
+        // (ADR-0254), and what the kind means (ADR-0012), and what it is called: `--name`, or the host name (ADR-0067).
+        var connector = provider.Connector with { Name = Connector.NameOf(builder.Configuration[NameKey], Environment.MachineName) };
 
         // With the key source cogito2 the platform releases the key at every start, so the identity and the connection
         // it is asked with live beside the store, not in it (ADR-0276): the source settles both before the store opens.

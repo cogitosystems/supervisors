@@ -297,12 +297,16 @@ where it succeeds, `disk` where it fails.
   how you install over a data folder you kept: an existing `secrets.dat` is opened only by the key it was made
   with, and install refuses any other. With `cogito2`, the default or named, it is refused (exit 2): the platform's
   key is the store's; pass `--key-source systemd` to give your own.
-- **Several on one machine.** Give each a `--name` (lower-case letters, digits and hyphens) and a folder of its own:
-  `--name edge-2` makes `cogito-edge-2.service`, the user `cogito-edge-2` and its own credential.
-- **Already installed.** Install refuses a name that has a unit or either credential; uninstall it first.
+- **Its name.** `--name <name>` is what the supervisor is called in the web app (1 to 64 characters), written into its
+  unit and sent once, when it enrols; without it, the machine's host name. Rename it in the web app afterwards
+  ([ADR-0067](../../docs/architecture/0067-a-supervisor-names-itself-at-enrolment-and-stops-on-the-plan-limit.md)).
+- **Several on one machine.** Give each a `--unit` (lower-case letters, digits and hyphens) and a folder of its own:
+  `--unit edge-2` makes `cogito-edge-2.service`, the user `cogito-edge-2` and its own credential. (`--name` once
+  named the unit; it names the supervisor now.)
+- **Already installed.** Install refuses a unit that has a unit or either credential; uninstall it first.
 
 ```bash
-sudo ./supervisor.sh uninstall [--name <name>] [--delete-data]
+sudo ./supervisor.sh uninstall [--unit <unit>] [--delete-data]
 ```
 
 stops and disables the service and deletes its unit and its sealed key, or a weak host's sealed identity. The data

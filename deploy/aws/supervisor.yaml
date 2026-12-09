@@ -45,6 +45,11 @@ Parameters:
     Type: String
     Description: The image to run, without its tag; a fork publishes its own (ADR-0025).
     Default: ghcr.io/cogitosystems/supervisor-aws
+  SupervisorName:
+    Type: String
+    Description: What the supervisor is called in the web app, sent once when it enrols (ADR-0067). Empty, the stack's name.
+    Default: ""
+    MaxLength: 64
   MakesHarnessRole:
     Type: String
     Description: Whether this stack makes the group's harness role and instance profile, cogito-<Group>-harness. The group's first supervisor in the account does; every other gives false, and is deleted before it.
@@ -53,6 +58,7 @@ Parameters:
 
 Conditions:
   StoreNamed: !Not [!Equals [!Ref StoreName, ""]]
+  SupervisorNamed: !Not [!Equals [!Ref SupervisorName, ""]]
   MakesHarnessRole: !Equals [!Ref MakesHarnessRole, "true"]
   # an SSM parameter's ARN is parameter/<name> without the name's leading slash, if it has one
   SettingsSlashed: !Equals [!Select [0, !Split ["/", !Ref SettingsParameter]], ""]
@@ -443,6 +449,8 @@ Resources:
             - { Name: AWS_REGION, Value: !Ref AWS::Region }
             # Not a secret: a connection key enrols once, and is spent once the supervisor has connected (ADR-0023).
             - { Name: Connection__InitialKey, Value: !Ref ConnectionKey }
+            # what it is called, sent once at enrolment (ADR-0067)
+            - { Name: Connection__Name, Value: !If [SupervisorNamed, !Ref SupervisorName, !Ref AWS::StackName] }
           MountPoints:
             - { SourceVolume: settings, ContainerPath: /settings, ReadOnly: true }
           LogConfiguration:

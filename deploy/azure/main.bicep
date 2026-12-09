@@ -29,6 +29,10 @@ param name string
 @description('The resource id of the Key Vault, in this subscription, the organization\'s supervisors share (ADR-0046): an earlier deployment\'s vaultId output. Empty: one is made here.')
 param vault string = ''
 
+@description('What the supervisor is called in the web app, sent once when it enrols (ADR-0067). By default, its name.')
+@maxLength(64)
+param supervisorName string = name
+
 @description('Where the supervisor\'s own resources go. Its harnesses go where the settings\' environments say.')
 param location string = resourceGroup().location
 
@@ -139,6 +143,11 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
               // not a secret: a connection key enrols once, and is spent once the supervisor has connected (ADR-0023)
               name: 'Connection__InitialKey'
               value: connectionKey
+            }
+            {
+              // what it is called, sent once at enrolment (ADR-0067)
+              name: 'Connection__Name'
+              value: supervisorName
             }
             {
               name: 'Store'

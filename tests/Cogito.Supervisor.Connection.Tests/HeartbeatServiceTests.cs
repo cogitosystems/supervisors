@@ -244,6 +244,17 @@ public sealed class HeartbeatServiceTests
         await Assert.That(handler.Requests.Count(request => request.Path.EndsWith("/enroll", StringComparison.Ordinal))).IsEqualTo(1);
     }
 
+    // Feature 0048, F9: refused for the plan limit at enrolment, it stops as a disabled one does
+    [Test]
+    public async Task AnEnrollmentRefusedForThePlanLimitStopsTheHostWithTheDisabledExitCode()
+    {
+        var (lifetime, exitCodes, handler) = await RefusedEnrollmentAsync(RecordingHandler.Problem(HttpStatusCode.Forbidden, "urn:cogito2:supervisor:plan-limit"));
+
+        await Assert.That(lifetime.Stopped.IsCompleted).IsTrue();
+        await Assert.That(exitCodes).IsEquivalentTo([3]);
+        await Assert.That(handler.Requests.Count(request => request.Path.EndsWith("/enroll", StringComparison.Ordinal))).IsEqualTo(1);
+    }
+
     [Test]
     public async Task AnEnrollmentOfAnotherKindStopsTheHostWithTheWrongKindExitCode()
     {

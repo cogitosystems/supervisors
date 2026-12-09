@@ -55,13 +55,13 @@ public sealed class InstallerTests
     {
         this.Publish(Signed("1.1.0"), Signed("1.2.0"));
 
-        var installed = await InstallerContainer.RunAsync(this.host, ["--version", "1.1.0", "--key", Key, "--data", "/srv/supervisor", "--name", "edge-2"]);
+        var installed = await InstallerContainer.RunAsync(this.host, ["--version", "1.1.0", "--key", Key, "--data", "/srv/supervisor", "--unit", "edge-2"]);
 
         await Assert.That(installed.ExitCode).IsEqualTo(0).Because(installed.ToString());
         await Assert.That(installed.Files).Contains("/opt/cogito-supervisor/1.1.0/cogito-supervisor");
         await Assert.That(installed.Files.Any(file => file.StartsWith("/opt/cogito-supervisor/1.2.0/", StringComparison.Ordinal))).IsFalse();
         await Assert.That(installed.InstalledWith).IsEquivalentTo(
-            ["install", "--data", "/srv/supervisor", "--key", Key, "--name", "edge-2"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            ["install", "--data", "/srv/supervisor", "--key", Key, "--unit", "edge-2"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     [Test]

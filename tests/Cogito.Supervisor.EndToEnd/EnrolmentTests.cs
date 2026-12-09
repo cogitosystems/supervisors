@@ -37,6 +37,20 @@ public sealed class EnrolmentTests : EndToEndTest
         await Assert.That(host.GetProperty("key_protection").GetString()).IsEqualTo("platform");
     }
 
+    // Feature 0048, F6: it enrols under the name it is given, and its host name otherwise (ADR-0067)
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ItEnrolsUnderItsName(bool named)
+    {
+        this.Start(withKey: true, more: named ? ["--name", "Edge 2"] : []);
+
+        await this.EventuallyAsync(() => this.SupervisorSent("enroll").Any(enrolment => enrolment.Taken), "the supervisor's enrolment");
+
+        var enrolment = this.SupervisorSent("enroll").Single(enrolment => enrolment.Taken).Body!.Value;
+        await Assert.That(enrolment.GetProperty("name").GetString()).IsEqualTo(named ? "Edge 2" : System.Environment.MachineName);
+    }
+
     [Test]
     public async Task ItDeclaresItself()
     {
