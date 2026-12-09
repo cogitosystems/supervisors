@@ -158,17 +158,68 @@ public sealed class ConnectionClientTests
         await Assert.That(name).IsEqualTo(new string('h', 64));
     }
 
-    // Feature 0048, F9: the plan limit refuses an enrolment, as disabled does, under its own type
+    // Feature 0048, F9: the plan limit refuses an enrolment, as disabled does, under its own type; feature 0052, F2-F3:
+    // so do a kind the plan doesn't offer and a build that isn't official (ADR-0073)
     [Test]
-    public async Task AnEnrollmentRefusedForThePlanLimitSaysSo()
+    [Arguments("urn:cogito2:supervisor:plan-limit", Refusal.PlanLimit)]
+    [Arguments("urn:cogito2:supervisor:kind-not-offered", Refusal.KindNotOffered)]
+    [Arguments("urn:cogito2:supervisor:not-official", Refusal.NotOfficial)]
+    public async Task AnEnrollmentRefusedByThePlanSaysWhy(string type, Refusal refusal)
     {
-        var handler = new RecordingHandler(_ => RecordingHandler.Problem(HttpStatusCode.Forbidden, "urn:cogito2:supervisor:plan-limit"));
+        var handler = new RecordingHandler(_ => RecordingHandler.Problem(HttpStatusCode.Forbidden, type));
         var client = ClientOver(handler);
 
         var answer = await client.EnrollDetailedAsync(NodeId, "the-token", "the-public-key", CancellationToken.None);
 
         await Assert.That(answer.Outcome).IsEqualTo(EnrollOutcome.Refused);
-        await Assert.That(answer.Refusal).IsEqualTo(Refusal.PlanLimit);
+        await Assert.That(answer.Refusal).IsEqualTo(refusal);
+    }
+
+    // Feature 0052, F1, ADR-0073: a supervisor's enrolment carries its host report, from which the platform judges it
+    // Official; what it doesn't know is left out
+    [Test]
+    public async Task EnrollSendsTheHostReport()
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.NoContent);
+        var host = new HostReport("Debian GNU/Linux 13 (trixie)", "x64", "0.3.0", new string('a', 64));
+        var client = ClientOver(handler, Connector.Supervisor with { Provider = "local", Host = host });
+
+        await client.EnrollAsync(NodeId, "the-token", "the-public-key", CancellationToken.None);
+
+        var body = handler.Requests.Single().Body;
+        await Assert.That(body).Contains("\"os\":\"Debian GNU/Linux 13 (trixie)\"");
+        await Assert.That(body).Contains("\"architecture\":\"x64\"");
+        await Assert.That(body).Contains("\"version\":\"0.3.0\"");
+        await Assert.That(body).Contains($"\"build\":\"{new string('a', 64)}\"");
+    }
+
+    [Test]
+    public async Task EnrollLeavesOutAVersionItDoesNotKnow()
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.NoContent);
+        var client = ClientOver(handler, Connector.Supervisor with { Provider = "local", Host = new HostReport("Windows 10.0.26300", "arm64", null) });
+
+        await client.EnrollAsync(NodeId, "the-token", "the-public-key", CancellationToken.None);
+
+        var body = handler.Requests.Single().Body;
+        await Assert.That(body).Contains("\"os\":\"Windows 10.0.26300\"");
+        await Assert.That(body).Contains("\"architecture\":\"arm64\"");
+        await Assert.That(body).DoesNotContain("\"version\"");
+    }
+
+    // the gateway names no provider, and its enrolment carries only the token and key
+    [Test]
+    public async Task TheGatewaysEnrollmentCarriesNoHostReport()
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.NoContent);
+        var client = ClientOver(handler);
+
+        await client.EnrollAsync(NodeId, "the-token", "the-public-key", CancellationToken.None);
+
+        var body = handler.Requests.Single().Body;
+        await Assert.That(body).DoesNotContain("\"os\"");
+        await Assert.That(body).DoesNotContain("\"architecture\"");
+        await Assert.That(body).DoesNotContain("\"version\"");
     }
 
     [Test]

@@ -37,6 +37,7 @@ Body: [`enroll-request`](schemas/enroll-request.schema.json). Not signed: the to
 | `key_source`, `key_protection` | The store key's source and what protects the store ([below](#the-stores-protection-key_source-and-key_protection)). Optional; added in `1.4`. |
 | `holds_keys` | `true` when the supervisor holds its harnesses' store keys when their owners choose (below). Optional; added in `1.7`. |
 | `name` | What the supervisor is called: the name it was given (`--name`, `Connection:Name`), or its host name, 1 to 64 characters ([below](#its-name-name)). Optional; added in `1.9`. |
+| `os`, `architecture`, `version` | The rest of the host report, as the heartbeat carries it ([below](#post-supervisorsidheartbeat)), so that the platform has the supervisor's host, and can judge it Official ([below](#the-build-build)), from enrolment. Each optional; added in `1.10`. |
 
 A supervisor enrols when the platform says it isn't enrolled: at its first heartbeat (`409`), and when asking for its
 store key (`409`, [store-key.md](store-key.md)). Enrolling with the key already enrolled is harmless; enrolling a new key
@@ -47,6 +48,8 @@ with a used token is refused.
 | `204` | Enrolled: the platform holds the public key. | Beat at once. |
 | `403` | Refused for a reason the problem type names ([refusals.md](refusals.md)). | Exit `3` or `5`, or wait. |
 | `403` `urn:cogito2:supervisor:plan-limit` | The account's plan allows no more supervisors (since `1.9`; [refusals.md](refusals.md)). | Exit `3`, or wait. |
+| `403` `urn:cogito2:supervisor:kind-not-offered` | The account's plan doesn't offer the supervisor's kind (since `1.10`; [refusals.md](refusals.md)). | Exit `3`, or wait. |
+| `403` `urn:cogito2:supervisor:not-official` | The account's plan admits only Official supervisors, and this one isn't, or sent no `version` or `build` (since `1.10`; [below](#the-build-build)). | Exit `3`, or wait. |
 | `409` `urn:cogito2:supervisor:kind`, `…:machine-taken` | It can't join its environment ([refusals.md](refusals.md)). | Print the `detail`, exit `4`. |
 | `400` | The body is missing the token or key, or `provider` isn't a slug. | Log it, and try again after a backoff. |
 | `401` | The token is wrong or has expired. | Log that its owner must reissue the connection key, and try again after a backoff. |
@@ -101,7 +104,7 @@ owner `supervisor` custody only where the environment holds keys (cogito2 ADR-05
 environment reporting otherwise has its catalogue refused `urn:cogito2:supervisor:kind`, its `detail` naming
 `holds_keys`. A platform before `1.7` ignores it.
 
-## `POST /supervisors/<built-in function id>/heartbeat`
+## `POST /supervisors/{id}/heartbeat`
 
 Body: [`signed-beat`](schemas/signed-beat.schema.json), signed in the body ([signing.md](signing.md)).
 
@@ -121,14 +124,18 @@ starts, or after a beat failed; it may go with every beat.
 
 The SHA-256 of the supervisor's own executable (the file the running process was started from), 64 lower-case
 hexadecimal digits, computed once when it starts
-([ADR-0018](../docs/architecture/0018-a-supervisor-reports-its-build-digest.md)). It goes with enrolment and with the host
-report, and is left out when the executable can't be read.
+([ADR-0018](../docs/architecture/0018-a-supervisor-reports-its-build-digest.md)). It goes with enrolment, which since
+`1.10` carries the whole host report, and with the heartbeat's host report, and is left out when the executable can't be read.
 
 The platform labels a supervisor **Official** when its kind, `version` and `build` match a release in the supervisor
 index (`https://downloads.cogito2.ai/supervisor/index.json`, whose archives list `executable_sha256`) for its runtime
-identifier, and **Custom** otherwise, including when it sends no `build`. The label is shown to its owners and nothing
-depends on it: anything a program sends can be repeated by another, so it proves nothing. A platform that doesn't know
-`build` ignores it.
+identifier, and **Custom** otherwise, including when it sends no `version` or `build`. It judges the label at enrolment,
+from the host report enrolment carries (since `1.10`), and again on each host report. The label is shown to its owners,
+and an account's plan may admit only Official supervisors, and only the kinds it names: such a plan refuses an enrolment
+`…:not-official` or `…:kind-not-offered` ([refusals.md](refusals.md),
+[ADR-0073](../docs/architecture/0073-a-plan-may-require-the-official-label-which-still-proves-nothing.md)). The
+label still proves nothing: anything a program sends can be repeated by another, so the plan's check is what the plan
+supports, not authorization, which is by the identity key alone. A platform that doesn't know `build` ignores it.
 
 ### The store's protection: `key_source` and `key_protection`
 

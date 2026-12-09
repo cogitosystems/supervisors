@@ -29,6 +29,19 @@ public enum Refusal
     /// and it may enrol once the plan does.
     /// </summary>
     PlanLimit,
+
+    /// <summary>
+    /// Its account's plan doesn't offer its kind (<c>…:kind-not-offered</c>, at enrolment, protocol <c>1.10</c>,
+    /// ADR-0073), and it may enrol once the plan does.
+    /// </summary>
+    KindNotOffered,
+
+    /// <summary>
+    /// Its account's plan admits only Official supervisors, and its kind, version and build match no release
+    /// (<c>…:not-official</c>, at enrolment, protocol <c>1.10</c>, ADR-0073); it may enrol as an official build, or once
+    /// the plan admits it.
+    /// </summary>
+    NotOfficial,
 }
 
 /// <summary>A refusal's problem types, exit codes and words (ADR-0334).</summary>
@@ -56,6 +69,8 @@ public static class Refusals
             "deleted" => Refusal.Deleted,
             "replaced" => Refusal.Replaced,
             "plan-limit" => Refusal.PlanLimit,
+            "kind-not-offered" => Refusal.KindNotOffered,
+            "not-official" => Refusal.NotOfficial,
             _ => Refusal.Disabled,
         };
     }
@@ -80,6 +95,8 @@ public static class Refusals
             Refusal.Deleted => "it was deleted",
             Refusal.Replaced => "its harness was given a new key",
             Refusal.PlanLimit => "the account's plan allows no more supervisors",
+            Refusal.KindNotOffered => "the account's plan does not offer this supervisor's kind",
+            Refusal.NotOfficial => "the account's plan admits only official supervisors, and this is not an official build",
             _ => "it is disabled",
         };
 
@@ -93,6 +110,8 @@ public static class Refusals
             Refusal.Deleted => "nothing lets it back in; remove it from this machine",
             Refusal.Replaced => "this machine is no longer it; run the gateway with the new key on the machine that is",
             Refusal.PlanLimit => "remove a supervisor, or change the plan, then give this one a new connection key",
+            Refusal.KindNotOffered => "change the plan to one that offers it, or run a kind it offers",
+            Refusal.NotOfficial => "run an official release of this supervisor, or change the plan",
             _ => "start it again once it is enabled",
         };
 }

@@ -45,6 +45,16 @@ public sealed class WireCasingTests
             .IsEquivalentTo(["enrollment_token", "public_key", "provider", "key_source", "key_protection"]);
     }
 
+    // Feature 0052, F1: the host report at enrolment has the heartbeat's names (protocol 1.10)
+    [Test]
+    public async Task AnEnrolmentCarriesItsHostInSnakeCase()
+    {
+        var enrolment = new EnrollRequest("token", "key", "local", Os: "Debian GNU/Linux 13 (trixie)", Architecture: "x64", Version: "0.3.0");
+
+        await Assert.That(Names(JsonSerializer.Serialize(enrolment, ConnectionJsonContext.Default.EnrollRequest)))
+            .IsEquivalentTo(["enrollment_token", "public_key", "provider", "os", "architecture", "version"]);
+    }
+
     [Test]
     public async Task ThisMachineIsDescribed()
     {
