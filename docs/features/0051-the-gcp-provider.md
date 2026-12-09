@@ -722,3 +722,63 @@ Three sessions, as `aws`'s: the break falls where the work stops being testable 
   [Cloud Run worker pools](https://docs.cloud.google.com/run/docs/deploy-worker-pools),
   [Direct VPC egress](https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc),
   [VM Manager patch jobs](https://cloud.google.com/compute/vm-manager/docs/patch/create-patch-job).
+
+## Implementation Notes
+
+**Session 1: done (2026-12-09).** R1 to R3, R7, R10, R11 and R17 to R19 are implemented and tested.
+
+**Session 2: done (2026-12-09).** R4 to R6, R8, R9 and R12 to R16 are implemented and tested against fakes
+(`FakeGcpCloud`, and `FakeSsh`, whose fake Setup takes the connection key on standard input and opens a store key
+sealed to a real P-256 install key). `SshNetClient` is tested against a real `sshd` in a container: a login with a key
+made in memory, standard input, exit codes, a timeout, and a host key other than the one given refused with nothing
+run. `GoogleGcpCloud` is built and has never run. All four variants archive; the `gcp` archive, run in Debian 13 with no
+settings, exits 1 (`Gcp:Project is not set`), and with settings but no credentials exits 2, naming Application Default
+Credentials. `smoke` and `image` weren't run (they need Linux).
+
+**Session 3, step 1: done (2026-12-09).** `deploy/gcp/` is written and `terraform validate` (hashicorp/google 7.x)
+passes it. Procedure G remains, and needs the test project, staging, and a Setup at launcher `2.4` as rewritten
+(cogitosystems/cogito2#285, #287). The spec stays Ready until it is recorded.
+
+Where the build departs from *Design*:
+
+- **A store kind is bound to its setting.** `SecretsStoreKind.Open(uri, storeName)` is given no configuration, and
+  Secret Manager's one address names no project. `SecretsStoreKind.For(configuration)` (default: itself) is new, and
+  `StoreOptions.Resolve` calls it before it checks the address. `SecretManagerStoreKind.For` binds `Gcp:Project`.
+- **The store's seam is `ISecretManager`**, a few methods over `SecretManagerServiceClient` (`GoogleSecretManager`), not
+  a fake of the client, whose paged lists are awkward to fake. `GoogleGcpCloud` keeps harness keys through the same
+  class. A write adds a version and destroys every other enabled or disabled one.
+- **`enable-guest-attributes=TRUE`** is in every VM's metadata beside `enable-oslogin`: the guest agent publishes host
+  keys only where guest attributes are enabled.
+- **The disk is `hyperdisk-balanced` for the families that take only Hyperdisk** (`c4`, `c4a`, `c4d`, `n4`, `n4a`,
+  `n4d`, `m4`, `x4`, `h4d`), `pd-balanced` otherwise. A `pd-balanced` disk can't be attached to them.
+- **TPM** is decided by the image: Shielded VM's vTPM when Debian's image is `UEFI_COMPATIBLE` (both families are).
+  No machine type is checked.
+- **The login key is registered at first use**, not at start, and renewed in its last 10 minutes of the hour. A
+  supervisor that acts on nothing registers nothing. `gcp-oslogin` reads the login profile and registers no key.
+- **The host-key check** offers only `ssh-ed25519` as the host key algorithm, so the key a VM presents is the kind its
+  guest attributes publish, and compares the bytes. A mismatch is `HostKeyRefusedException` from `ISshClient`, which
+  `GcpSsh` turns into the work's failure and logs as a warning. A login wait doesn't wait one out.
+- **The launcher runs `sudo -n`**, so that a missing OS Login admin role is refused at once (`sudo:`), not left
+  prompting. A script runs as `sudo -n /bin/sh -s`, given on standard input after its `export` lines.
+- **A reboot** reads `/proc/sys/kernel/random/boot_id` before and waits for a login in a different boot, so that a
+  login just before the machine goes down isn't taken for its return.
+- **A zone's quota is not tried elsewhere.** D7 (b) says "a stockout or a zone's quota"; ADR-0072 and the Gherkin say
+  only capacity refusals (`ZONE_RESOURCE_POOL_EXHAUSTED`, `…_WITH_DETAILS`) move on. The build follows ADR-0072.
+- **Removing a key deletes it at once**: Secret Manager has no recovery window, unlike Secrets Manager's 30 days.
+- **`gcp-permissions`** tests the project-level permissions in `GcpPreflight.Needed`, which adds to Design's list
+  `compute.instances.setTags`, `compute.instances.getGuestAttributes`, `compute.regions.list`,
+  `resourcemanager.projects.get`, and the list permissions the store uses. `compute.images.useReadOnly` on
+  `debian-cloud` is left out: it isn't the project's to grant.
+- **The integration test drives `docker`**, as the image tests do, not Testcontainers, so no package is added for it.
+
+Where the template departs from R20:
+
+- **Cloud Run can't pull from `ghcr.io`**: only from Artifact Registry and Docker Hub. The template makes an Artifact
+  Registry remote repository, `ghcr`, of `https://ghcr.io`, and runs the image through it.
+- **`Gcp:Project` and the store are the worker pool's environment**, set from the template's variables. So
+  `appsettings.json` holds only the catalogue, and can't name another project than the one deployed to.
+- **The worker pool has 1 vCPU, not 0.5**: whether a worker pool takes less than one is for Procedure G to find.
+- **The connection key is a secret** (`cogito-supervisor-connection-key`), read as `Connection__InitialKey`, as R20
+  says. `aws` and `azure` moved theirs to a plain environment variable (feature 0010, session 3); the owner may want the
+  same here.
+- **`store_name` can't be `cogito` or `cogito-supervisor`**, whose entries the template's own secrets would be.
