@@ -5,6 +5,7 @@
     <Project Path="src/Cogito.Supervisor.Sealing/Cogito.Supervisor.Sealing.csproj" />
     <Project Path="src/Cogito.Supervisor.Secrets.Aws/Cogito.Supervisor.Secrets.Aws.csproj" />
     <Project Path="src/Cogito.Supervisor.Secrets.Azure/Cogito.Supervisor.Secrets.Azure.csproj" />
+    <Project Path="src/Cogito.Supervisor.Secrets.Gcp/Cogito.Supervisor.Secrets.Gcp.csproj" />
     <Project Path="src/Cogito.Supervisor.Secrets/Cogito.Supervisor.Secrets.csproj" />
     <Project Path="src/Cogito.Supervisor.Host/Cogito.Supervisor.Host.csproj" />
     <Project Path="src/Cogito.Supervisor.Aws/Cogito.Supervisor.Aws.csproj" />

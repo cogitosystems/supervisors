@@ -72,6 +72,7 @@ public static partial class StoreOptions
             throw new StoreKeyException($"--store-uri is not an address of the store {chosen.Name}: it must look like {chosen.Address}.");
         }
 
+        chosen = chosen.For(configuration);
         chosen.Validate(address);
 
         var name = configuration[StoreNameKey]?.Trim();

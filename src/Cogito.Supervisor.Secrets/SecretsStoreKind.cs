@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration;
+
 namespace Cogito.Supervisor.Secrets;
 
 /// <summary>
@@ -16,6 +18,14 @@ public abstract class SecretsStoreKind
     /// <summary>Checks that <paramref name="uri"/> is an address of this kind, before anything is read.</summary>
     /// <exception cref="StoreKeyException">It isn't; the message says what it must look like.</exception>
     public abstract void Validate(Uri uri);
+
+    /// <summary>
+    /// The kind as the supervisor's configuration sets it, before its address is checked: itself for a kind whose address
+    /// says everything, another bound to its provider's setting for one whose doesn't (<c>secretmanager</c>'s project,
+    /// <c>Gcp:Project</c>, feature 0051 R18).
+    /// </summary>
+    /// <exception cref="StoreKeyException">A setting it needs is missing or not one it can use.</exception>
+    public virtual SecretsStoreKind For(IConfiguration configuration) => this;
 
     /// <summary>Opens the entries named <c>&lt;<paramref name="storeName"/>&gt;-&lt;entry&gt;</c> at <paramref name="uri"/>.</summary>
     /// <exception cref="StoreKeyException">The store can't be read; the message says which and why.</exception>
