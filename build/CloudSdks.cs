@@ -12,7 +12,7 @@ namespace Build;
 internal static class CloudSdks
 {
     /// <summary>The clouds the build knows: each one's name, as a variant declares it, and the prefix of its packages' names.</summary>
-    public static readonly IReadOnlyList<(string Name, string Prefix)> Clouds = [("azure", "Azure."), ("aws", "AWSSDK.")];
+    public static readonly IReadOnlyList<(string Name, string Prefix)> Clouds = [("azure", "Azure."), ("aws", "AWSSDK."), ("gcp", "Google.Cloud.")];
 
     /// <summary>The names of the clouds the build knows, in order.</summary>
     public static IReadOnlyList<string> Known => [.. Clouds.Select(cloud => cloud.Name).Order(StringComparer.Ordinal)];

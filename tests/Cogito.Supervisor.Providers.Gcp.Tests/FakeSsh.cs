@@ -1,0 +1,193 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Cogito.Supervisor.Sealing;
+
+namespace Cogito.Supervisor.Providers.Gcp.Tests;
+
+// SSH to the fake's VMs, and what runs on them: each VM's host key (published through FakeGcpCloud.HostKeyOf), its boot,
+// cloud-init's status, the bundle script on sh's standard input, and Setup through sudo, keeping a gateway per VM as
+// Setup's status reports it and changing it as each target would. Setup takes the connection key on standard input
+// (--key -) and makes a real P-256 install key per install, opening the store key sealed to it, as Setup at launcher
+// contract 2.4 does.
+internal sealed partial class FakeSsh : ISshClient
+{
+    private const string Launch = "sudo -n /usr/local/sbin/cogito-gateway-setup ";
+
+    private static readonly JsonSerializerOptions Snake = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+
+    private readonly Dictionary<string, byte[]> hostKeys = new(StringComparer.Ordinal);
+
+    public Dictionary<string, GatewayStatus> Gateways { get; } = [];
+
+    // Every session, in order: the VM, its command, its standard input, and the user and key it logged in with.
+    public List<(string Vm, string Command, string? Input, string User, string PublicKey)> Sessions { get; } = [];
+
+    public List<string> Fetched { get; } = [];
+
+    public List<string> Deleted { get; } = [];
+
+    // The VMs presenting a host key other than the one they publish.
+    public HashSet<string> Impostors { get; } = new(StringComparer.Ordinal);
+
+    // The VMs that can't be reached at all.
+    public HashSet<string> Unreachable { get; } = new(StringComparer.Ordinal);
+
+    public Dictionary<string, int> Boots { get; } = new(StringComparer.Ordinal);
+
+    // cloud-init's exit code: 0 done, 1 an error.
+    public int Bootstrap { get; set; }
+
+    public IReadOnlyList<string> Versions { get; set; } = ["1.2.0", "1.3.0"];
+
+    public MachineStatus? Machine { get; set; } = new("debian 13", 4, 1, false, null, null, "security");
+
+    public Dictionary<string, ECDiffieHellman> InstallKeys { get; } = [];
+
+    public Dictionary<string, string> ConnectionKeys { get; } = [];
+
+    public Dictionary<string, string> StoreKeys { get; } = [];
+
+    public List<(string Vm, string Target)> Targets { get; } = [];
+
+    // What a VM publishes as its host key in its guest attributes.
+    public string HostKeyOf(string vm) => $"ssh-ed25519 {Convert.ToBase64String(this.Key(vm))}";
+
+    // The arguments a command passes Setup; none for a command that isn't Setup's.
+    public static string[]? ArgumentsOf(string command) =>
+        command.StartsWith(Launch, StringComparison.Ordinal) ? command[Launch.Length..].Split(' ') : null;
+
+    public GatewayStatus Gateway(string vm) => this.Gateways.GetValueOrDefault(vm) ?? GatewayStatus.Nothing;
+
+    public Task<SshResult> RunAsync(SshTarget target, string command, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        if (this.Unreachable.Contains(target.Name))
+        {
+            throw new WorkFailedException($"{target.Name} could not be reached over SSH at {target.Host}:22: Connection refused.");
+        }
+
+        var presented = this.Impostors.Contains(target.Name) ? RandomNumberGenerator.GetBytes(51) : this.Key(target.Name);
+        if (target.HostKey != Convert.ToBase64String(presented))
+        {
+            throw new HostKeyRefusedException($"{target.Name}'s host key is not the one Compute Engine publishes: nothing was sent.");
+        }
+
+        lock (this.Sessions)
+        {
+            this.Sessions.Add((target.Name, command, standardInput, target.User, target.Key.OpenSsh));
+        }
+
+        return Task.FromResult(this.Run(target.Name, command, standardInput));
+    }
+
+    private SshResult Run(string vm, string command, string? input)
+    {
+        if (command == GcpProvider.BootScript)
+        {
+            return new SshResult(0, $"boot-{this.Boots.GetValueOrDefault(vm)}\n", false);
+        }
+
+        if (command == GcpProvider.RebootScript)
+        {
+            this.Boots[vm] = this.Boots.GetValueOrDefault(vm) + 1;
+            throw new WorkFailedException($"The SSH session to {vm} was cut off: An established connection was aborted.");
+        }
+
+        if (command == GcpProvider.ReadyScript)
+        {
+            return new SshResult(this.Bootstrap, this.Bootstrap == 0 ? "status: done" : "status: error", false);
+        }
+
+        if (command == GcpScripts.Command && input is not null && input.Contains(VmBundles.Script, StringComparison.Ordinal))
+        {
+            var environment = Export().Matches(input).ToDictionary(match => match.Groups["name"].Value, match => match.Groups["value"].Value);
+            var sha256 = environment[VmBundles.Sha256Parameter];
+            (environment[VmBundles.ActionParameter] == "fetch" ? this.Fetched : this.Deleted).Add(sha256);
+            return new SshResult(0, $"{VmBundles.Folder}/{sha256}.tar.gz", false);
+        }
+
+        if (ArgumentsOf(command) is not { } arguments)
+        {
+            return new SshResult(2, "unknown command", false);
+        }
+
+        lock (this.Targets)
+        {
+            this.Targets.Add((vm, arguments[0]));
+        }
+
+        if (arguments[0] == "machine-status")
+        {
+            return this.Machine is { } machine
+                ? new SshResult(0, $"Reading the machine.\n{JsonSerializer.Serialize(machine, Snake)}", false)
+                : new SshResult(2, "error: unknown target 'machine-status'.", false);
+        }
+
+        var gateway = this.Gateway(vm);
+        switch (arguments[0])
+        {
+            case "install-key":
+                var pair = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+                this.InstallKeys[vm] = pair;
+                return new SshResult(0, $"Made an install key.\n{{\"public_key\":\"{Base64Url.EncodeToString(Hpke.PointOf(pair))}\"}}", false);
+            case "install":
+                var harness = arguments[Array.IndexOf(arguments, "--harness") + 1];
+                if (Array.IndexOf(arguments, "--key") is var key and >= 0 && arguments[key + 1] == "-")
+                {
+                    this.ConnectionKeys[vm] = input ?? string.Empty;
+                }
+
+                if (Array.IndexOf(arguments, "--store-key-sealed") is var store and >= 0)
+                {
+                    if (!this.InstallKeys.Remove(vm, out var installKey))
+                    {
+                        return new SshResult(2, "error: a sealed key doesn't open: there is no install key.", false);
+                    }
+
+                    using (installKey)
+                    {
+                        this.StoreKeys[vm] = Encoding.UTF8.GetString(
+                            Hpke.Open(installKey, Encoding.UTF8.GetBytes($"cogito-gateway:store:{harness}"), [], Base64Url.DecodeFromChars(arguments[store + 1])));
+                    }
+                }
+
+                this.Gateways[vm] = new GatewayStatus(this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]), arguments.Contains("--store-key-sealed") ? "systemd" : "cogito2", true, true);
+                break;
+            case "status":
+                return new SshResult(0, JsonSerializer.Serialize(gateway, Snake), false);
+            case "upgrade":
+                this.Gateways[vm] = gateway with { Installed = this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]) };
+                break;
+            case "start" or "restart":
+                this.Gateways[vm] = gateway with { Active = true };
+                break;
+            case "stop":
+                this.Gateways[vm] = gateway with { Active = false };
+                break;
+        }
+
+        return new SshResult(0, "ok", false);
+    }
+
+    private byte[] Key(string vm)
+    {
+        lock (this.hostKeys)
+        {
+            if (!this.hostKeys.TryGetValue(vm, out var key))
+            {
+                this.hostKeys[vm] = key = LoginKey.Blob(RandomNumberGenerator.GetBytes(32));
+            }
+
+            return key;
+        }
+    }
+
+    private string VersionOf(string bundle) =>
+        this.Versions.First(version => bundle.Contains(Assignments.Sha256(version, "linux-x64"), StringComparison.Ordinal)
+            || bundle.Contains(Assignments.Sha256(version, "linux-arm64"), StringComparison.Ordinal));
+
+    [GeneratedRegex("^export (?<name>[A-Z_][A-Z0-9_]*)='(?<value>[^']*)'$", RegexOptions.Multiline)]
+    private static partial Regex Export();
+}

@@ -7,6 +7,8 @@
   "scopes": [
     { "scope": ["azure", "0b1f6471-1bf0-4dda-aec3-cb9272f09590", "harnesses", "westeurope"], "location": "be7daba3620246a09e1bc9910e18d4dd" },
     { "scope": ["aws", "123456789012", "harnesses", "eu-west-1"], "location": "a2813c37c1a746a99ea041b2f0c28e06" },
-    { "scope": ["aws", "123456789012", "other", "eu-west-1"], "location": "b4d61d628ba34cbcbbc4ef3f11b81f13" }
+    { "scope": ["aws", "123456789012", "other", "eu-west-1"], "location": "b4d61d628ba34cbcbbc4ef3f11b81f13" },
+    { "scope": ["gcp", "123456789012", "europe-west6"], "location": "98ffe1a4eacb4b6a981055b3d0827860" },
+    { "scope": ["gcp", "123456789012", "europe-west2"], "location": "f7a7f0348b264e2eb48551b6459fdbac" }
   ]
 }

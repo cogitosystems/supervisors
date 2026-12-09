@@ -48,7 +48,7 @@ lower-case hexadecimal digits:
 | Where | Location |
 |---|---|
 | A machine (machine-bound) | systemd's app-specific id of the machine id: HMAC-SHA256 keyed by the 16 bytes of `/etc/machine-id` over the context's 16 bytes, as `systemd-id128 machine-id --app-specific=63a1b00a387e49ad8f61bc9fe700976f` prints it. |
-| A cloud | HMAC-SHA256 keyed by the context's 16 bytes over the UTF-8 of its scope, lower case, its parts joined by `/`: `azure/<subscription>/<resource group>/<region>` (the subscription as `D`-format GUID), `aws/<account>/<group>/<region>`. |
+| A cloud | HMAC-SHA256 keyed by the context's 16 bytes over the UTF-8 of its scope, lower case, its parts joined by `/`: `azure/<subscription>/<resource group>/<region>` (the subscription as `D`-format GUID), `aws/<account>/<group>/<region>`, `gcp/<project number>/<region>`. |
 
 [vectors/locations.json](vectors/locations.json) holds worked examples. A machine with no machine id can't name its
 environment: the supervisor exits `2`.
