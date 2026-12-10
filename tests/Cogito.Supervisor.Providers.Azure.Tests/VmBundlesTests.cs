@@ -79,6 +79,26 @@ public sealed class VmBundlesTests
         await Assert.That(this.logger.Lines.Any(line => line.StartsWith("Warning:", StringComparison.Ordinal))).IsTrue();
     }
 
+    // ADR-0077: a provision chooses its bundle as a deploy does, with no runtime to name
+    [Test]
+    public async Task AProvisionsBundleIsChosenByItsVersionAndRid()
+    {
+        var chosen = VmBundles.Choose("1.2.0", Assignments.Bundles("1.2.0"), "linux-arm64");
+
+        await Assert.That(chosen).IsEqualTo(new WorkBundle("linux-arm64", Assignments.Address("1.2.0", "linux-arm64"), Assignments.Sha256("1.2.0", "linux-arm64")));
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => Task.FromResult(VmBundles.Choose("1.2.0", null, "linux-x64")));
+        await Assert.That(failed!.Message).IsEqualTo("The release 1.2.0 has no bundle for linux-x64.");
+    }
+
+    [Test]
+    public async Task ADeploysBundleWithNoSha256FailsNamingItsRuntime()
+    {
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            Task.FromResult(VmBundles.Choose("1.2.0", [Assignments.Bundles("1.2.0")[0] with { Sha256 = "nope" }], "linux-x64", "echo")));
+
+        await Assert.That(failed!.Message).IsEqualTo("echo 1.2.0's bundle for linux-x64 has no SHA-256 to check it by: 'nope'.");
+    }
+
     [Test]
     public async Task TheScriptChecksTheSha256AndKeepsOnlyAWholeBundle()
     {

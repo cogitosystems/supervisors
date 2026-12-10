@@ -6,12 +6,12 @@ namespace Cogito.Supervisor.Providers.Azure.Tests;
 internal sealed record RunCall(
     string Name, string Script, IReadOnlyDictionary<string, string> Parameters, IReadOnlyDictionary<string, string> ProtectedParameters, TimeSpan Timeout);
 
-// Azure, as the provider sees it through IAzureCloud: a resource group's VMs and networks, their power, the run commands
-// run on them (recorded with their parameters, answered by Runner), the sizes of each region, and what the identity may
-// do. Every call is recorded by name, in order.
+// Azure, as the provider sees it through IAzureCloud: a resource group's VMs, one per machine (feature 0061), and its
+// networks, their power, the run commands run on them (recorded with their parameters, answered by Runner), the sizes of
+// each region, and what the identity may do. Every call is recorded by name, in order.
 internal sealed class FakeAzureCloud : IAzureCloud
 {
-    public ConcurrentDictionary<string, HarnessVm> Vms { get; } = new();
+    public ConcurrentDictionary<string, MachineVm> Vms { get; } = new();
 
     public ConcurrentDictionary<string, IReadOnlyList<ProviderType>> Sizes { get; } = new();
 
@@ -54,6 +54,9 @@ internal sealed class FakeAzureCloud : IAzureCloud
 
     // What CreateAsync throws, as Azure refusing the VM.
     public Exception? CreateFailure { get; set; }
+
+    // Whether a refused VM was begun first, and is left in the group (an allocation that failed).
+    public bool CreateBegun { get; set; }
 
     // What AuthenticateAsync throws: no token.
     public Exception? AuthenticationFailure { get; set; }
@@ -101,11 +104,7 @@ internal sealed class FakeAzureCloud : IAzureCloud
     public Task<IReadOnlyList<AzureQuota>> QuotasAsync(string region, CancellationToken ct) =>
         this.Call(nameof(this.QuotasAsync), ct, () => (IReadOnlyList<AzureQuota>)[.. this.Quotas.GetValueOrDefault(region) ?? []]);
 
-    public Task<HarnessVm?> FindAsync(string name, CancellationToken ct) => this.Call(nameof(this.FindAsync), ct, () => this.Vms.GetValueOrDefault(name));
-
-    // The group's VMs that carry a harness tag (feature 0029).
-    public Task<IReadOnlyList<HarnessVm>> ListAsync(CancellationToken ct) =>
-        this.Call(nameof(this.ListAsync), ct, () => (IReadOnlyList<HarnessVm>)[.. this.Vms.Values.Where(vm => vm.HarnessTag is not null).OrderBy(vm => vm.Name, StringComparer.Ordinal)]);
+    public Task<MachineVm?> FindAsync(string name, CancellationToken ct) => this.Call(nameof(this.FindAsync), ct, () => this.Vms.GetValueOrDefault(name));
 
     public Task EnsureNetworkAsync(string region, CancellationToken ct) =>
         this.Call(nameof(this.EnsureNetworkAsync), ct, () =>
@@ -118,16 +117,21 @@ internal sealed class FakeAzureCloud : IAzureCloud
             return 0;
         });
 
-    public Task<HarnessVm> CreateAsync(VmRequest request, CancellationToken ct) =>
+    public Task<MachineVm> CreateAsync(VmRequest request, CancellationToken ct) =>
         this.Call(nameof(this.CreateAsync), ct, () =>
         {
+            var vm = new MachineVm(request.Name, request.Machine, request.Region, request.Size, request.Architecture, VmPower.Running);
             if (this.CreateFailure is { } failure)
             {
+                if (this.CreateBegun)
+                {
+                    this.Vms[request.Name] = vm with { Power = VmPower.Other };
+                }
+
                 throw failure;
             }
 
             this.Created.Add(request);
-            var vm = new HarnessVm(request.Name, request.Harness, request.Region, request.Size, request.Architecture, VmPower.Running);
             this.Vms[request.Name] = vm;
             return vm;
         });
@@ -187,11 +191,11 @@ internal sealed class FakeAzureCloud : IAzureCloud
     // A principal #31 granted a VM's harness's key, made from the VM's name, so the same each time.
     public static Guid PrincipalOf(string vm) => new(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(vm)));
 
-    // A VM of a harness, tagged as its own unless told otherwise.
-    public HarnessVm Add(
-        string harness, VmPower power = VmPower.Running, string? tag = "", string region = "westeurope", string size = "Standard_B2s", string architecture = "x64")
+    // A machine's VM, machine-<id>, tagged as its own unless told otherwise.
+    public MachineVm Add(
+        string machine, VmPower power = VmPower.Running, string? tag = "", string region = "westeurope", string size = "Standard_B2s", string architecture = "x64")
     {
-        var vm = new HarnessVm($"harness-{harness}", tag == string.Empty ? harness : tag, region, size, architecture, power);
+        var vm = new MachineVm($"machine-{machine}", tag == string.Empty ? machine : tag, region, size, architecture, power);
         this.Vms[vm.Name] = vm;
         return vm;
     }

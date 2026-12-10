@@ -133,6 +133,7 @@ internal sealed class AzureProvider(
             {
                 var machine = work.Machine.Id;
                 var vm = await this.FindAsync(machine, ct);
+                var made = vm is null;
                 if (vm is null)
                 {
                     vm = await this.MakeAsync(work, ct);
@@ -143,7 +144,7 @@ internal sealed class AzureProvider(
                     vm = await this.RunningAsync(vm, ct);
                 }
 
-                await this.ReadyAsync(vm, ct);
+                await this.ReadyAsync(vm, made, ct);
                 await work.ReportAsync(MachinePhases.Provisioning, $"{vm.Name} is made and bootstrapped: {vm.Size} in {vm.Region}.", ct);
             },
             cancellationToken);
@@ -473,9 +474,10 @@ internal sealed class AzureProvider(
         return vm with { Power = VmPower.Running };
     }
 
-    // R7: the VM's agent ready, then cloud-init done. A bootstrap that failed deletes the VM, so the next attempt makes it
-    // again; the platform provisions a machine before any harness is deployed on it.
-    private async Task ReadyAsync(MachineVm vm, CancellationToken cancellationToken)
+    // R7: the VM's agent ready, then cloud-init done. A bootstrap that failed on a VM this provision made deletes it, so the
+    // next attempt makes it again; one on a VM found there already, which may hold harnesses, keeps it, and the platform
+    // deprovisions the machine and provisions it again.
+    private async Task ReadyAsync(MachineVm vm, bool made, CancellationToken cancellationToken)
     {
         if (!await this.AgentAsync(vm, cancellationToken))
         {
@@ -494,6 +496,13 @@ internal sealed class AzureProvider(
         }
 
         var said = bootstrap.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "it said nothing";
+        if (!made)
+        {
+            logger.LogWarning("{Vm}'s bootstrap failed ({Said}): it was there already, and may hold machine {Machine}'s harnesses, so it is kept.", vm.Name, said, vm.MachineTag);
+            throw new WorkFailedException(
+                $"{vm.Name}'s bootstrap failed ({said}); it was there already, and is kept: the platform deprovisions the machine and provisions it again.");
+        }
+
         logger.LogWarning("{Vm}'s bootstrap failed ({Said}): deleting it.", vm.Name, said);
         await this.DeleteAsync(vm, vm.MachineTag, cancellationToken);
         throw new WorkFailedException($"{vm.Name}'s bootstrap failed ({said}), so it was deleted: the next attempt makes it again.");
