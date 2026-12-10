@@ -47,7 +47,7 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0033](0033-an-azure-supervisor-is-deployed-to-container-apps-with-its-key-in-key-vault.md) | An Azure supervisor is deployed to Container Apps by a template: one replica, its own identity and Key Vault, its settings mounted from a secret | Accepted; in part superseded by 0046 | #9 |
 | [0034](0034-an-azure-environment-lists-its-sizes.md) | An Azure environment lists its sizes, required; Azure says what each is | Accepted | #9 |
 | [0035](0035-a-supervisors-store-may-be-a-key-vault.md) | A supervisor's store may be a Key Vault, chosen by `Store` and `StoreUri`; no store key, no file | Accepted; in part superseded by 0046, 0055 | #9 |
-| [0036](0036-a-stopped-azure-harness-vm-is-deallocated.md) | A stopped Azure harness's VM is deallocated, and started again by any action that runs it | Accepted | #9 |
+| [0036](0036-a-stopped-azure-harness-vm-is-deallocated.md) | A stopped Azure harness's VM is deallocated, and started again by any action that runs it | Superseded by ADR-0075 | #9 |
 | [0037](0037-a-container-logs-to-the-console.md) | A supervisor logs to files or the console, chosen by `Log`; the image chooses the console | Accepted | #9 |
 | [0038](0038-a-supervisor-reports-its-key-source-and-what-it-means.md) | A supervisor reports its key source and what protects its store (`key_source`, `key_protection`, protocol 1.4); each source says its protection | Accepted | #24 |
 | [0039](0039-the-installer-records-how-it-sealed-the-store-key.md) | The installer runs `has-tpm2` before sealing, seals explicitly, and records `--key-protection hardware` or `disk` in the unit | Accepted | #24 |
@@ -86,3 +86,8 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0072](0072-a-gcp-vm-is-made-in-its-regions-zones-in-turn-and-never-outside-its-region.md) | A GCP harness's VM is made in its environment's region alone, trying the region's zones that offer its type in turn | Accepted | #51 |
 | [0073](0073-a-plan-may-require-the-official-label-which-still-proves-nothing.md) | A plan may require the Official label, judged at enrolment, and the label still proves nothing | Accepted | #52 |
 | [0074](0074-a-bare-token-connects-to-the-variants-configured-platform-and-a-keys-address-wins.md) | A bare token connects to the variant's configured platform, and an address a key names always wins | Accepted | #59 |
+| [0075](0075-the-platform-runs-each-machines-lifecycle-and-harness-work-acts-on-gateways-alone.md) | The platform runs each machine's lifecycle through machine work, and harness work acts on gateways alone | Accepted | #61 |
+| [0076](0076-get-work-lists-the-machines-a-supervisor-holds.md) | `GET work` lists the machines a supervisor holds, and it reports those alone | Accepted | #61 |
+| [0077](0077-a-provision-carries-the-versions-bundles-which-bootstrap-the-server.md) | A `provision` carries the version's bundles, which bootstrap the server | Accepted | #61 |
+| [0078](0078-launcher-contract-2-6-a-stopped-gateway-stays-stopped-across-boots.md) | Launcher contract `2.6`: a stopped gateway stays stopped across boots | Accepted | #61 |
+| [0079](0079-protocol-1-12-breaks-version-1-outright-and-cloud-harnesses-are-deployed-again.md) | Protocol `1.12` breaks version 1 outright, and cloud harnesses are deployed again | Accepted | #61 |
