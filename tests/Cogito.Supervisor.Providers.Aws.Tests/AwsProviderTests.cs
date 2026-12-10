@@ -314,6 +314,20 @@ public sealed class AwsProviderTests
         await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Warning: {Name} (", StringComparison.Ordinal) && line.Contains("'s bootstrap failed", StringComparison.Ordinal))).IsTrue();
     }
 
+    // Spec 0061 R6: an instance found at provision may hold the machine's harnesses: a failed bootstrap leaves it
+    [Test]
+    public async Task ABootstrapThatFailedOnAnInstanceFoundLeavesIt()
+    {
+        this.cloud.Add(Assignments.Machine);
+        this.instances.Bootstrap = 1;
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
+
+        await Assert.That(failed!.Message).EndsWith("it was there already, and is kept: the platform deprovisions the machine and provisions it again.");
+        await Assert.That(this.cloud.Instances).IsNotEmpty();
+    }
+
     // Scenario: AWS has no capacity for the type
     [Test]
     public async Task AwsWithNoCapacityFailsTheProvisionWithItsMessageLeavingOnlyTheNetworkAndImage()

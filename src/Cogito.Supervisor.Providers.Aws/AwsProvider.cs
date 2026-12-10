@@ -135,8 +135,8 @@ internal sealed class AwsProvider(
 
     // R11, ADR-0077: provision. An instance there and tagged as the machine's is started if it must be, its agent and
     // bootstrap waited for, and is done; otherwise it is run at the provision's size in its environment's region,
-    // bootstrapped with the bundle for its architecture, and waited for. A bootstrap that failed terminates the instance,
-    // so the next attempt runs it again. A provision with no version fails before anything is asked of AWS.
+    // bootstrapped with the bundle for its architecture, and waited for. A bootstrap that failed terminates an
+    // instance run now, so the next attempt runs it again, and leaves one found, which may hold harnesses. A provision with no version fails before anything is asked of AWS.
     public Task ProvisionAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
         this.WorkAsync(
             work,
@@ -545,8 +545,8 @@ internal sealed class AwsProvider(
     }
 
     // R9: the instance's agent online, then cloud-init done. An agent never online on an instance just made terminates it;
-    // on one found, the work fails and leaves it. A bootstrap that failed terminates the instance, so the next attempt runs
-    // it again: the platform provisions a machine before any harness is deployed on it.
+    // on one found, the work fails and leaves it. A bootstrap that failed terminates an instance just made, so the next
+    // attempt runs it again; one found was there already and may hold the machine's harnesses, so it is left too.
     private async Task ReadyAsync(MachineInstance instance, bool made, CancellationToken cancellationToken)
     {
         var name = NameOf(instance);
@@ -576,6 +576,18 @@ internal sealed class AwsProvider(
         }
 
         var said = bootstrap.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "it said nothing";
+        if (!made)
+        {
+            logger.LogWarning(
+                "{Instance} ({InstanceId})'s bootstrap failed ({Said}): it was there already, and may hold machine {Machine}'s harnesses, so it is kept.",
+                name,
+                instance.Id,
+                said,
+                instance.Machine);
+            throw new WorkFailedException(
+                $"{name}'s bootstrap failed ({said}); it was there already, and is kept: the platform deprovisions the machine and provisions it again.");
+        }
+
         logger.LogWarning("{Instance} ({InstanceId})'s bootstrap failed ({Said}): terminating it.", name, instance.Id, said);
         await this.TerminateAsync(instance, cancellationToken);
         throw new WorkFailedException($"{name}'s bootstrap failed ({said}), so it was terminated: the next attempt makes it again.");

@@ -4,9 +4,9 @@ namespace Cogito.Supervisor.EndToEnd.Variant;
 
 /// <summary>
 /// The provider <c>echo-test</c> with a machine (feature 0029), when <c>Echo:Machine</c> is true: its harnesses as
-/// <see cref="EchoProvider"/> runs them, and one machine, the environment its catalogue declares, which reads as
-/// <see cref="Status"/> says, as Setup's <c>machine-status</c> would, and whose machine work reports its phase and changes
-/// nothing. Without it, the variant has no machines, as <c>process</c> has none.
+/// <see cref="EchoProvider"/> runs them, and its machines: any held at its environment's location, named by the id <c>held</c>
+/// gives (feature 0061, ADR-0076), which reads as <see cref="Status"/> says, as Setup's <c>machine-status</c> would, and whose
+/// machine work, lifecycle actions included, reports its phase and changes nothing. Without it, the variant has no machines, as <c>process</c> has none.
 /// </summary>
 internal sealed class EchoMachine(IHarnessProvider harnesses, string location) : IHarnessProvider, IMachineProvider
 {
@@ -40,13 +40,22 @@ internal sealed class EchoMachine(IHarnessProvider harnesses, string location) :
 
     public Task<IReadOnlyList<ProviderType>> TypesAsync(ConfiguredEnvironment environment, CancellationToken cancellationToken) => harnesses.TypesAsync(environment, cancellationToken);
 
-    public Task<IReadOnlyList<Machine>> MachinesAsync(CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<Machine>>([Machine.OfEnvironment(location)]);
-
     public Task<MachineStatus?> StatusAsync(Machine machine, CancellationToken cancellationToken) =>
-        Task.FromResult(machine == Machine.OfEnvironment(location) ? Status : null);
+        Task.FromResult(machine.Location == location ? Status : null);
 
-    public Task ConfigureAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+    public Task ProvisionAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+        work.ReportAsync(MachinePhases.Provisioning, $"Provisioning {work.Machine} at size {work.Assignment.Size}, version {work.Assignment.Version}.", cancellationToken);
+
+    public Task StartAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+        work.ReportAsync(MachinePhases.Starting, $"Starting {work.Machine}.", cancellationToken);
+
+    public Task StopAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+        work.ReportAsync(MachinePhases.Stopping, $"Stopping {work.Machine}.", cancellationToken);
+
+    public Task DeprovisionAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+        work.ReportAsync(MachinePhases.Removing, $"Removing {work.Machine}.", cancellationToken);
+
+    public Task MaintainAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
         work.ReportAsync(MachinePhases.Running, $"Configuring the machine's updates: {work.Assignment.Maintenance}.", cancellationToken);
 
     public Task UpdateAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
