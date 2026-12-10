@@ -37,6 +37,19 @@ disk, network interface and public address, deleted with it, with its key in the
 Launch makes a weak host, said so in the work's reference (`no TPM`) and the log. A VM has no identity and is granted
 nothing.
 
+Azure makes one more thing by itself: the first virtual network in a region of the subscription turns on Network
+Watcher there, unless the region already has it, as `NetworkWatcher_<region>` in a group `NetworkWatcherRG` that Azure
+creates if it doesn't exist. Making it yourself first, in the harnesses' group, keeps that group from appearing
+([Before](#before), step 2). It is the
+subscription's, not the supervisor's, and costs nothing unless its paid features (flow logs, connection monitor) are
+turned on. Deleting it turns Network Watcher off in that region until the next virtual network made there turns it
+on again. A subscription that doesn't want it at all can opt out, though Microsoft advises against it:
+
+```bash
+az feature register --namespace Microsoft.Network --name DisableNetworkWatcherAutocreation
+az provider register -n Microsoft.Network
+```
+
 ### A vault deployed before ADR-0056
 
 A vault deployed with this template before ADR-0056 gave the identity *Role Based Access Control Administrator* on it,
@@ -78,6 +91,27 @@ only the disk and the address.
    The deployment registers what it makes itself, but the supervisor makes the VMs and networks, and its identity can't
    register a provider: that needs a role on the subscription (*Contributor* or *Owner*). Until both are registered,
    preflight fails `azure-providers` and no harness can be deployed. Registering is free and makes nothing.
+
+   *Optionally*, Network Watcher in the harnesses' group, for each region the settings list, so that Azure doesn't make
+   `NetworkWatcherRG` for it (see [What it makes](#what-it-makes)):
+
+   ```bash
+   az network watcher list --query "[].{region:location, group:resourceGroup}" -o table
+   az network watcher configure -g harnesses -l westeurope --enabled true
+   ```
+
+   A subscription has at most one per region. Where a region already has one, the command leaves it in its group and
+   succeeds: its output's `resourceGroup` says where it is. To have it in the harnesses' group instead, delete it first
+   (with it go any flow logs and connection monitors it holds), then run the command again:
+
+   ```bash
+   az network watcher configure -g NetworkWatcherRG -l westeurope --enabled false
+   az network watcher configure -g harnesses -l westeurope --enabled true
+   ```
+
+   and delete `NetworkWatcherRG` once it is empty (`az resource list -g NetworkWatcherRG`). One made in the harnesses'
+   group goes with it if it is deleted, and Network Watcher is then off in its region for the whole subscription until
+   a virtual network made there turns it on again.
 
 3. **vCPU quota for the sizes you'll list.** Azure limits the vCPUs a subscription may run in each region, per VM family
    (`standardBasv2Family`, `standardDASv5Family`, ...) and in total (`cores`). A new subscription's family quotas are
@@ -195,4 +229,5 @@ asks again every hour, and its log says why.
    Delete its four secrets (`<name>-…`) from the vault, and its roles on it. The vault itself, once no supervisor uses
    it, is kept soft-deleted for 90 days when deleted: `az keyvault purge -n <vault>` removes it now. Don't delete it while
    a harness's key is in it: that harness couldn't open its store again. The region's network in
-   the harnesses' group stays, for the environment's other supervisors; delete it once none is left.
+   the harnesses' group stays, for the environment's other supervisors; delete it once none is left. `NetworkWatcherRG`,
+if Azure made it, stays as well: it is Azure's, not the template's (see [What it makes](#what-it-makes)).
