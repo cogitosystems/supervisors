@@ -98,12 +98,12 @@ A harness bundle's `manifest.json` names its `version` and `rid`, and since `2.5
 speaks, one `MAJOR.MINOR` per major:
 
 ```json
-{ "version": "1.4.0", "rid": "linux-x64", "launcher": ["2.5"] }
+{ "version": "1.4.0", "rid": "linux-x64", "launcher": ["2.6"] }
 ```
 
 A supervisor that holds the bundle (`local`, which downloads it) reads `launcher` before it runs the launcher, and fails
 the action when no entry shares its own major, naming the release and both contracts: `Harness release echo 1.4.0's
-Setup speaks launcher contract 3.0, and this supervisor speaks 2.5: a supervisor release that speaks 3 installs it.`
+Setup speaks launcher contract 3.0, and this supervisor speaks 2.6: a supervisor release that speaks 3 installs it.`
 The bundle is deleted, and the harness keeps the version it has. A bundle without `launcher`, or one that isn't a list
 of `MAJOR.MINOR`, is driven as before. A lower or higher minor of the same major is driven: each target added in a minor
 fails by name on a Setup before it. `local`'s launcher checks the same, refusing (`2`) in the same words. `azure` and

@@ -17,6 +17,11 @@ public sealed class SchemaTests
 
     private const string Harness = "a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d";
 
+    // the machines of the work-assignments sample: the assignments', and the one its machine work provisions
+    private const string Machine = "3f8e7d6c5b4a49388271605f4e3d2c1b";
+
+    private const string Provisioned = "7a6b5c4d3e2f41a09b8c7d6e5f4a3b2c";
+
     /// <summary>The bodies a supervisor sends and reads, one schema each (R2).</summary>
     private static readonly string[] Bodies =
     [
@@ -190,28 +195,52 @@ public sealed class SchemaTests
         await Assert.That(Protocol.Errors("work-report", platform.Body)).IsEmpty();
     }
 
-    // Feature 0029, R7: the machine work report as the machine work reporter builds it, naming its machine either way
+    // Feature 0029, R7; feature 0061, R1: the machine work report as the machine work reporter builds it, naming its
+    // machine by id, in every phase, the lifecycle's too
     [Test]
-    [Arguments("c93af13b7a01449a86dbfab4b3f7b0ec", null, MachinePhases.Running, "Updating the machine's packages.", null)]
-    [Arguments(null, Harness, MachinePhases.Rebooting, "Restarting harness-a1b2 through Azure.", null)]
-    [Arguments("c93af13b7a01449a86dbfab4b3f7b0ec", null, MachinePhases.Done, null, "done")]
-    [Arguments(null, Harness, MachinePhases.Failed, "Setup refused machine-update (error: podman 4.9.3 is below 5.0.)", "failed")]
-    public async Task AMachineWorkReportIsValid(string? environment, string? harness, string phase, string? message, string? outcome)
+    [Arguments(MachinePhases.Provisioning, "Making machine-3f8e, Standard_B2s in westeurope, with a vTPM.", null)]
+    [Arguments(MachinePhases.Starting, "Starting machine-3f8e.", null)]
+    [Arguments(MachinePhases.Running, "Updating the machine's packages.", null)]
+    [Arguments(MachinePhases.Stopping, "Deallocating machine-3f8e.", null)]
+    [Arguments(MachinePhases.Rebooting, "Restarting machine-3f8e through Azure.", null)]
+    [Arguments(MachinePhases.Removing, "Deleting machine-3f8e, with its disk, network interface and address.", null)]
+    [Arguments(MachinePhases.Done, null, "done")]
+    [Arguments(MachinePhases.Failed, "Setup refused machine-update (error: podman 4.9.3 is below 5.0.)", "failed")]
+    public async Task AMachineWorkReportIsValid(string phase, string? message, string? outcome)
     {
         var platform = new Capturing();
 
         await platform.Client(LocalRegistration.Instance.Connector).ReportMachineWorkAsync(
-            NodeId, new MachineWorkReport(environment, harness, 2, phase, message, outcome), CancellationToken.None);
+            NodeId, new MachineWorkReport(Machine, 2, phase, message, outcome), CancellationToken.None);
 
         await Assert.That(platform.Requests.Single().Path).IsEqualTo($"/supervisors/{NodeId}/machines/work/report");
         await Assert.That(Protocol.Errors("machine-work-report", platform.Body)).IsEmpty();
     }
 
+    // protocol 1.12: a machine is named by its id; location and harness no longer name one
     [Test]
-    public async Task AMachineWorkReportNamingBothMachinesOrNeitherIsInvalid()
+    public async Task AMachineWorkReportNamingNoMachineByItsIdIsInvalid()
     {
-        await Assert.That(Protocol.Errors("machine-work-report", """{"location":"c93af13b7a01449a86dbfab4b3f7b0ec","harness":"a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d","epoch":2,"phase":"running"}""")).IsNotEmpty();
+        await Assert.That(Protocol.Errors("machine-work-report", """{"location":"c93af13b7a01449a86dbfab4b3f7b0ec","epoch":2,"phase":"running"}""")).IsNotEmpty();
+        await Assert.That(Protocol.Errors("machine-work-report", """{"machine":"machine-1","epoch":2,"phase":"running"}""")).IsNotEmpty();
         await Assert.That(Protocol.Errors("machine-work-report", """{"epoch":2,"phase":"running"}""")).IsNotEmpty();
+    }
+
+    // protocol 1.12: an assignment names its machine; work naming none, or a held machine without its location, is invalid
+    [Test]
+    public async Task WorkWithoutItsMachinesIsInvalid()
+    {
+        var work = JsonNode.Parse(Protocol.Sample("work-assignments"))!.AsObject();
+        work["assignments"]![0]!.AsObject().Remove("machine");
+        await Assert.That(string.Join("\n", Protocol.Errors("work-assignments", work.ToJsonString()))).Contains("machine");
+
+        work = JsonNode.Parse(Protocol.Sample("work-assignments"))!.AsObject();
+        work["held"]![0]!.AsObject().Remove("location");
+        await Assert.That(Protocol.Errors("work-assignments", work.ToJsonString())).IsNotEmpty();
+
+        work = JsonNode.Parse(Protocol.Sample("work-assignments"))!.AsObject();
+        work["machines"]![0]!["action"] = "configure";
+        await Assert.That(Protocol.Errors("work-assignments", work.ToJsonString())).IsNotEmpty();
     }
 
     [Test]
@@ -268,13 +297,19 @@ public sealed class SchemaTests
         await Assert.That(removal.KeepKey).IsTrue();
         await Assert.That(removal.KeyOf).IsEqualTo(Harness);
 
-        // and its machine work (feature 0029, R7)
+        // on its machine, which it holds with its location (feature 0061, protocol 1.12)
+        await Assert.That(assignment.Machine).IsEqualTo(Machine);
+        await Assert.That(assignments.Held!.Select(held => held.Machine)).IsEquivalentTo([Machine, Provisioned]);
+        await Assert.That(assignments.Held!.Select(held => held.Location).Distinct()).IsEquivalentTo(["c93af13b7a01449a86dbfab4b3f7b0ec"]);
+
+        // and its machine work: a provision, with its size and the version's bundles (ADR-0077)
         var machine = assignments.Machines!.Single();
-        await Assert.That(machine.Location).IsEqualTo("c93af13b7a01449a86dbfab4b3f7b0ec");
-        await Assert.That(machine.Harness).IsNull();
-        await Assert.That(machine.Epoch).IsEqualTo(2);
-        await Assert.That(machine.Action).IsEqualTo(MachineAssignment.Update);
-        await Assert.That(machine.Maintenance).IsEqualTo("managed");
+        await Assert.That(machine.Machine).IsEqualTo(Provisioned);
+        await Assert.That(machine.Epoch).IsEqualTo(1);
+        await Assert.That(machine.Action).IsEqualTo(MachineAssignment.Provision);
+        await Assert.That(machine.Size).IsEqualTo("b2s");
+        await Assert.That(machine.Version).IsEqualTo("1.4.0");
+        await Assert.That(machine.Bundles!.Single().Rid).IsEqualTo("linux-x64");
     }
 
     [Test]

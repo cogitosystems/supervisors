@@ -67,7 +67,8 @@ public sealed partial class ConnectionClient
 
     /// <summary>
     /// The supervisor's live assignments and machine work, each list empty when the platform sent none (a platform before
-    /// protocol <c>1.6</c> sends no <c>machines</c>), or <see langword="null"/> when the platform would not say.
+    /// protocol <c>1.6</c> sends no <c>machines</c>), and the machines it holds, <see langword="null"/> when the platform sent no
+    /// <c>held</c> (one before protocol <c>1.12</c>, ADR-0076); or <see langword="null"/> when the platform would not say.
     /// </summary>
     public async Task<WorkAssignments?> GetWorkAsync(string nodeId, CancellationToken cancellationToken)
     {
@@ -82,7 +83,7 @@ public sealed partial class ConnectionClient
         try
         {
             var work = await response.Content.ReadFromJsonAsync(ConnectionJsonContext.Default.WorkAssignments, cancellationToken);
-            return new WorkAssignments(work?.Assignments ?? [], work?.Machines ?? []);
+            return new WorkAssignments(work?.Assignments ?? [], work?.Machines ?? [], work?.Held);
         }
         catch (JsonException)
         {

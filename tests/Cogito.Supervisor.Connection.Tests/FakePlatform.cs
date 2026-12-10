@@ -127,8 +127,37 @@ public sealed class FakePlatform : HttpMessageHandler
     /// <summary>What a machine report is answered with instead of <c>204</c>, while it answers one.</summary>
     public Func<HttpResponseMessage?>? MachineReportRefusal { get; set; }
 
-    /// <summary>The node's live machine work, by machine (<c>environment:&lt;key&gt;</c>, <c>harness:&lt;id&gt;</c>): what <c>/work</c> answers as <c>machines</c>.</summary>
+    /// <summary>The node's live machine work, by machine id: what <c>/work</c> answers as <c>machines</c>.</summary>
     public ConcurrentDictionary<string, FakeMachineAssignment> MachineAssignments { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The machine a harness assignment is on when it names none (protocol <c>1.12</c>).</summary>
+    public const string DefaultMachine = "3f8e7d6c5b4a49388271605f4e3d2c1b";
+
+    /// <summary>The location a machine is held at when the test holds it nowhere itself.</summary>
+    public const string DefaultLocation = "c93af13b7a01449a86dbfab4b3f7b0ec";
+
+    /// <summary>
+    /// The machines the node holds, by id, with their locations: what <c>/work</c> answers as <c>held</c> (protocol
+    /// <c>1.12</c>, ADR-0076), with every machine its work names and this doesn't, at <see cref="DefaultLocation"/>,
+    /// while <see cref="HoldsWhatWorkNames"/>.
+    /// </summary>
+    public ConcurrentDictionary<string, string> Held { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Whether a machine the node's work names is held, at <see cref="DefaultLocation"/>, though <see cref="Held"/> doesn't list it.</summary>
+    public bool HoldsWhatWorkNames { get; set; } = true;
+
+    /// <summary>Whether <c>/work</c> answers <c>held</c> at all; a platform before protocol <c>1.12</c> doesn't.</summary>
+    public bool SendsHeld { get; set; } = true;
+
+    /// <summary>Has the node hold a machine at a location, and every open stream says <c>work</c>.</summary>
+    public void Hold(string machine, string location)
+    {
+        this.Held[machine] = location;
+        foreach (var stream in this.streams)
+        {
+            stream.Write("work");
+        }
+    }
 
     /// <summary>Every machine work report taken or refused, in order, as its JSON (feature 0029).</summary>
     public ConcurrentQueue<JsonElement> MachineWorkReports { get; } = new();
@@ -278,6 +307,7 @@ public sealed class FakePlatform : HttpMessageHandler
         var assignments = this.Assignments.Values.Select(assignment => new
         {
             harness = assignment.Harness,
+            machine = assignment.Machine ?? DefaultMachine,
             epoch = assignment.Epoch,
             expires_at = DateTimeOffset.UtcNow.AddMinutes(5),
             action = assignment.Action,
@@ -287,20 +317,34 @@ public sealed class FakePlatform : HttpMessageHandler
             custody = assignment.Custody,
             keep_key = assignment.KeepKey,
             key_of = assignment.KeyOf,
-            location = assignment.Location,
-        });
+        }).ToList();
 
         var machines = this.MachineAssignments.Values.Select(assignment => new
         {
-            location = assignment.Location,
-            harness = assignment.Harness,
+            machine = assignment.Machine,
             epoch = assignment.Epoch,
             expires_at = DateTimeOffset.UtcNow.AddMinutes(5),
             action = assignment.Action,
             maintenance = assignment.Maintenance,
-        });
+            size = assignment.Size,
+            version = assignment.Version,
+        }).ToList();
 
-        return Json(new { assignments, machines });
+        if (!this.SendsHeld)
+        {
+            return Json(new { assignments, machines });
+        }
+
+        var held = new Dictionary<string, string>(this.Held, StringComparer.Ordinal);
+        if (this.HoldsWhatWorkNames)
+        {
+            foreach (var named in assignments.Select(each => each.machine).Concat(machines.Select(each => each.machine)))
+            {
+                held.TryAdd(named, DefaultLocation);
+            }
+        }
+
+        return Json(new { held = held.Select(each => new { machine = each.Key, location = each.Value }), assignments, machines });
     }
 
     private HttpResponseMessage ReportMachineWork(byte[] body)
@@ -314,7 +358,7 @@ public sealed class FakePlatform : HttpMessageHandler
             return refusal;
         }
 
-        var key = root.TryGetProperty("harness", out var harness) ? $"harness:{harness.GetString()}" : $"environment:{root.GetProperty("location").GetString()}";
+        var key = root.GetProperty("machine").GetString()!;
         if (!this.MachineAssignments.TryGetValue(key, out var assignment))
         {
             return new HttpResponseMessage(HttpStatusCode.NotFound);
@@ -525,7 +569,7 @@ public sealed class FakePlatform : HttpMessageHandler
 }
 
 
-/// <summary>One of a supervisor's assignments, as the fake platform holds it.</summary>
+/// <summary>One of a supervisor's assignments, as the fake platform holds it: on its machine, or <see cref="FakePlatform.DefaultMachine"/>.</summary>
 public sealed record FakeAssignment(
     string Harness,
     int Epoch,
@@ -537,12 +581,13 @@ public sealed record FakeAssignment(
     string? Custody = null,
     bool KeepKey = false,
     string? KeyOf = null,
-    string? Location = null);
+    string? Machine = null);
 
-/// <summary>A piece of a supervisor's machine work, as the fake platform holds it: exactly one of its environment and harness.</summary>
-public sealed record FakeMachineAssignment(string? Location, string? Harness, int Epoch, string Action, string? Maintenance = "managed")
+/// <summary>A piece of a supervisor's machine work, as the fake platform holds it, by its machine's id (protocol <c>1.12</c>).</summary>
+public sealed record FakeMachineAssignment(
+    string Machine, int Epoch, string Action, string? Maintenance = "managed", string? Size = null, string? Version = null)
 {
-    public string Key => this.Harness is { } harness ? $"harness:{harness}" : $"environment:{this.Location}";
+    public string Key => this.Machine;
 }
 
 /// <summary>A Server-Sent Events response body the test writes events to as it goes, and ends.</summary>

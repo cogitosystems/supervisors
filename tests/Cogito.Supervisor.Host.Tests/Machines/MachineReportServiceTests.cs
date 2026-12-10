@@ -7,18 +7,21 @@ using Microsoft.Extensions.Logging;
 namespace Cogito.Supervisor.Host.Tests.Machines;
 
 /// <summary>
-/// When the supervisor reads and reports its machines (feature 0029, R6, ADR-0043), against a fake platform and a provider
-/// whose machines are given: every machine at start, once enrolled; every machine once a day (a fake clock); a machine
-/// after a harness action on it; a machine that can't be read, or that an older Setup refuses, skipped and logged; a report
-/// answered <c>404</c> logged and not sent again until the next read; and nothing for a provider without machines.
+/// When the supervisor reads and reports its machines (feature 0029, R6, ADR-0043; feature 0061 R3, ADR-0076), against a
+/// fake platform and a provider whose machines are given: exactly the machines its work holds, never another; every held
+/// machine at start, once its work is read and it is enrolled; every one once a day (a fake clock); a machine after work
+/// on it; a machine that can't be read, or that an older Setup refuses, skipped and logged; a report answered <c>404</c>
+/// logged and not sent again until the next read; and nothing for a provider without machines, or a platform holding none.
 /// </summary>
 public sealed class MachineReportServiceTests : IAsyncDisposable
 {
     private static readonly string NodeId = Guid.NewGuid().ToString("N");
 
-    private static readonly string HarnessA = Guid.NewGuid().ToString("N");
+    private const string Location = "c93af13b7a01449a86dbfab4b3f7b0ec";
 
-    private static readonly string HarnessB = Guid.NewGuid().ToString("N");
+    private static readonly Machine MachineA = Machine.Of(Guid.NewGuid().ToString("N"), Location);
+
+    private static readonly Machine MachineB = Machine.Of(Guid.NewGuid().ToString("N"), Location);
 
     private static readonly MachineStatus Ubuntu = new(
         "ubuntu 24.04",
@@ -33,6 +36,7 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
     private readonly IdentityKey identity = IdentityKey.Create();
     private readonly MachineReadSignal signal = new();
     private readonly ListLogger logger = new();
+    private readonly HeldMachines held;
     private readonly ConnectionClient client;
     private MachineReportService? service;
 
@@ -40,6 +44,7 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
     {
         var signing = new SignedRequestHandler(() => this.identity, () => NodeId, TimeProvider.System) { InnerHandler = this.platform };
         this.client = new ConnectionClient(new HttpClient(signing) { BaseAddress = new Uri("http://platform.test/") }, Connector.Supervisor);
+        this.held = new HeldMachines(this.logger);
     }
 
     private int Sent => this.platform.Paths.Count(path => path.EndsWith("/machines/report", StringComparison.Ordinal));
@@ -55,17 +60,18 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
         this.identity.Dispose();
     }
 
-    // Scenario: A local supervisor reports its machine at start
+    // Scenario: A local supervisor whose held lists machine L at its location reports machine L by id before it has any harness
     [Test]
-    public async Task ALocalSupervisorReportsItsMachineAtStart()
+    public async Task ASupervisorReportsTheMachineItHoldsByIdAtStart()
     {
-        var provider = new FakeMachines { [Machine.OfEnvironment("default")] = Ubuntu };
+        var provider = new FakeMachines { [MachineA] = Ubuntu };
 
         await this.StartAsync(provider, TimeProvider.System);
 
         await WaitUntilAsync(() => this.platform.MachineReports.Count == 1, "the machine's report");
         var report = this.platform.MachineReports.Single();
-        await Assert.That(report.GetProperty("location").GetString()).IsEqualTo("default");
+        await Assert.That(report.GetProperty("machine").GetString()).IsEqualTo(MachineA.Id);
+        await Assert.That(report.TryGetProperty("location", out _)).IsFalse();
         await Assert.That(report.TryGetProperty("harness", out _)).IsFalse();
         await Assert.That(report.GetProperty("os").GetString()).IsEqualTo("ubuntu 24.04");
         await Assert.That(report.GetProperty("updates_pending").GetInt32()).IsEqualTo(12);
@@ -74,7 +80,41 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
         await Assert.That(report.GetProperty("last_updated_at").GetDateTimeOffset()).IsEqualTo(Ubuntu.LastUpdatedAt!.Value);
         await Assert.That(report.GetProperty("booted_at").GetDateTimeOffset()).IsEqualTo(Ubuntu.BootedAt!.Value);
         await Assert.That(report.GetProperty("maintenance").GetString()).IsEqualTo("security");
-        await Assert.That(this.logger.Lines).Contains("Information: Machine environment default: ubuntu 24.04, 12 pending (3 security), no reboot needed.");
+        await Assert.That(this.logger.Lines).Contains($"Information: Machine machine {MachineA.Id}: ubuntu 24.04, 12 pending (3 security), no reboot needed.");
+
+        // read with the location it is held at, which is how its provider finds it
+        await Assert.That(provider.Reads).IsEquivalentTo([MachineA]);
+    }
+
+    // R3, ADR-0076: nothing is read at start until the work has been read, which says what the supervisor holds
+    [Test]
+    public async Task NothingIsReadUntilTheWorkSaysWhatIsHeld()
+    {
+        var provider = new FakeMachines { [MachineA] = Ubuntu };
+
+        await this.StartHoldingAsync(provider, TimeProvider.System, null);
+        await Task.Delay(TimeSpan.FromMilliseconds(200));
+        await Assert.That(provider.Reads).IsEmpty();
+
+        this.held.Set([new HeldMachine(MachineA.Id, Location)]);
+        await WaitUntilAsync(() => this.Sent == 1, "the machine's report once held");
+    }
+
+    // Scenario: A platform answering GET work without held (before 1.12): it reports no machine, and logs it holds none
+    [Test]
+    public async Task APlatformHoldingNoMachineHasNoneReported()
+    {
+        var provider = new FakeMachines { [MachineA] = Ubuntu };
+        var time = new WatchedTime(DateTimeOffset.UtcNow);
+
+        await this.StartHoldingAsync(provider, time, null);
+        this.held.Set(null);
+        await WaitingAsync(time, 1);
+
+        await Assert.That(provider.Reads).IsEmpty();
+        await Assert.That(this.Sent).IsEqualTo(0);
+        await Assert.That(this.logger.Lines.Any(line =>
+            line.StartsWith("Warning: The platform's answer to GET work holds no machines (held): it holds this supervisor no machine", StringComparison.Ordinal))).IsTrue();
     }
 
     [Test]
@@ -82,7 +122,7 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
     {
         var refusals = 2;
         this.platform.MachineReportRefusal = () => refusals-- > 0 ? new HttpResponseMessage(HttpStatusCode.Conflict) : null;
-        var provider = new FakeMachines { [Machine.OfEnvironment("default")] = Ubuntu };
+        var provider = new FakeMachines { [MachineA] = Ubuntu };
 
         await this.StartAsync(provider, TimeProvider.System);
 
@@ -90,23 +130,23 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
         await Assert.That(this.platform.MachineReports.Count).IsEqualTo(3);
 
         // the machine was read once: only the report was sent again
-        await Assert.That(provider.Reads).IsEquivalentTo([Machine.OfEnvironment("default")]);
+        await Assert.That(provider.Reads).IsEquivalentTo([MachineA]);
     }
 
-    // Scenario: An azure supervisor reports each running VM and skips a deallocated one
+    // Scenario: A cloud supervisor reports each running server and skips a stopped one
     [Test]
     public async Task AMachineThatCannotBeReadNowIsSkippedAndLogged()
     {
-        var provider = new FakeMachines { [Machine.OfHarness(HarnessA)] = Ubuntu, [Machine.OfHarness(HarnessB)] = null };
+        var provider = new FakeMachines { [MachineA] = Ubuntu, [MachineB] = null };
         var time = new WatchedTime(DateTimeOffset.UtcNow);
 
         await this.StartAsync(provider, time);
         await WaitingAsync(time, 1);
 
-        await Assert.That(this.platform.MachineReports.Single().GetProperty("harness").GetString()).IsEqualTo(HarnessA);
-        await Assert.That(provider.Reads).IsEquivalentTo([Machine.OfHarness(HarnessA), Machine.OfHarness(HarnessB)]);
+        await Assert.That(this.platform.MachineReports.Single().GetProperty("machine").GetString()).IsEqualTo(MachineA.Id);
+        await Assert.That(provider.Reads).IsEquivalentTo([MachineA, MachineB]);
         await Assert.That(this.logger.Lines).Contains(
-            $"Information: Machine harness {HarnessB} could not be read now, so it isn't reported; it is read again at its next read.");
+            $"Information: Machine machine {MachineB.Id} could not be read now, so it isn't reported; it is read again at its next read.");
     }
 
     // Scenario: An older Setup
@@ -114,22 +154,22 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
     public async Task AMachineSetupRefusesToReadIsLoggedAndNotReported()
     {
         const string TooOld = "Setup refused machine-status (error: unknown target 'machine-status'.): a Setup before launcher contract 2.2 is too old to report the machine, and one that isn't refuses a machine with neither apt nor dnf.";
-        var provider = new FakeMachines { [Machine.OfEnvironment("default")] = Ubuntu };
-        provider.Failing[Machine.OfEnvironment("default")] = new WorkFailedException(TooOld);
+        var provider = new FakeMachines { [MachineA] = Ubuntu };
+        provider.Failing[MachineA] = new WorkFailedException(TooOld);
         var time = new WatchedTime(DateTimeOffset.UtcNow);
 
         await this.StartAsync(provider, time);
         await WaitingAsync(time, 1);
 
         await Assert.That(this.Sent).IsEqualTo(0);
-        await Assert.That(this.logger.Lines).Contains($"Warning: Machine environment default was not read: {TooOld} It is read again at its next read.");
+        await Assert.That(this.logger.Lines).Contains($"Warning: Machine machine {MachineA.Id} was not read: {TooOld} It is read again at its next read.");
     }
 
     // Scenario: A day later
     [Test]
     public async Task EveryMachineIsReadAndReportedAgainADayLater()
     {
-        var provider = new FakeMachines { [Machine.OfHarness(HarnessA)] = Ubuntu, [Machine.OfHarness(HarnessB)] = Ubuntu with { UpdatesPending = 0 } };
+        var provider = new FakeMachines { [MachineA] = Ubuntu, [MachineB] = Ubuntu with { UpdatesPending = 0 } };
         var time = new WatchedTime(DateTimeOffset.UtcNow);
         await this.StartAsync(provider, time);
         await WaitingAsync(time, 1);
@@ -142,56 +182,58 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
         time.Advance(TimeSpan.FromMinutes(1));
         await WaitingAsync(time, 2);
         await Assert.That(this.Sent).IsEqualTo(4);
-        await Assert.That(provider.Reads.Count(read => read == Machine.OfHarness(HarnessA))).IsEqualTo(2);
-        await Assert.That(provider.Reads.Count(read => read == Machine.OfHarness(HarnessB))).IsEqualTo(2);
+        await Assert.That(provider.Reads.Count(read => read == MachineA)).IsEqualTo(2);
+        await Assert.That(provider.Reads.Count(read => read == MachineB)).IsEqualTo(2);
+    }
+
+    // R3: the daily read reads what is held then; a machine deprovisioned since is no longer read
+    [Test]
+    public async Task TheDailyReadReadsWhatIsHeldThen()
+    {
+        var provider = new FakeMachines { [MachineA] = Ubuntu, [MachineB] = Ubuntu };
+        var time = new WatchedTime(DateTimeOffset.UtcNow);
+        await this.StartAsync(provider, time);
+        await WaitingAsync(time, 1);
+
+        this.held.Set([new HeldMachine(MachineA.Id, Location)]);
+        time.Advance(MachineReportService.Every);
+        await WaitingAsync(time, 2);
+
+        await Assert.That(provider.Reads.Count(read => read == MachineA)).IsEqualTo(2);
+        await Assert.That(provider.Reads.Count(read => read == MachineB)).IsEqualTo(1);
     }
 
     // Scenario: A machine is reported again after work on it
     [Test]
-    public async Task AHarnessesMachineIsReadAgainAfterAnActionOnIt()
+    public async Task AMachineIsReadAgainAfterWorkOnIt()
     {
-        var provider = new FakeMachines { [Machine.OfHarness(HarnessA)] = Ubuntu, [Machine.OfHarness(HarnessB)] = Ubuntu };
+        var provider = new FakeMachines { [MachineA] = Ubuntu, [MachineB] = Ubuntu };
         var time = new WatchedTime(DateTimeOffset.UtcNow);
         await this.StartAsync(provider, time);
         await WaitingAsync(time, 1);
 
-        // the platform writes a harness's GUID in whichever form; it is the same harness
-        this.signal.Request(Guid.ParseExact(HarnessA, "N").ToString("D"), "westeurope");
+        this.signal.Request(MachineA);
         await WaitingAsync(time, 2);
 
         await Assert.That(this.Sent).IsEqualTo(3);
-        await Assert.That(this.platform.MachineReports.Last().GetProperty("harness").GetString()).IsEqualTo(HarnessA);
-        await Assert.That(provider.Reads.Count(read => read == Machine.OfHarness(HarnessB))).IsEqualTo(1);
+        await Assert.That(this.platform.MachineReports.Last().GetProperty("machine").GetString()).IsEqualTo(MachineA.Id);
+        await Assert.That(provider.Reads.Count(read => read == MachineB)).IsEqualTo(1);
     }
 
+    // R3: never a machine not held
     [Test]
-    public async Task ALocalMachineIsReadAgainAfterAnActionOnAnyOfItsHarnesses()
+    public async Task AMachineNotHeldIsNotRead()
     {
-        var provider = new FakeMachines { [Machine.OfEnvironment("default")] = Ubuntu };
+        var provider = new FakeMachines { [MachineA] = Ubuntu, [MachineB] = Ubuntu };
         var time = new WatchedTime(DateTimeOffset.UtcNow);
-        await this.StartAsync(provider, time);
+        await this.StartHoldingAsync(provider, time, [MachineA]);
         await WaitingAsync(time, 1);
 
-        this.signal.Request(HarnessA, "default");
+        // a machine deprovisioned, or never this supervisor's
+        this.signal.Request(MachineB);
         await WaitingAsync(time, 2);
 
-        await Assert.That(provider.Reads).IsEquivalentTo([Machine.OfEnvironment("default"), Machine.OfEnvironment("default")]);
-        await Assert.That(this.Sent).IsEqualTo(2);
-    }
-
-    [Test]
-    public async Task AHarnessWithNoMachineHereIsNotRead()
-    {
-        var provider = new FakeMachines { [Machine.OfHarness(HarnessA)] = Ubuntu };
-        var time = new WatchedTime(DateTimeOffset.UtcNow);
-        await this.StartAsync(provider, time);
-        await WaitingAsync(time, 1);
-
-        // a removed harness's VM is gone
-        this.signal.Request(HarnessB, "westeurope");
-        await WaitingAsync(time, 2);
-
-        await Assert.That(provider.Reads).IsEquivalentTo([Machine.OfHarness(HarnessA)]);
+        await Assert.That(provider.Reads).IsEquivalentTo([MachineA]);
     }
 
     // Scenario: A platform that doesn't know the route
@@ -199,14 +241,14 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
     public async Task AReportAnswered404IsLoggedAndSentAgainAtTheNextRead()
     {
         this.platform.MachineReportRefusal = () => new HttpResponseMessage(HttpStatusCode.NotFound);
-        var provider = new FakeMachines { [Machine.OfEnvironment("default")] = Ubuntu };
+        var provider = new FakeMachines { [MachineA] = Ubuntu };
         var time = new WatchedTime(DateTimeOffset.UtcNow);
 
         await this.StartAsync(provider, time);
         await WaitingAsync(time, 1);
         await Assert.That(this.Sent).IsEqualTo(1);
         await Assert.That(this.logger.Lines.Any(line =>
-            line.StartsWith("Warning: Machine environment default's report was answered 404", StringComparison.Ordinal))).IsTrue();
+            line.StartsWith($"Warning: Machine machine {MachineA.Id}'s report was answered 404", StringComparison.Ordinal))).IsTrue();
 
         time.Advance(MachineReportService.Every);
         await WaitingAsync(time, 2);
@@ -218,18 +260,18 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
     [Arguments(HttpStatusCode.BadRequest)]
     public async Task AReportNotTakenAfterTheStartIsNotSentAgainUntilTheNextRead(HttpStatusCode status)
     {
-        var provider = new FakeMachines { [Machine.OfEnvironment("default")] = Ubuntu };
+        var provider = new FakeMachines { [MachineA] = Ubuntu };
         var time = new WatchedTime(DateTimeOffset.UtcNow);
         await this.StartAsync(provider, time);
         await WaitingAsync(time, 1);
 
         this.platform.MachineReportRefusal = () => new HttpResponseMessage(status);
-        this.signal.Request(HarnessA, null);
+        this.signal.Request(MachineA);
         await WaitingAsync(time, 2);
 
         await Assert.That(this.Sent).IsEqualTo(2);
         await Assert.That(this.logger.Lines.Any(line =>
-            line.StartsWith("Warning: Machine environment default's report was not taken", StringComparison.Ordinal))).IsTrue();
+            line.StartsWith($"Warning: Machine machine {MachineA.Id}'s report was not taken", StringComparison.Ordinal))).IsTrue();
     }
 
     [Test]
@@ -243,47 +285,45 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
     }
 
     [Test]
-    public async Task ARequestNamesTheHarnesssMachineOrElseItsEnvironments()
+    public async Task AReadNamesTheHeldMachinesItAsksForOrElseEveryHeldOne()
     {
-        IReadOnlyList<Machine> vms = [Machine.OfHarness(HarnessA), Machine.OfHarness(HarnessB)];
-        IReadOnlyList<Machine> local = [Machine.OfEnvironment("default")];
+        IReadOnlyList<HeldMachine> holding = [new(MachineA.Id, Location), new(MachineB.Id, Location)];
 
-        await Assert.That(MachineReportService.Of(vms, new MachineRead(HarnessB, "westeurope"))).IsEquivalentTo([Machine.OfHarness(HarnessB)]);
-        await Assert.That(MachineReportService.Of(vms, new MachineRead(Guid.NewGuid().ToString("N"), "westeurope"))).IsEmpty();
-        await Assert.That(MachineReportService.Of(local, new MachineRead(HarnessA, "default"))).IsEquivalentTo(local);
-        await Assert.That(MachineReportService.Of(local, new MachineRead(HarnessA, null))).IsEquivalentTo(local);
-        await Assert.That(MachineReportService.Of(local, new MachineRead(HarnessA, "elsewhere"))).IsEmpty();
+        await Assert.That(MachineReportService.Of(holding, null)).IsEquivalentTo([MachineA, MachineB]);
+        await Assert.That(MachineReportService.Of(holding, [new MachineRead(MachineB)])).IsEquivalentTo([MachineB]);
+        await Assert.That(MachineReportService.Of(holding, [new MachineRead(Machine.Of(Guid.NewGuid().ToString("N"), Location))])).IsEmpty();
+        await Assert.That(MachineReportService.Of([], [new MachineRead(MachineA)])).IsEmpty();
     }
 
     // Feature 0029, ADR-0044: machine work has its machine read and reported, and waits until it has been.
     [Test]
     public async Task MachineWorkWaitsForItsMachineToBeReadAndReported()
     {
-        var provider = new FakeMachines { [Machine.OfHarness(HarnessA)] = Ubuntu, [Machine.OfHarness(HarnessB)] = Ubuntu };
+        var provider = new FakeMachines { [MachineA] = Ubuntu, [MachineB] = Ubuntu };
         var time = new WatchedTime(DateTimeOffset.UtcNow);
         await this.StartAsync(provider, time);
         await WaitingAsync(time, 1);
 
-        await this.signal.ReadAsync(Machine.OfHarness(HarnessA), CancellationToken.None).WaitAsync(Waits.Deadline);
+        await this.signal.ReadAsync(MachineA, CancellationToken.None).WaitAsync(Waits.Deadline);
 
         // reported by the time the wait ends, and only it
         await Assert.That(this.Sent).IsEqualTo(3);
-        await Assert.That(this.platform.MachineReports.Last().GetProperty("harness").GetString()).IsEqualTo(HarnessA);
-        await Assert.That(provider.Reads.Count(read => read == Machine.OfHarness(HarnessB))).IsEqualTo(1);
+        await Assert.That(this.platform.MachineReports.Last().GetProperty("machine").GetString()).IsEqualTo(MachineA.Id);
+        await Assert.That(provider.Reads.Count(read => read == MachineB)).IsEqualTo(1);
     }
 
     [Test]
     public async Task MachineWorkWhoseMachineIsNotReadGoesOn()
     {
-        var provider = new FakeMachines { [Machine.OfEnvironment("default")] = Ubuntu, [Machine.OfHarness(HarnessA)] = null };
+        var provider = new FakeMachines { [MachineA] = Ubuntu, [MachineB] = null };
         var time = new WatchedTime(DateTimeOffset.UtcNow);
         await this.StartAsync(provider, time);
         await WaitingAsync(time, 1);
 
-        // a VM not running reads as none, and a machine that fails to read is logged: the wait ends either way
-        await this.signal.ReadAsync(Machine.OfHarness(HarnessA), CancellationToken.None).WaitAsync(Waits.Deadline);
-        provider.Failing[Machine.OfEnvironment("default")] = new InvalidOperationException("Setup said nothing.");
-        await this.signal.ReadAsync(Machine.OfEnvironment("default"), CancellationToken.None).WaitAsync(Waits.Deadline);
+        // a server not running reads as none, and a machine that fails to read is logged: the wait ends either way
+        await this.signal.ReadAsync(MachineB, CancellationToken.None).WaitAsync(Waits.Deadline);
+        provider.Failing[MachineA] = new InvalidOperationException("Setup said nothing.");
+        await this.signal.ReadAsync(MachineA, CancellationToken.None).WaitAsync(Waits.Deadline);
 
         await Assert.That(this.Sent).IsEqualTo(1);
     }
@@ -294,13 +334,24 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
 
     private static Task WaitUntilAsync(Func<bool> condition, string what) => Waits.UntilAsync(condition, what);
 
-    private async Task StartAsync(IHarnessProvider provider, TimeProvider time)
+    // Starts the service, its work read and holding every machine the provider has.
+    private Task StartAsync(IHarnessProvider provider, TimeProvider time) =>
+        this.StartHoldingAsync(provider, time, provider is FakeMachines machines ? machines.All : []);
+
+    // Starts the service, its work read and holding the machines given; none: its work isn't read yet.
+    private async Task StartHoldingAsync(IHarnessProvider provider, TimeProvider time, IReadOnlyList<Machine>? holding)
     {
+        if (holding is not null)
+        {
+            this.held.Set([.. holding.Select(machine => new HeldMachine(machine.Id, machine.Location))]);
+        }
+
         this.service = new MachineReportService(
             provider,
             this.client,
             Microsoft.Extensions.Options.Options.Create(new ConnectionOptions { NodeId = NodeId, PlatformBaseUrl = "http://platform.test/" }),
             this.signal,
+            this.held,
             time,
             this.logger);
 
@@ -316,15 +367,22 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
 
         public List<Machine> Reads { get; } = [];
 
+        public IReadOnlyList<Machine> All => [.. this.machines.Select(machine => machine.Key)];
+
         public MachineStatus? this[Machine machine]
         {
             set => this.machines.Add(new(machine, value));
         }
 
-        public Task<IReadOnlyList<Machine>> MachinesAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<Machine>>([.. this.machines.Select(machine => machine.Key)]);
+        public Task ProvisionAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task ConfigureAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task StartAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task StopAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task DeprovisionAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task MaintainAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task UpdateAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => throw new NotSupportedException();
 
@@ -342,7 +400,6 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
                 : Task.FromResult(this.machines.First(known => known.Key == machine).Value);
         }
     }
-
     /// <summary>A provider with harnesses and no machines.</summary>
     private class NoMachines : IHarnessProvider
     {
@@ -369,7 +426,7 @@ public sealed class MachineReportServiceTests : IAsyncDisposable
     }
 
     /// <summary>What the service logged, a line a record, its level first.</summary>
-    private sealed class ListLogger : ILogger<MachineReportService>
+    private sealed class ListLogger : ILogger<MachineReportService>, ILogger<HeldMachines>
     {
         private readonly List<string> lines = [];
 
