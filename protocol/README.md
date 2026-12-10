@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.11
+# The supervisor protocol, version 1.12
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -16,7 +16,7 @@ served.
 | [enrolment-and-presence.md](enrolment-and-presence.md) | The connection key; `enroll`, `heartbeat`, `goodbye`; the host report; `machine_bound`; `build`; `key_source`, `key_protection` |
 | [work.md](work.md) | The event stream (`ready`, `work`, `preflight`); `work`; `work/{harness}/report`; `work/{harness}/key` |
 | [catalogue-and-preflight.md](catalogue-and-preflight.md) | `catalogue`; `preflight` |
-| [machines.md](machines.md) | `machines/report`: what each of a supervisor's machines is, and when it is reported; machine work, `GET work`'s `machines` and `machines/work/report` |
+| [machines.md](machines.md) | `held`, the machines a supervisor holds; `machines/report`: what each is, and when it is reported; machine work, its lifecycle and upkeep, `GET work`'s `machines` and `machines/work/report` |
 | [store-key.md](store-key.md) | `storekey`: the store key the platform holds and releases at every start |
 | [signing.md](signing.md) | The identity key; a beat's signature; a signed request's headers and purposes |
 | [sealing.md](sealing.md) | HPKE (RFC 9180): the suite, and what each `info` binds |
@@ -33,7 +33,7 @@ against.
 | A beat | [`signed-beat`](schemas/signed-beat.schema.json) | `POST heartbeat`, `POST goodbye` |
 | Asking for a sealed key | [`release-request`](schemas/release-request.schema.json), [`connection-key-request`](schemas/connection-key-request.schema.json) | `POST storekey`, `POST work/{harness}/key` |
 | A sealed key | [`release-response`](schemas/release-response.schema.json) | their `200` |
-| Assignments and machine work | [`work-assignments`](schemas/work-assignments.schema.json) | `GET work`'s `200` |
+| Held machines, assignments and machine work | [`work-assignments`](schemas/work-assignments.schema.json) | `GET work`'s `200` |
 | A report on an assignment | [`work-report`](schemas/work-report.schema.json) | `POST work/{harness}/report` |
 | Preflight | [`preflight-report`](schemas/preflight-report.schema.json) | `POST preflight` |
 | Catalogue | [`catalogue`](schemas/catalogue.schema.json) | `POST catalogue` |
@@ -68,7 +68,23 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.11`.** Nothing in a request names a version. `1.11` added the connection key's
+- **This document is version `1.12`.** Nothing in a request names a version. `1.12` gives machines ids of their own,
+  which several of an account's harnesses share (cogito2 ADR-0573, ADR-0580): `GET work`'s answer gains `held`, every
+  machine the supervisor holds with its environment's location, and a supervisor reads and reports those alone
+  ([machines.md](machines.md), [ADR-0076](../docs/architecture/0076-get-work-lists-the-machines-a-supervisor-holds.md));
+  a harness assignment names its `machine`, in place of `location` and `size`; machine work names its `machine`, in
+  place of `location` or `harness`, and gains the machine's lifecycle, `provision`, `start`, `stop` and `deprovision`,
+  `configure` becoming `maintain`; a `provision` carries the machine's `size` and the current version's `bundles`; and
+  a harness action acts on its gateway alone, never making, starting, stopping or deleting a server
+  ([work.md](work.md), [machines.md](machines.md#machine-work),
+  [ADR-0075](../docs/architecture/0075-the-platform-runs-each-machines-lifecycle-and-harness-work-acts-on-gateways-alone.md),
+  [ADR-0077](../docs/architecture/0077-a-provision-carries-the-versions-bundles-which-bootstrap-the-server.md)). Machine
+  reports and reports on machine work name `machine` alone, and the latter gain the phases `provisioning`, `starting`,
+  `stopping` and `removing`. Like `1.9`, it is taken outright, at today's routes
+  ([ADR-0079](../docs/architecture/0079-protocol-1-12-breaks-version-1-outright-and-cloud-harnesses-are-deployed-again.md)):
+  every assignment and report changes shape, a handful of supervisors exist, and they and the platform are released
+  together, every supervisor installed again. A cloud server made before it, `harness-<id>`, is not adopted: its
+  harness is deployed again, or restored from its archive, and the server deleted. `1.11` added the connection key's
   second form, the enrolment token alone (`c2s_…`), meaning the supervisor's configured platform, made the JSON key's
   `id` optional, and wrote down how a supervisor's id is derived from its token
   ([enrolment-and-presence.md](enrolment-and-presence.md#the-connection-key),
@@ -138,8 +154,10 @@ versioned by its rules, not on the wire.
 - Version 1 is today's routes, at today's paths: no prefix.
 
 The [launcher contract](launcher.md) is versioned by the same rules: `status` only ever gains fields, a target or option
-is never removed or changed in meaning within a major version. It is version `2.3`, which added the targets
-`machine-configure`, `machine-update` and `machine-reboot`
+is never removed or changed in meaning within a major version. Its version is `2.6`, whose `stop` disables a gateway's units
+and whose `start` and `restart` enable them, so that a stopped gateway stays stopped when its machine starts or reboots
+([ADR-0078](../docs/architecture/0078-launcher-contract-2-6-a-stopped-gateway-stays-stopped-across-boots.md)); [launcher.md](launcher.md) says
+what each minor added. `2.3` added the targets `machine-configure`, `machine-update` and `machine-reboot`
 ([ADR-0044](../docs/architecture/0044-machine-work-is-carried-out-through-the-machine-provider.md)); `2.2` added the
 target `machine-status` ([ADR-0043](../docs/architecture/0043-a-provider-that-has-machines-reports-them-daily.md)); `2.1`
 added `runtime` and `sandbox` to `status`

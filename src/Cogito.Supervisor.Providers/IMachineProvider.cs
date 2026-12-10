@@ -6,31 +6,51 @@ using Cogito.Supervisor.Connection;
 namespace Cogito.Supervisor.Providers;
 
 /// <summary>
-/// A provider whose harnesses' machines are its to keep up to date (feature 0029, ADR-0043): the environment, where its
-/// kind is machine-bound (<c>local</c>), or each harness's, where its kind makes a machine per harness (<c>azure</c>). It
-/// is optional beside <see cref="IHarnessProvider"/>: a provider that doesn't implement it has no machines, and the
-/// supervisor reads and reports none. A provider never reads a machine while it acts on a harness there: Setup assumes one
-/// target at a time on a machine (launcher contract <c>2.2</c>). It carries out the machine work the platform gives
-/// (ADR-0044, launcher contract <c>2.3</c>): each work method is safe to repeat, as a harness action is, runs under the
-/// machine's lock, and ends as a harness action does: returning is done, <see cref="WorkFailedException"/> failed. The
-/// supervisor reads and reports the machine after each.
+/// A provider whose harnesses' machines are its to keep (feature 0029, ADR-0043): the machines the platform has the
+/// supervisor hold (protocol <c>1.12</c>, ADR-0076), each by its id. Where its kind is machine-bound (<c>local</c>) its one
+/// machine is its own host; otherwise (<c>azure</c>, <c>aws</c>, <c>gcp</c>) it makes a server per machine, and runs its
+/// lifecycle as the platform says (ADR-0075): <see cref="ProvisionAsync"/>, <see cref="StartAsync"/>,
+/// <see cref="StopAsync"/> and <see cref="DeprovisionAsync"/>, which a machine-bound provider fails. It is optional
+/// beside <see cref="IHarnessProvider"/>: a provider that doesn't implement it has no machines, and the supervisor reads
+/// and reports none. A provider never reads a machine while it acts on a harness there: Setup assumes one target at a time
+/// on a machine (launcher contract <c>2.2</c>), so every harness action, machine work and read on one machine runs under
+/// its lock (<see cref="MachineLocks"/>). Each work method is safe to repeat, as a harness action is, and ends as a
+/// harness action does: returning is done, <see cref="WorkFailedException"/> failed. The supervisor reads and reports
+/// the machine after each, unless it is gone or stopped.
 /// </summary>
 public interface IMachineProvider
 {
-    /// <summary>The machines it has now: an environment's (its catalogue key) or a harness's (32 hexadecimal digits).</summary>
-    Task<IReadOnlyList<Machine>> MachinesAsync(CancellationToken cancellationToken);
-
     /// <summary>
-    /// The machine's state as Setup's <c>machine-status</c> says it is; <see langword="null"/> when it can't be read now (a
-    /// deallocated VM, a stopped harness's). One that can't be read for another reason throws, saying why.
+    /// The machine's state as Setup's <c>machine-status</c> says it is; <see langword="null"/> when it can't be read now (no
+    /// server yet, or one stopped). One that can't be read for another reason throws, saying why.
     /// </summary>
     Task<MachineStatus?> StatusAsync(Machine machine, CancellationToken cancellationToken);
 
     /// <summary>
-    /// <c>configure</c>: reports <see cref="MachinePhases.Running"/> and configures the machine's updates to the level the
-    /// assignment names, with Setup's <c>machine-configure --maintenance &lt;level&gt;</c>.
+    /// <c>provision</c> (ADR-0075, ADR-0077): reports <see cref="MachinePhases.Provisioning"/>; a server there and tagged as
+    /// the machine's has its bootstrap checked and is done; otherwise it is made at the work's size in the machine's
+    /// environment, bootstrapped with the work's bundle, and waited for.
     /// </summary>
-    Task ConfigureAsync(IMachineWorkReporter work, CancellationToken cancellationToken);
+    Task ProvisionAsync(IMachineWorkReporter work, CancellationToken cancellationToken);
+
+    /// <summary><c>start</c>: reports <see cref="MachinePhases.Starting"/>, starts the server (done when it runs) and waits for it.</summary>
+    Task StartAsync(IMachineWorkReporter work, CancellationToken cancellationToken);
+
+    /// <summary><c>stop</c>: reports <see cref="MachinePhases.Stopping"/> and stops the server (done when it is stopped already).</summary>
+    Task StopAsync(IMachineWorkReporter work, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// <c>deprovision</c>: reports <see cref="MachinePhases.Removing"/> and deletes the server, whatever it holds, with its
+    /// disk, interface and address; done when there is none.
+    /// </summary>
+    Task DeprovisionAsync(IMachineWorkReporter work, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// <c>maintain</c> (<c>configure</c> before protocol <c>1.12</c>): reports <see cref="MachinePhases.Running"/> and
+    /// configures the machine's updates to the level the work names, with Setup's <c>machine-configure --maintenance
+    /// &lt;level&gt;</c>.
+    /// </summary>
+    Task MaintainAsync(IMachineWorkReporter work, CancellationToken cancellationToken);
 
     /// <summary>
     /// <c>update</c>: reports <see cref="MachinePhases.Running"/> and installs the machine's pending updates with Setup's
@@ -47,12 +67,16 @@ public interface IMachineProvider
     Task RebootAsync(IMachineWorkReporter work, CancellationToken cancellationToken);
 }
 
-/// <summary>The phases a supervisor reports of a piece of machine work (feature 0029, ADR-0044).</summary>
+/// <summary>The phases a supervisor reports of a piece of machine work (feature 0029, ADR-0044; feature 0061, ADR-0075).</summary>
 public static class MachinePhases
 {
     public const string Pending = "pending";
+    public const string Provisioning = "provisioning";
+    public const string Starting = "starting";
     public const string Running = "running";
+    public const string Stopping = "stopping";
     public const string Rebooting = "rebooting";
+    public const string Removing = "removing";
     public const string Done = "done";
     public const string Failed = "failed";
 }
@@ -67,36 +91,35 @@ public interface IMachineWorkReporter
     /// <summary>The machine work being carried out.</summary>
     MachineAssignment Assignment { get; }
 
+    /// <summary>The machine it names, with its location, as the supervisor holds it (protocol <c>1.12</c>, ADR-0076).</summary>
+    Machine Machine { get; }
+
+    /// <summary>
+    /// The environment the machine's location names, of those the configuration declares (ADR-0064): its region, for a
+    /// cloud kind. The supervisor fails work on a machine held at a location it doesn't declare before its provider is asked.
+    /// </summary>
+    ConfiguredEnvironment? Environment { get; }
+
     /// <summary>Reports a phase, with a message for people.</summary>
     /// <exception cref="AssignmentLostException">The work is no longer this supervisor's: stop.</exception>
     Task ReportAsync(string phase, string? message = null, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
-/// One of a provider's machines (ADR-0043): exactly one of <paramref name="Location"/>, the location of a
-/// machine-bound environment (ADR-0064), or <paramref name="Harness"/>, the harness's id as 32 hexadecimal digits.
+/// A machine the supervisor holds (protocol <c>1.12</c>, ADR-0076): its <paramref name="Id"/>, 32 lower-case hexadecimal
+/// digits, and the <paramref name="Location"/> of its environment (ADR-0064), as <c>GET work</c>'s <c>held</c> gives them.
 /// </summary>
-public sealed record Machine(string? Location, string? Harness)
+public sealed record Machine(string Id, string Location)
 {
-    /// <summary>The machine of a machine-bound environment.</summary>
-    public static Machine OfEnvironment(string location) => new(location, null);
+    /// <summary>The machine, its id in any form a GUID takes written as 32 lower-case hexadecimal digits.</summary>
+    public static Machine Of(string id, string location) =>
+        new(Guid.TryParse(id, out var parsed) ? parsed.ToString("N") : id, location);
 
-    /// <summary>The machine of a harness, named by its id in any form a GUID takes; written as 32 hexadecimal digits.</summary>
-    public static Machine OfHarness(string harness) =>
-        new(null, Guid.TryParse(harness, out var id) ? id.ToString("N") : harness);
+    /// <summary>What tells it apart from every other machine: its id.</summary>
+    public string Key => this.Id;
 
-    /// <summary>The machine a piece of machine work names: its harness's where it names one, else its environment's.</summary>
-    public static Machine Of(MachineAssignment assignment)
-    {
-        ArgumentNullException.ThrowIfNull(assignment);
-        return assignment.Harness is { } harness ? OfHarness(harness) : OfEnvironment(assignment.Location ?? string.Empty);
-    }
-
-    /// <summary>What tells it apart from every other machine: <c>environment:&lt;location&gt;</c> or <c>harness:&lt;id&gt;</c>.</summary>
-    public string Key => this.Harness is { } harness ? $"harness:{harness}" : $"environment:{this.Location}";
-
-    /// <summary>The machine as a log line names it: <c>environment 3f8e…</c>, <c>harness 0f8e…</c>.</summary>
-    public override string ToString() => this.Harness is { } harness ? $"harness {harness}" : $"environment {this.Location}";
+    /// <summary>The machine as a log line names it: <c>machine 3f8e…</c>.</summary>
+    public override string ToString() => $"machine {this.Id}";
 }
 
 /// <summary>

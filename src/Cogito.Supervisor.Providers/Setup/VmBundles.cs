@@ -50,12 +50,13 @@ public sealed partial class VmBundles(IMachineScripts scripts, string rid, ILogg
 
     public string Rid => rid;
 
-    // The assignment's bundle for the VM's runtime identifier, checked as AssignmentBundles checks it, before the VM is asked.
-    public static WorkBundle Choose(IWorkReporter work, string version, string rid)
+    // Of a version's bundles, the one for the server's runtime identifier, checked as AssignmentBundles checks it, before
+    // the server is asked: a harness deploy's, or a provision's, which bootstraps the server (ADR-0077).
+    // runtime: the release's runtime, which a message names; none for a provision's.
+    public static WorkBundle Choose(string version, IReadOnlyList<WorkBundle>? bundles, string rid, string? runtime = null)
     {
-        ArgumentNullException.ThrowIfNull(work);
-        var release = $"{work.Assignment.Runtime ?? "The release"} {version}";
-        var assigned = work.Assignment.Bundles?.FirstOrDefault(bundle => bundle.Rid == rid)
+        var release = $"{runtime ?? "The release"} {version}";
+        var assigned = bundles?.FirstOrDefault(bundle => bundle.Rid == rid)
             ?? throw new WorkFailedException($"{release} has no bundle for {rid}.");
         if (!Uri.TryCreate(assigned.Address, UriKind.Absolute, out var address) || (address.Scheme != Uri.UriSchemeHttps && address.Scheme != Uri.UriSchemeHttp))
         {
@@ -72,7 +73,8 @@ public sealed partial class VmBundles(IMachineScripts scripts, string rid, ILogg
 
     public async Task<Bundle> GetAsync(IWorkReporter work, string version, CancellationToken cancellationToken)
     {
-        var bundle = Choose(work, version, rid);
+        ArgumentNullException.ThrowIfNull(work);
+        var bundle = Choose(version, work.Assignment.Bundles, rid, work.Assignment.Runtime);
         var vm = scripts.Machine;
         var result = await scripts.RunAsync(
             Script,

@@ -27,11 +27,19 @@ While a supervisor waits on a refusal ([refusals.md](refusals.md)) it holds no s
 ## `GET /supervisors/{id}/work`
 
 Signed for `cogito2-work`, with no body. Answers `200` with [`work-assignments`](schemas/work-assignments.schema.json):
-every live assignment of this supervisor.
+the machines the supervisor holds (`held`), every live assignment of this supervisor (`assignments`), and its live
+machine work (`machines`).
+
+Since `1.12`, `held` lists every machine the platform has the supervisor hold, each `{ "machine", "location" }`: the
+machine's id, 32 lower-case hexadecimal digits, and its environment's location in the supervisor's catalogue
+([machines.md](machines.md#held-the-machines-a-supervisor-holds),
+[ADR-0076](../docs/architecture/0076-get-work-lists-the-machines-a-supervisor-holds.md)). It is how a supervisor finds
+where a piece of work's machine is.
 
 | Property | |
 |---|---|
 | `harness` | The harness, 32 hexadecimal digits. |
+| `machine` | The machine the harness's gateway is on, 32 lower-case hexadecimal digits, which `held` lists. Since `1.12`, replacing `location` and `size`: the machine's location is in `held`, its size in its `provision`. A supervisor fails an assignment naming a machine it doesn't hold, or one held at a location it doesn't declare, before its provider sees it. |
 | `epoch` | The assignment's epoch. Every report and key request for it carries it; a newer assignment of the harness has a greater one. |
 | `expires_at` | When the assignment lapses unless a report renews it. Every accepted report renews it. |
 | `action` | `deploy`, `update`, `restart`, `stop`, `start` or `remove`. |
@@ -40,32 +48,36 @@ every live assignment of this supervisor.
 | `target` | `generation`, the harness's desired generation, and `run`: `running`, `stopped` (a disabled harness) or `absent`. |
 | `runtime` | The runtime the harness runs. |
 | `bundles` | The version's bundles, one per runtime identifier: `rid`, `address` to download it from, and its `sha256` (lower-case hexadecimal). `null` when no version is targeted. |
-| `location`, `size` | The environment the harness is placed in, by its location in the supervisor's catalogue (since `1.9`, replacing `environment`), and the key of its size there. A supervisor fails work at a location it doesn't declare. |
 | `custody` | Who holds the harness's store key: `cogito2`, the platform, or `supervisor`, the supervisor's vault (below). Absent: `cogito2`. Since `1.7`. |
 | `keep_key` | On `remove`: whether the harness's store key stays in the supervisor's vault (below). Absent: `false`. Since `1.8`. |
 | `key_of` | The harness, 32 hexadecimal digits, whose store key this harness reads: set for a harness restored from another's archive, on every assignment of it (below). Absent: the harness itself. Since `1.8`. |
 
-Since `1.6` the answer also holds `machines`: the supervisor's live machine work, a machine's `configure`, `update` or
-`reboot`, carried out beside the assignments under the same rules ([machines.md](machines.md#machine-work)). A platform
-before `1.6` sends none.
+Since `1.6` the answer also holds `machines`: the supervisor's live machine work, which since `1.12` runs each machine's
+lifecycle (`provision`, `start`, `stop`, `deprovision`) as well as its upkeep (`update`, `reboot`, `maintain`), carried
+out beside the assignments under the same rules ([machines.md](machines.md#machine-work)).
 
 A supervisor carries out each assignment it isn't already carrying out, several at once. An assignment for a harness it
 is already working on, at a newer epoch, is taken up when the current work ends. It acts on nothing it wasn't assigned.
 
-What an action means is the provider's to carry out. For a machine run by Setup ([launcher.md](launcher.md)), each
-action reads the machine's `status` first and decides every step from it, so that repeating it is safe:
+What an action means is the provider's to carry out. Since `1.12` a harness action acts on the harness's gateway on its
+machine alone, and **never makes, starts, stops or deletes a server**: that is machine work, which the platform orders
+before and after it ([ADR-0075](../docs/architecture/0075-the-platform-runs-each-machines-lifecycle-and-harness-work-acts-on-gateways-alone.md)).
+A harness action on a machine with no server fails, saying the platform provisions it first, except `remove`, which
+deletes or keeps the harness's key as below and ends `gone`; on a server that isn't running, every harness action
+fails, `remove` too, saying the platform starts it first. For a machine run by Setup ([launcher.md](launcher.md)), each
+action reads the harness's `status` first and decides every step from it, so that repeating it is safe:
 
-- `deploy`: install the version and start it, or leave it stopped when `target.run` is `stopped`. A machine connected as
-  another harness is purged first. A machine connected as this harness keeps its identity; any other is given a new
-  connection key (`work/{harness}/key`).
+- `deploy`: install the version and start it, or leave it stopped when `target.run` is `stopped`. A gateway connected as
+  this harness keeps its identity; any other is given a new connection key (`work/{harness}/key`). No other harness's
+  gateway on the machine is touched.
 - `update`: move the installed gateway to the version, then start or stop it as `target.run` says.
-- `restart`, `stop`, `start`: as named, on the harness the machine holds.
+- `restart`, `stop`, `start`: as named, on the harness's gateway.
 - `remove`: uninstall, keeping the data when `keep_data`, or purge.
 
 Since `1.7` ([ADR-0047](../docs/architecture/0047-a-supervisor-held-key-is-made-before-provisioning-and-read-by-the-vms-own-identity.md)), `custody` says who holds the harness's store key, fixed at its creation (cogito2
 ADR-0543). With `cogito2`, or none, the platform holds it and Setup chooses the source, as before. With `supervisor`, a
 supervisor that reports `holds_keys` ([enrolment-and-presence.md](enrolment-and-presence.md#holding-harnesses-keys-holds_keys))
-makes the key before provisioning (32 random bytes, base64, kept if it is there already, never sent anywhere), keeps it
+makes the key before its first install (32 random bytes, base64, kept if it is there already, never sent anywhere), keeps it
 in its vault, and seals it to the machine at every `install` (`--store-key-sealed`, [launcher.md](launcher.md#install-key),
 [ADR-0056](../docs/architecture/0056-a-harnesss-keys-are-sealed-to-its-machine-by-its-supervisor-and-setup-knows-no-cloud.md));
 a `remove` deletes it. A supervisor that doesn't hold keys, given
@@ -75,7 +87,7 @@ Since `1.8` ([ADR-0059](../docs/architecture/0059-a-harnesss-key-is-kept-while-t
 the secret `harness-<key name>` for every action. The platform sends `key_of` for a harness restored from another's
 archive (cogito2 ADR-0549), so that the restore reads the key the archive was made under:
 
-- **`deploy` with `key_of`** makes no key. Before the machine is made, the supervisor finds `harness-<key_of>`: one
+- **`deploy` with `key_of`** makes no key. Before anything is installed, the supervisor finds `harness-<key_of>`: one
   there is used as it is; one deleted, though still recoverable, fails the work naming it (a deletion is the owner's,
   and is not undone); none fails the work, naming the secret and the vault to copy it into.
 - **`remove` with `keep_key`** leaves `harness-<key name>` in the vault, whatever `keep_data` says. The platform sets

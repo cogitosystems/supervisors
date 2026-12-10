@@ -16,7 +16,7 @@ public sealed class LauncherContractTests
     [Test]
     public async Task TheSupervisorSpeaksTheContractVersionsJsonNames()
     {
-        await Assert.That(SetupActions.LauncherContract).IsEqualTo("2.5");
+        await Assert.That(SetupActions.LauncherContract).IsEqualTo("2.6");
     }
 
     // Scenario: a Setup of another major

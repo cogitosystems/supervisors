@@ -93,18 +93,16 @@ public sealed class LocalProvider(
     public async Task<IReadOnlyList<PreflightCheck>> PreflightAsync(CancellationToken cancellationToken) =>
         [await this.SetupCheckAsync(cancellationToken)];
 
-    /// <summary>Its one machine (R4): the environment its catalogue declares, which is this machine.</summary>
-    public Task<IReadOnlyList<Machine>> MachinesAsync(CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<Machine>>([Machine.OfEnvironment(this.Location)]);
-
     /// <summary>
     /// What Setup's <c>machine-status</c> says this machine is (R4), read under the semaphore every action holds, so that it
-    /// waits for an action under way and none starts until it ends. A machine not its own is none of its to read.
+    /// waits for an action under way and none starts until it ends. Its machine is the one the platform holds at its one
+    /// environment's location, by the id the platform gives it (feature 0061 R7, ADR-0076); a machine at another location is
+    /// none of its to read.
     /// </summary>
     public async Task<MachineStatus?> StatusAsync(Machine machine, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        if (machine.Harness is not null || machine.Location != this.Location)
+        if (machine.Location != this.Location)
         {
             return null;
         }
@@ -127,8 +125,8 @@ public sealed class LocalProvider(
         }
     }
 
-    /// <summary><c>configure</c> (ADR-0044): Setup's <c>machine-configure</c> on its one machine, under the semaphore every action holds.</summary>
-    public Task ConfigureAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
+    /// <summary><c>maintain</c> (ADR-0044): Setup's <c>machine-configure</c> on its one machine, under the semaphore every action holds.</summary>
+    public Task MaintainAsync(IMachineWorkReporter work, CancellationToken cancellationToken) =>
         this.WorkAsync(work, () => this.actions.MachineConfigureAsync(work, cancellationToken), cancellationToken);
 
     /// <summary><c>update</c> (ADR-0044): Setup's <c>machine-update</c> on its one machine, under the semaphore every action holds.</summary>
@@ -164,14 +162,31 @@ public sealed class LocalProvider(
             },
             cancellationToken);
 
+    /// <summary>
+    /// <c>provision</c>, <c>start</c>, <c>stop</c>, <c>deprovision</c> (feature 0061 R7, ADR-0075): never given to a
+    /// machine-bound kind, whose machine is its own host, there from the claim; each fails, and nothing is run.
+    /// </summary>
+    public Task ProvisionAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => Never("provisioned");
+
+    /// <inheritdoc cref="ProvisionAsync"/>
+    public Task StartAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => Never("started by the platform");
+
+    /// <inheritdoc cref="ProvisionAsync"/>
+    public Task StopAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => Never("stopped by the platform");
+
+    /// <inheritdoc cref="ProvisionAsync"/>
+    public Task DeprovisionAsync(IMachineWorkReporter work, CancellationToken cancellationToken) => Never("deprovisioned");
+
+    private static Task Never(string done) =>
+        Task.FromException(new WorkFailedException($"{Name}'s machine is the supervisor's own host: it is never {done}."));
+
     // Machine work on its one machine, under the semaphore every action holds; a machine not its own fails before anything waits.
     private async Task WorkAsync(IMachineWorkReporter work, Func<Task> act, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(work);
-        var machine = Machine.Of(work.Assignment);
-        if (machine.Harness is not null || machine.Location != this.Location)
+        if (work.Machine.Location != this.Location)
         {
-            throw new WorkFailedException($"This supervisor's one machine is environment {this.Location}'s, not {machine}'s: nothing was run.");
+            throw new WorkFailedException($"This supervisor's one machine is at location {this.Location}, not {work.Machine.Location}: nothing was run.");
         }
 
         await this.acting.WaitAsync(cancellationToken);

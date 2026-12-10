@@ -4,12 +4,18 @@ namespace Cogito.Supervisor.Host.Work;
 
 /// <summary>
 /// An <see cref="IMachineWorkReporter"/> over the supervisor's <see cref="ConnectionClient"/> (feature 0029, ADR-0044):
-/// each phase is a signed report at the work's epoch, naming its machine as the assignment does. It remembers the last
+/// each phase is a signed report at the work's epoch, naming its machine by its id as the assignment does. It remembers the last
 /// phase and message reported.
 /// </summary>
 internal sealed class MachineWorkReporter(ConnectionClient client, string nodeId, MachineAssignment assignment) : IMachineWorkReporter
 {
     public MachineAssignment Assignment => assignment;
+
+    /// <summary>The machine the work names, as held (ADR-0076), set before the provider acts.</summary>
+    public Machine Machine { get; set; } = null!;
+
+    /// <summary>The declared environment the machine's location names (ADR-0064), set before the provider acts.</summary>
+    public ConfiguredEnvironment? Environment { get; set; }
 
     /// <summary>The last phase reported, or <see cref="MachinePhases.Pending"/> before any.</summary>
     public string Phase { get; private set; } = MachinePhases.Pending;
@@ -53,7 +59,5 @@ internal sealed class MachineWorkReporter(ConnectionClient client, string nodeId
     }
 
     private MachineWorkReport Report(string phase, string? message, string? outcome) =>
-        assignment.Harness is { } harness
-            ? new MachineWorkReport(null, harness, assignment.Epoch, phase, message, outcome)
-            : new MachineWorkReport(assignment.Location, null, assignment.Epoch, phase, message, outcome);
+        new(assignment.Machine, assignment.Epoch, phase, message, outcome);
 }
