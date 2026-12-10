@@ -807,11 +807,11 @@ public sealed class WorkServiceTests : IAsyncDisposable
 
         public Task<MachineStatus?> StatusAsync(Machine machine, CancellationToken cancellationToken) => Task.FromResult<MachineStatus?>(null);
 
-        public List<(string? Size, string? Version)> Provisions { get; } = [];
+        public List<(string Size, string Version)> Provisions { get; } = [];
 
         public Task ProvisionAsync(IMachineWorkReporter work, CancellationToken cancellationToken)
         {
-            this.Provisions.Add((work.Assignment.Size, work.Assignment.Version));
+            this.Provisions.Add((work.Assignment.Size ?? "(none)", work.Assignment.Version ?? "(none)"));
             return this.WorkAsync(work, MachinePhases.Provisioning, cancellationToken);
         }
 
