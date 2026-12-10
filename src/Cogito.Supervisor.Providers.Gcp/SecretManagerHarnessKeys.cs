@@ -3,9 +3,10 @@ using System.Security.Cryptography;
 namespace Cogito.Supervisor.Providers.Gcp;
 
 // The store keys of harnesses whose owners chose their supervisor's custody (R14, ADR-0047 step 1, ADR-0053's twin): each
-// the secret harness-<key> in the group's project, labelled cogito-harness, read by the supervisor alone and sealed to the
-// harness's VM at each install (ADR-0056). No VM has a service account, so none may read it. A key name is the harness,
-// or the harness whose key a restored one reads (feature 0036, ADR-0059): 32 hexadecimal digits either way.
+// the secret harness-<key> in the group's project, labelled cogito-harness, read by the supervisor alone and sealed to its
+// machine's VM at each install (ADR-0056). No VM has a service account, so none may read it, nor one harness another's on
+// a VM they share (feature 0061). A key name is the harness, or the harness whose key a restored one reads (feature 0036,
+// ADR-0059): 32 hexadecimal digits either way.
 internal sealed class SecretManagerHarnessKeys(IGcpCloud cloud, GcpOptions options)
 {
     // How many random bytes a key is (cogito2 ADR-0544): base64, as Setup's --store-key-sealed opens to (ADR-0056).

@@ -10,12 +10,12 @@ public sealed class SshLauncherTests
     private readonly FakeGcpCloud cloud = new();
     private readonly FakeSsh ssh = new();
     private readonly ListLogger logger = new();
-    private readonly HarnessVm vm;
+    private readonly MachineVm vm;
 
     public SshLauncherTests()
     {
         this.cloud.HostKeyOf = this.ssh.HostKeyOf;
-        this.vm = this.cloud.Add(Assignments.Harness);
+        this.vm = this.cloud.Add(Assignments.Machine);
     }
 
     [Test]

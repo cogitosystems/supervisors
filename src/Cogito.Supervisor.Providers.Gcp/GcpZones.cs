@@ -2,9 +2,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Providers.Gcp;
 
-// Where a harness's VM is made (R5, ADR-0072): in its environment's region alone, in the first of the region's UP zones
-// offering its type, in name order, trying the next on a capacity refusal. Any other refusal fails at once; when every
-// zone refuses, the action fails naming each zone and its refusal. No zone of another region is ever tried.
+// Where a machine's VM is made at its provision (R5, ADR-0072; feature 0061 R12): in its environment's region alone, in
+// the first of the region's UP zones offering its type, in name order, trying the next on a capacity refusal. Any other
+// refusal fails at once; when every zone refuses, the work fails naming each zone and its refusal. No zone of another
+// region is ever tried.
 internal sealed class GcpZones(IGcpCloud cloud, ILogger logger)
 {
     // A zone's region: its name but the last part.
@@ -15,7 +16,7 @@ internal sealed class GcpZones(IGcpCloud cloud, ILogger logger)
         return dash > 0 ? zone[..dash] : zone;
     }
 
-    public async Task<HarnessVm> CreateAsync(VmRequest request, GcpType type, CancellationToken cancellationToken)
+    public async Task<MachineVm> CreateAsync(VmRequest request, GcpType type, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(type);

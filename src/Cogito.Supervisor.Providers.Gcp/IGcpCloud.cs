@@ -22,12 +22,10 @@ internal interface IGcpCloud
     // order; none for a region Compute Engine doesn't know.
     Task<IReadOnlyList<GcpType>> TypesAsync(string region, CancellationToken ct);
 
-    // R4: the harness's VM in the region's zones: the one labelled cogito-harness=<harness>, or else one named
-    // harness-<harness> however it is labelled, for the provider to refuse; null: none.
-    Task<HarnessVm?> FindAsync(string region, string harness, CancellationToken ct);
-
-    // R16: every VM in the regions labelled cogito-harness.
-    Task<IReadOnlyList<HarnessVm>> ListAsync(IReadOnlyList<string> regions, CancellationToken ct);
+    // R4, feature 0061 R12: the machine's VM in the region's zones: the one labelled cogito-machine=<machine>, or else one
+    // named machine-<machine> however it is labelled, for the provider to refuse; null: none. Its zone is never stored
+    // (ADR-0072).
+    Task<MachineVm?> FindAsync(string region, string machine, CancellationToken ct);
 
     // R6: whether the VPC cogito, the template's, is there.
     Task<bool> NetworkExistsAsync(CancellationToken ct);
@@ -37,20 +35,20 @@ internal interface IGcpCloud
 
     // R5: one VM, as R5 has it, in the zone, waiting until it is made.
     // ZoneCapacityException: the zone has no capacity for the type now.
-    Task<HarnessVm> CreateAsync(VmRequest request, string zone, CancellationToken ct);
+    Task<MachineVm> CreateAsync(VmRequest request, string zone, CancellationToken ct);
 
     // R13: starts it in its zone and waits for RUNNING; a start refused for capacity fails (WorkFailedException).
-    Task StartAsync(HarnessVm vm, CancellationToken ct);
+    Task StartAsync(MachineVm vm, CancellationToken ct);
 
     // R13: stops it and waits for TERMINATED.
-    Task StopAsync(HarnessVm vm, CancellationToken ct);
+    Task StopAsync(MachineVm vm, CancellationToken ct);
 
     // R9, R15: deletes it and its disk, waiting until it is gone; one already gone is not an error.
-    Task DeleteAsync(HarnessVm vm, CancellationToken ct);
+    Task DeleteAsync(MachineVm vm, CancellationToken ct);
 
     // R7: its Ed25519 host key as its guest attributes publish it (hostkeys/ssh-ed25519): the key's base64, with or without
     // its type before it; null: none published yet.
-    Task<string?> HostKeyAsync(HarnessVm vm, CancellationToken ct);
+    Task<string?> HostKeyAsync(MachineVm vm, CancellationToken ct);
 
     // R10: registers the public key (OpenSSH's one line) to the service account's login profile for its lifetime, and
     // answers its POSIX user name.
@@ -80,9 +78,9 @@ internal sealed record GcpZone(string Name, bool Up);
 // A machine type a region offers, and the zones offering it, in name order (R3).
 internal sealed record GcpType(ProviderType Type, IReadOnlyList<string> Zones);
 
-// A VM, by its name and zone: its label cogito-harness (null: none), its machine type, architecture (x64 or arm64),
-// internal address, whether it was made with a vTPM, and its state.
-internal sealed record HarnessVm(string Name, string Zone, string? Harness, string Type, string Architecture, string? InternalAddress, bool Tpm, VmState State)
+// A machine's VM (feature 0061, ADR-0075), by its name and zone: its label cogito-machine (null: none), its machine type,
+// architecture (x64 or arm64), internal address, whether it was made with a vTPM, and its state.
+internal sealed record MachineVm(string Name, string Zone, string? Machine, string Type, string Architecture, string? InternalAddress, bool Tpm, VmState State)
 {
     // Its region: its zone's name but the last part (europe-west6-a is in europe-west6).
     public string Region => GcpZones.RegionOf(this.Zone);
@@ -97,8 +95,9 @@ internal enum VmState
     Other,
 }
 
-// A VM to make (R5): its harness, region, type, architecture (x64 or arm64) and user data.
-internal sealed record VmRequest(string Harness, string Region, string Type, string Architecture, string UserData);
+// A VM to make (R5): its machine (32 hexadecimal digits, ADR-0075), region, type, architecture (x64 or arm64) and user
+// data. It is given no service account (ADR-0056).
+internal sealed record VmRequest(string Machine, string Region, string Type, string Architecture, string UserData);
 
 // A creation a zone refused for its capacity (ZONE_RESOURCE_POOL_EXHAUSTED, ADR-0072), with GCP's message.
 internal sealed class ZoneCapacityException(string zone, string message) : Exception(message)

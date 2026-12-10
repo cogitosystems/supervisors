@@ -53,7 +53,7 @@ resource "google_project_service" "apis" {
 resource "google_service_account" "supervisor" {
   account_id   = local.name
   display_name = "Cogito supervisor"
-  description  = "The gcp supervisor: makes, reaches and removes the group's harness VMs (feature 0051)."
+  description  = "The gcp supervisor: makes, reaches and removes the group's machines' VMs (feature 0051, feature 0061)."
   depends_on   = [google_project_service.apis]
 }
 
@@ -75,17 +75,17 @@ resource "google_service_account_iam_member" "supervisor_uses_itself" {
 resource "google_compute_network" "cogito" {
   name                    = local.network
   auto_create_subnetworks = true
-  description             = "cogito: the harnesses' VMs and their supervisor (ADR-0070)"
+  description             = "cogito: the machines' VMs and their supervisor (ADR-0070)"
   depends_on              = [google_project_service.apis]
 }
 
 resource "google_compute_firewall" "ssh" {
   name        = "cogito-ssh"
   network     = google_compute_network.cogito.id
-  description = "cogito: SSH to the harnesses' VMs from their supervisor alone (ADR-0068, ADR-0071)"
+  description = "cogito: SSH to the machines' VMs from their supervisor alone (ADR-0068, ADR-0071, feature 0061)"
   direction   = "INGRESS"
   source_tags = ["cogito-supervisor"]
-  target_tags = ["cogito-harness"]
+  target_tags = ["cogito-machine"]
 
   allow {
     protocol = "tcp"
@@ -98,7 +98,7 @@ resource "google_compute_router" "cogito" {
   name        = "${local.network}-${var.region}"
   region      = var.region
   network     = google_compute_network.cogito.id
-  description = "cogito: the outbound route of the region's harness VMs and supervisor (ADR-0070)"
+  description = "cogito: the outbound route of the region's machines' VMs and supervisor (ADR-0070)"
 }
 
 resource "google_compute_router_nat" "cogito" {

@@ -20,7 +20,7 @@ internal sealed class FakeGcpCloud : IGcpCloud
 
     public Dictionary<string, List<GcpType>> Types { get; } = new(StringComparer.Ordinal);
 
-    public Dictionary<string, HarnessVm> Vms { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, MachineVm> Vms { get; } = new(StringComparer.Ordinal);
 
     // Zones refusing a creation for capacity, and zones refusing it otherwise (a quota), each with GCP's message.
     public HashSet<string> OutOfCapacity { get; } = new(StringComparer.Ordinal);
@@ -72,14 +72,15 @@ internal sealed class FakeGcpCloud : IGcpCloud
         return Task.FromResult<IReadOnlyList<GcpType>>(this.Types.GetValueOrDefault(region) ?? []);
     }
 
-    public Task<HarnessVm?> FindAsync(string region, string harness, CancellationToken ct)
-    {
-        var inRegion = this.Vms.Values.Where(vm => vm.Region == region).ToList();
-        return Task.FromResult(inRegion.FirstOrDefault(vm => vm.Harness == harness) ?? inRegion.FirstOrDefault(vm => vm.Name == $"harness-{harness}"));
-    }
+    // The regions a VM was looked for in, in order.
+    public List<string> Finds { get; } = [];
 
-    public Task<IReadOnlyList<HarnessVm>> ListAsync(IReadOnlyList<string> regions, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<HarnessVm>>([.. this.Vms.Values.Where(vm => vm.Harness is not null && regions.Contains(vm.Region))]);
+    public Task<MachineVm?> FindAsync(string region, string machine, CancellationToken ct)
+    {
+        this.Finds.Add(region);
+        var inRegion = this.Vms.Values.Where(vm => vm.Region == region).ToList();
+        return Task.FromResult(inRegion.FirstOrDefault(vm => vm.Machine == machine) ?? inRegion.FirstOrDefault(vm => vm.Name == $"machine-{machine}"));
+    }
 
     public Task<bool> NetworkExistsAsync(CancellationToken ct) => Task.FromResult(this.NetworkExists);
 
@@ -94,7 +95,7 @@ internal sealed class FakeGcpCloud : IGcpCloud
         return Task.FromResult(true);
     }
 
-    public Task<HarnessVm> CreateAsync(VmRequest request, string zone, CancellationToken ct)
+    public Task<MachineVm> CreateAsync(VmRequest request, string zone, CancellationToken ct)
     {
         this.CreationsTried.Add(zone);
         if (this.OutOfCapacity.Contains(zone))
@@ -104,10 +105,10 @@ internal sealed class FakeGcpCloud : IGcpCloud
 
         if (this.Refusing.TryGetValue(zone, out var refusal))
         {
-            throw new WorkFailedException($"Compute Engine refused making harness-{request.Harness} in {zone}: {refusal}");
+            throw new WorkFailedException($"Compute Engine refused making machine-{request.Machine} in {zone}: {refusal}");
         }
 
-        var vm = new HarnessVm($"harness-{request.Harness}", zone, request.Harness, request.Type, request.Architecture, $"10.172.0.{this.Vms.Count + 2}", this.Tpm, VmState.Running);
+        var vm = new MachineVm($"machine-{request.Machine}", zone, request.Machine, request.Type, request.Architecture, $"10.172.0.{this.Vms.Count + 2}", this.Tpm, VmState.Running);
         this.Vms[vm.Name] = vm;
         this.Created.Add((request, zone));
         this.Events.Add($"vm {vm.Name} in {zone}");
@@ -115,7 +116,7 @@ internal sealed class FakeGcpCloud : IGcpCloud
         return Task.FromResult(vm);
     }
 
-    public Task StartAsync(HarnessVm vm, CancellationToken ct)
+    public Task StartAsync(MachineVm vm, CancellationToken ct)
     {
         if (this.StartRefused.Contains(vm.Zone))
         {
@@ -127,21 +128,21 @@ internal sealed class FakeGcpCloud : IGcpCloud
         return Task.CompletedTask;
     }
 
-    public Task StopAsync(HarnessVm vm, CancellationToken ct)
+    public Task StopAsync(MachineVm vm, CancellationToken ct)
     {
         this.Vms[vm.Name] = this.Vms[vm.Name] with { State = VmState.Stopped };
         this.Events.Add($"stop {vm.Name}");
         return Task.CompletedTask;
     }
 
-    public Task DeleteAsync(HarnessVm vm, CancellationToken ct)
+    public Task DeleteAsync(MachineVm vm, CancellationToken ct)
     {
         this.Vms.Remove(vm.Name);
         this.Events.Add($"delete {vm.Name}");
         return Task.CompletedTask;
     }
 
-    public Task<string?> HostKeyAsync(HarnessVm vm, CancellationToken ct) => Task.FromResult(this.HostKeys.GetValueOrDefault(vm.Name));
+    public Task<string?> HostKeyAsync(MachineVm vm, CancellationToken ct) => Task.FromResult(this.HostKeys.GetValueOrDefault(vm.Name));
 
     public Task<string> RegisterLoginKeyAsync(string publicKey, TimeSpan lifetime, CancellationToken ct)
     {
@@ -175,10 +176,10 @@ internal sealed class FakeGcpCloud : IGcpCloud
         return Task.FromResult(deleted);
     }
 
-    // A VM there already, as a test begins.
-    public HarnessVm Add(string harness, string zone = "europe-west6-a", VmState state = VmState.Running, string? label = "", string type = "e2-standard-2")
+    // A machine's VM there already, as a test begins: labelled as the machine's unless label says otherwise (null: none).
+    public MachineVm Add(string machine, string zone = "europe-west6-a", VmState state = VmState.Running, string? label = "", string type = "e2-standard-2")
     {
-        var vm = new HarnessVm($"harness-{harness}", zone, label == string.Empty ? harness : label, type, "x64", "10.172.0.9", true, state);
+        var vm = new MachineVm($"machine-{machine}", zone, label == string.Empty ? machine : label, type, "x64", "10.172.0.9", true, state);
         this.Vms[vm.Name] = vm;
         this.HostKeys[vm.Name] = this.HostKeyOf?.Invoke(vm.Name);
         return vm;

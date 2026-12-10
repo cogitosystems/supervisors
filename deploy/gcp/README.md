@@ -3,7 +3,7 @@
 A worked example of standing up one supervisor of the `gcp` variant (feature 0051, ADR-0071): one
 `gcloud infra-manager deployments apply`. It runs `ghcr.io/cogitosystems/supervisor-gcp:<version>` as a Cloud Run
 worker pool of one instance, as a service account that may act only in the group's project (ADR-0069), inside the VPC
-`cogito` so that it reaches its harnesses' VMs over SSH (ADR-0068), with its store and its harnesses' keys in Secret
+`cogito` so that it reaches its machines' VMs over SSH (ADR-0068), with its store and its harnesses' keys in Secret
 Manager and its log in Cloud Logging. The template is an example, not the only way: the image runs anywhere the service
 account reaches Google Cloud and the VPC ([the container README](../container/README.md)).
 
@@ -26,7 +26,7 @@ In the group's project:
   `roles/secretmanager.admin` (its store and its harnesses' keys) and `roles/browser` (the project's number), and
   `roles/iam.serviceAccountUser` on itself. The project is the boundary: give it a project of its own (ADR-0069);
 - the **VPC `cogito`**, in auto mode, so that every region has its subnet `cogito`, and one firewall rule,
-  `cogito-ssh`: TCP 22 from the supervisor's network tag, `cogito-supervisor`, to VMs tagged `cogito-harness`. Nothing
+  `cogito-ssh`: TCP 22 from the supervisor's network tag, `cogito-supervisor`, to VMs tagged `cogito-machine`. Nothing
   else is admitted, and no VM has an external address (ADR-0070);
 - this region's **router and NAT**, `cogito-<region>`, through which the supervisor and the region's VMs reach out;
 - a **remote repository**, `ghcr`, of `ghcr.io`: Cloud Run pulls only from Artifact Registry and Docker Hub;
@@ -37,19 +37,24 @@ In the group's project:
   plain environment variable, which anyone who may read the worker pool can see: it enrols the supervisor once, and is
   spent once it has connected (ADR-0023).
 
-The supervisor makes everything else itself, as it deploys harnesses: in each other region of its settings, the router
-and NAT `cogito-<region>` (kept); per harness a VM `harness-<id>` with its disk, labelled `cogito-harness=<id>`,
-deleted with it; and its key `harness-<id>` where it holds it. Its own secrets are `<StoreName>-supervisor-private-key`,
-`-supervisor-platform-url`, `-supervisor-node-id` and `-supervisor-enrollment-token`.
+The supervisor makes everything else itself, as the platform has it (feature 0061, ADR-0075): in each other region of
+its settings, the router and NAT `cogito-<region>` (kept); per machine the platform names a VM `machine-<id>` with its
+disk, labelled `cogito-machine=<id>` and tagged `cogito-machine`, made when the platform provisions the machine, stopped
+and started when it stops and starts it, and deleted with its disk when it deprovisions it. Several of an account's
+harnesses share one machine's VM, each its own gateway on it; deploying or removing a harness installs or removes its
+gateway alone, and never makes, stops or deletes the VM. Each harness whose key it holds has its key `harness-<id>`,
+labelled `cogito-harness=<id>`. Its own secrets are `<StoreName>-supervisor-private-key`, `-supervisor-platform-url`,
+`-supervisor-node-id` and `-supervisor-enrollment-token`.
 
-A VM is Debian 13 with Shielded VM's vTPM, which seals the harness's store key; a type or image without one makes a
-weak host, said so in the work's reference (`no TPM`) and the log. A VM is made only in its environment's region,
-trying the region's zones that offer its type in turn when one has no capacity; it is never made in another region
-(ADR-0072).
+A VM is Debian 13 with Shielded VM's vTPM, which seals each of its harnesses' store keys; a type or image without one
+makes a weak host, said so in the log. A VM is made only in its environment's region, trying the region's zones that
+offer its type in turn when one has no capacity; it is never made in another region (ADR-0072). A VM made before
+protocol `1.12`, `harness-<id>`, is not adopted: its harness is deployed again, and you delete it (ADR-0079). A supervisor deployed before then is deployed again with
+this template, whose SSH rule targets `cogito-machine` in place of `cogito-harness`.
 
 What it costs, roughly: the worker pool (about $25 a month at 1 vCPU), each region's NAT (about $1 a month per VM and
 $0.045 a GB), and Secret Manager ($0.06 a month a secret version: five for the supervisor, one per harness that keeps its
-key there). Each harness is its VM and a 64 GiB balanced disk; while it is disabled, only the disk.
+key there). Each machine is its VM and a 64 GiB balanced disk; while the platform has it stopped, only the disk.
 
 ## Before
 
@@ -106,7 +111,8 @@ done
 
 ## Removing it
 
-1. Remove its harnesses in the web app (each removal deletes its VM and its key), then delete the supervisor there.
+1. Remove its harnesses in the web app (each removal removes its gateway and deletes its key; the platform deprovisions
+   each machine left with none, which deletes its VM), then delete the supervisor there.
 2. Delete the deployment:
 
    ```bash
