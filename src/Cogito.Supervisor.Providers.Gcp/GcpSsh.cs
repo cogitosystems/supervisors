@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Providers.Gcp;
 
-// The one channel onto a harness's VM (R7, ADR-0068): an SSH session to its internal address, port 22, as the supervisor's
+// The one channel onto a machine's VM (R7, ADR-0068): an SSH session to its internal address, port 22, as the supervisor's
 // OS Login user, the VM's host key checked against the one its guest attributes publish. A VM that publishes none, or
 // presents another, is sent nothing. Each session is logged at Debug with its VM, what it ran, its exit code and how long
 // it took; never its standard input.
@@ -13,7 +13,7 @@ internal sealed class GcpSsh(IGcpCloud cloud, ISshClient ssh, OsLoginKeys keys, 
 
     // Runs command on vm. what: what it is, for the log (Setup's target, a script, the bootstrap's wait).
     // WorkFailedException: the VM has no internal address or host key, presents another key, or can't be reached.
-    public async Task<SshResult> RunAsync(HarnessVm vm, string what, string command, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken)
+    public async Task<SshResult> RunAsync(MachineVm vm, string what, string command, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(vm);
         var address = vm.InternalAddress ?? throw new WorkFailedException($"{vm.Name} has no internal address: nothing was sent.");

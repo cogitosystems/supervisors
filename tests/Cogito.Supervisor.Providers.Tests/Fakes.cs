@@ -13,6 +13,8 @@ internal sealed class FakeWork(WorkAssignment assignment) : IWorkReporter
 
     public WorkAssignment Assignment => assignment;
 
+    public Machine Machine { get; set; } = Machine.Of("3f8e7d6c5b4a49388271605f4e3d2c1b", "c93af13b7a01449a86dbfab4b3f7b0ec");
+
     public ConfiguredEnvironment? Environment { get; set; }
 
     public List<(string Phase, string? Message, string? Reference)> Reports { get; } = [];
@@ -20,7 +22,7 @@ internal sealed class FakeWork(WorkAssignment assignment) : IWorkReporter
     public int KeysAsked { get; private set; }
 
     public static WorkAssignment Deploy(string harness, string version = "1.2.0") =>
-        new(harness, 1, DateTimeOffset.UtcNow.AddMinutes(5), WorkAssignment.Deploy, true, version, new WorkTarget(1, "running"), "echo", [], "here", "small", null);
+        new(harness, "3f8e7d6c5b4a49388271605f4e3d2c1b", 1, DateTimeOffset.UtcNow.AddMinutes(5), WorkAssignment.Deploy, true, version, new WorkTarget(1, "running"), "echo", [], null);
 
     public Task ReportAsync(string phase, string? message = null, string? reference = null, CancellationToken cancellationToken = default)
     {

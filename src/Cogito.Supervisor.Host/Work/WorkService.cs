@@ -22,7 +22,13 @@ namespace Cogito.Supervisor.Host.Work;
 /// <c>harness:&lt;id&gt;</c>) under the same rules, through the provider's <see cref="IMachineProvider"/>: a
 /// <c>configure</c> or <c>update</c> that returned has its machine read and reported, then ends done; a <c>reboot</c> that
 /// returned has its machine read and reported and sends no done, since the platform ends it once the machine is back, and
-/// is not taken again at its epoch. With a provider that has no machines, each piece of machine work fails at once.
+/// is not taken again at its epoch. With a provider that has no machines, each piece of machine work fails at once. Since
+/// protocol <c>1.12</c> (feature 0061, ADR-0075, ADR-0076) it keeps the machines its latest read of its work holds
+/// (<see cref="HeldMachines"/>), and every piece of work, a harness's or a machine's, names its machine: one not held, or
+/// held at a location the supervisor doesn't declare, fails before the provider sees it; otherwise the provider is given
+/// the machine and the environment its location names. A machine-bound provider's machine is never provisioned, started,
+/// stopped or deprovisioned: that work fails here (R7). Machine work that leaves its machine gone or stopped doesn't have
+/// it read.
 /// </summary>
 public sealed class WorkService(
     ConnectionClient client,
@@ -33,8 +39,12 @@ public sealed class WorkService(
     PreflightSignal? preflight = null,
     IRefusalState? refusals = null,
     MachineReadSignal? machines = null,
-    CatalogueSource? catalogue = null) : BackgroundService
+    CatalogueSource? catalogue = null,
+    HeldMachines? held = null) : BackgroundService
 {
+    // the machines the platform has the supervisor hold, from its latest read of its work (feature 0061 R3, ADR-0076)
+    private readonly HeldMachines held = held ?? new HeldMachines();
+
     /// <summary>How long machine work waits for its machine to be read and reported before it goes on without.</summary>
     internal static readonly TimeSpan MachineReadLimit = TimeSpan.FromMinutes(5);
 
@@ -157,6 +167,9 @@ public sealed class WorkService(
         await this.taking.WaitAsync(cancellationToken);
         try
         {
+            // the machines it holds first: every piece of work names one of them (R3, R4)
+            this.held.Set(work.Held);
+
             foreach (var assignment in work.Assignments ?? [])
             {
                 this.Start(KeyOf(assignment), assignment.Epoch, () => this.CarryOutAsync(nodeId, assignment, cancellationToken), nodeId, cancellationToken);
@@ -182,7 +195,27 @@ public sealed class WorkService(
 
     private static string KeyOf(WorkAssignment assignment) => $"harness:{assignment.Harness}";
 
-    private static string KeyOf(MachineAssignment assignment) => $"machine:{Machine.Of(assignment).Key}";
+    private static string KeyOf(MachineAssignment assignment) =>
+        $"machine:{(Guid.TryParse(assignment.Machine, out var id) ? id.ToString("N") : assignment.Machine)}";
+
+    /// <summary>
+    /// The machine a piece of work names, as held, and the declared environment its location names (R4): one not held, or
+    /// held at a location the supervisor doesn't declare, fails the work before the provider sees it.
+    /// </summary>
+    private async Task<(Machine Machine, ConfiguredEnvironment? Environment)> ResolveAsync(string named, CancellationToken cancellationToken)
+    {
+        var holding = this.held.Find(named) ?? throw new WorkFailedException($"Machine {named} is not one this supervisor holds.");
+        var machine = Machine.Of(holding.Machine, holding.Location);
+        if (catalogue is null)
+        {
+            return (machine, null);
+        }
+
+        var environment = await catalogue.EnvironmentAtAsync(holding.Location, cancellationToken)
+            ?? throw new WorkFailedException(
+                $"Machine {machine.Id} is held at the location {holding.Location}, which is not one of this supervisor's environments.");
+        return (machine, environment);
+    }
 
     /// <summary>Starts a piece of work unless the same key's is under way, whose newer epoch is then remembered.</summary>
     private void Start(string key, int epoch, Func<Task> carryOut, string nodeId, CancellationToken cancellationToken)
@@ -223,24 +256,23 @@ public sealed class WorkService(
     {
         var reporter = new WorkReporter(client, nodeId, assignment);
         logger.LogInformation(
-            "Carrying out {Action} of harness {Harness} at epoch {Epoch} (generation {Generation}, {Run}).",
+            "Carrying out {Action} of harness {Harness} on machine {Machine} at epoch {Epoch} (generation {Generation}, {Run}).",
             assignment.Action,
             assignment.Harness,
+            assignment.Machine,
             assignment.Epoch,
             assignment.Target?.Generation,
             assignment.Target?.Run);
 
         string outcome;
         string? message = null;
+        Machine? machine = null;
         try
         {
-            // the environment its location names, of those the supervisor declares (ADR-0064): one it doesn't declare fails
-            // before the provider sees it
-            if (assignment.Location is { Length: > 0 } location && catalogue is not null)
-            {
-                reporter.Environment = await catalogue.EnvironmentAtAsync(location, cancellationToken)
-                    ?? throw new WorkFailedException($"The location {location} is not one of this supervisor's environments.");
-            }
+            // the machine it names, as held, and the environment its location names, of those the supervisor declares
+            // (R4, ADR-0064, ADR-0076): one not held, or at a location it doesn't declare, fails before the provider sees it
+            (machine, reporter.Environment) = await this.ResolveAsync(assignment.Machine, cancellationToken);
+            reporter.Machine = machine;
 
             await this.ActAsync(reporter, cancellationToken);
             outcome = "done";
@@ -269,8 +301,11 @@ public sealed class WorkService(
 
         var ended = await reporter.EndAsync(outcome, message, cancellationToken);
 
-        // the action changed its machine, or tried to: it is read and reported again (R6, ADR-0043)
-        machines?.Request(assignment.Harness, assignment.Location);
+        // the action changed its machine, or tried to: it is read and reported again (R3, ADR-0043)
+        if (machine is not null)
+        {
+            machines?.Request(machine);
+        }
 
         // a failed action may be the supervisor's own want, which its next preflight says (ADR-0329)
         if (outcome == "failed")
@@ -280,9 +315,10 @@ public sealed class WorkService(
 
         logger.Log(
             outcome == "done" ? LogLevel.Information : LogLevel.Warning,
-            "{Action} of harness {Harness} at epoch {Epoch}: {Outcome}{Message} (the platform {Ended}).",
+            "{Action} of harness {Harness} on machine {Machine} at epoch {Epoch}: {Outcome}{Message} (the platform {Ended}).",
             assignment.Action,
             assignment.Harness,
+            assignment.Machine,
             assignment.Epoch,
             outcome,
             message is null ? string.Empty : $", {message}",
@@ -292,24 +328,34 @@ public sealed class WorkService(
     private async Task CarryOutAsync(string nodeId, MachineAssignment assignment, CancellationToken cancellationToken)
     {
         var reporter = new MachineWorkReporter(client, nodeId, assignment);
-        var machine = Machine.Of(assignment);
         logger.LogInformation(
-            "Carrying out {Action} of machine {Machine} at epoch {Epoch} (maintenance {Maintenance}).",
+            "Carrying out {Action} of machine {Machine} at epoch {Epoch}{Detail}.",
             assignment.Action,
-            assignment.Named,
+            assignment.Machine,
             assignment.Epoch,
-            assignment.Maintenance);
+            assignment.Action switch
+            {
+                MachineAssignment.Maintain => $" (maintenance {assignment.Maintenance})",
+                MachineAssignment.Provision => $" (size {assignment.Size}, version {assignment.Version})",
+                _ => string.Empty,
+            });
 
         string outcome;
         string? message = null;
+        Machine? machine = null;
         try
         {
+            // the machine it names, as held, in the environment its location names (R4): one not held fails before the
+            // provider sees it
+            (machine, reporter.Environment) = await this.ResolveAsync(assignment.Machine, cancellationToken);
+            reporter.Machine = machine;
+
             await this.ActAsync(reporter, cancellationToken);
             outcome = "done";
         }
         catch (AssignmentLostException lost)
         {
-            logger.LogWarning("Stopped acting on machine {Machine}: {Reason}", assignment.Named, lost.Message);
+            logger.LogWarning("Stopped acting on machine {Machine}: {Reason}", assignment.Machine, lost.Message);
             return;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -324,7 +370,7 @@ public sealed class WorkService(
         catch (Exception exception)
         {
             // whatever the provider met, the attempt failed: the platform decides what follows
-            logger.LogWarning(exception, "{Action} of machine {Machine} failed.", assignment.Action, assignment.Named);
+            logger.LogWarning(exception, "{Action} of machine {Machine} failed.", assignment.Action, assignment.Machine);
             outcome = "failed";
             message = exception.Message;
         }
@@ -333,19 +379,19 @@ public sealed class WorkService(
         {
             // no done: the platform ends a reboot once the machine reports a later boot and its harnesses beat again (R11)
             this.rebooted[KeyOf(assignment)] = assignment.Epoch;
-            await this.ReadAsync(machine, cancellationToken);
+            await this.ReadAsync(machine!, cancellationToken);
             logger.LogInformation(
                 "{Action} of machine {Machine} at epoch {Epoch}: rebooting (the platform ends it once the machine is back).",
                 assignment.Action,
-                assignment.Named,
+                assignment.Machine,
                 assignment.Epoch);
             return;
         }
 
-        if (outcome == "done")
+        if (outcome == "done" && assignment.Action is not (MachineAssignment.Stop or MachineAssignment.Deprovision))
         {
-            // the machine as the work left it, reported before the work ends (R10)
-            await this.ReadAsync(machine, cancellationToken);
+            // the machine as the work left it, reported before the work ends (R6), unless it is stopped or gone
+            await this.ReadAsync(machine!, cancellationToken);
         }
 
         var ended = await reporter.EndAsync(outcome, message, cancellationToken);
@@ -353,7 +399,11 @@ public sealed class WorkService(
         if (outcome == "failed")
         {
             // the work may have changed its machine, or tried to: it is read again, and the supervisor checks itself
-            _ = machines?.ReadAsync(machine, CancellationToken.None);
+            if (machine is not null)
+            {
+                _ = machines?.ReadAsync(machine, CancellationToken.None);
+            }
+
             preflight?.Request();
         }
 
@@ -361,7 +411,7 @@ public sealed class WorkService(
             outcome == "done" ? LogLevel.Information : LogLevel.Warning,
             "{Action} of machine {Machine} at epoch {Epoch}: {Outcome}{Message} (the platform {Ended}).",
             assignment.Action,
-            assignment.Named,
+            assignment.Machine,
             assignment.Epoch,
             outcome,
             message is null ? string.Empty : $", {message}",
@@ -392,12 +442,23 @@ public sealed class WorkService(
         {
             // a provider without machines takes no machine work (R9)
             return Task.FromException(new WorkFailedException(
-                $"This supervisor's provider, {provider.Kind}, has no machines: it can't {work.Assignment.Action} machine {work.Assignment.Named}."));
+                $"This supervisor's provider, {provider.Kind}, has no machines: it can't {work.Assignment.Action} {work.Assignment.Named}."));
+        }
+
+        // a machine-bound provider's machine is its own host, there from the claim: never provisioned, started, stopped or
+        // deprovisioned (R7, ADR-0075)
+        if (client.Connector.MachineBound && LifecycleVerb(work.Assignment.Action) is { } verb)
+        {
+            return Task.FromException(new WorkFailedException($"{provider.Kind}'s machine is the supervisor's own host: it is never {verb}."));
         }
 
         return work.Assignment.Action switch
         {
-            MachineAssignment.Configure => machine.ConfigureAsync(work, cancellationToken),
+            MachineAssignment.Provision => machine.ProvisionAsync(work, cancellationToken),
+            MachineAssignment.Start => machine.StartAsync(work, cancellationToken),
+            MachineAssignment.Stop => machine.StopAsync(work, cancellationToken),
+            MachineAssignment.Deprovision => machine.DeprovisionAsync(work, cancellationToken),
+            MachineAssignment.Maintain => machine.MaintainAsync(work, cancellationToken),
             MachineAssignment.Update => machine.UpdateAsync(work, cancellationToken),
             MachineAssignment.Reboot => machine.RebootAsync(work, cancellationToken),
 
@@ -405,6 +466,17 @@ public sealed class WorkService(
             _ => throw new WorkFailedException($"This supervisor does not know the machine action '{work.Assignment.Action}'."),
         };
     }
+
+    // What a lifecycle action does to a machine, as a refusal names it; none for the machine's upkeep.
+    private static string? LifecycleVerb(string action) =>
+        action switch
+        {
+            MachineAssignment.Provision => "provisioned",
+            MachineAssignment.Start => "started by the platform",
+            MachineAssignment.Stop => "stopped by the platform",
+            MachineAssignment.Deprovision => "deprovisioned",
+            _ => null,
+        };
 
     // Why an assignment's key_of is refused (feature 0036 R2): not 32 hexadecimal digits, or under a custody other than
     // supervisor; null when it is absent or may be acted on.

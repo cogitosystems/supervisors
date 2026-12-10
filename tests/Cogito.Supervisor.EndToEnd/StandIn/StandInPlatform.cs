@@ -36,8 +36,11 @@ public sealed record StandInAssignment(
     string Harness, int Epoch, string Action, string? Version, int Generation, string Run, string? Address, string? Sha256, string? Custody = null,
     bool KeepKey = false, string? KeyOf = null);
 
-/// <summary>Machine work as the stand-in holds it (machines.md): on its environment's machine, until a report ends it.</summary>
-public sealed record StandInMachineWork(string Location, int Epoch, string Action, string Maintenance);
+/// <summary>
+/// Machine work as the stand-in holds it (machines.md): on its one machine, by id (protocol 1.12), until a report ends it;
+/// a provision with the size and version it is made at.
+/// </summary>
+public sealed record StandInMachineWork(string Machine, int Epoch, string Action, string? Maintenance, string? Size = null, string? Version = null);
 
 /// <summary>
 /// The platform, standing in (ADR-0013): an ASP.NET Core server on a loopback port speaking <c>protocol/</c> to one

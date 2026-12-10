@@ -73,7 +73,8 @@ public sealed record WorkTarget(int Generation, string? Run);
 public sealed record WorkBundle(string Rid, string Address, string Sha256);
 
 /// <summary>
-/// One of a supervisor's live assignments (ADR-0300, ADR-0304): the harness, the epoch every report carries, when it
+/// One of a supervisor's live assignments (ADR-0300, ADR-0304): the harness, the machine its gateway is on (protocol
+/// <c>1.12</c>, ADR-0075), which <see cref="WorkAssignments.Held"/> places in an environment, the epoch every report carries, when it
 /// expires unless a report renews it, the one action to take, whether a removal keeps the data, the version to run
 /// (none: the supervisor's own build), and the target it reaches; then the runtime the harness runs and its release's
 /// bundles (ADR-0454), which a platform before feature 0184 sends neither of; and who holds the harness's store key,
@@ -84,6 +85,7 @@ public sealed record WorkBundle(string Rid, string Address, string Sha256);
 /// </summary>
 public sealed record WorkAssignment(
     string Harness,
+    string Machine,
     int Epoch,
     DateTimeOffset ExpiresAt,
     string Action,
@@ -92,8 +94,6 @@ public sealed record WorkAssignment(
     WorkTarget? Target,
     string? Runtime = null,
     IReadOnlyList<WorkBundle>? Bundles = null,
-    string? Location = null,
-    string? Size = null,
     string? Custody = null,
     bool KeepKey = false,
     string? KeyOf = null)
@@ -119,34 +119,54 @@ public sealed record WorkAssignment(
 
 /// <summary>
 /// A piece of machine work the platform gives a supervisor (feature 0029, ADR-0044, protocol <c>1.6</c>): the machine,
-/// named by exactly one of <see cref="Location"/>, the location of a machine-bound environment (protocol <c>1.9</c>), or
-/// <see cref="Harness"/>, 32 hexadecimal digits; the epoch every report carries; when it expires unless a report renews
-/// it; the one action to take, <c>configure</c>, <c>update</c> or <c>reboot</c>; and the maintenance level the
-/// environment's owner chose, which <c>configure</c> configures the machine to.
+/// by its id, 32 hexadecimal digits (protocol <c>1.12</c>, ADR-0075); the epoch every report carries; when it expires
+/// unless a report renews it; the one action to take, the machine's lifecycle (<c>provision</c>, <c>start</c>,
+/// <c>stop</c>, <c>deprovision</c>) or its upkeep (<c>update</c>, <c>reboot</c>, <c>maintain</c>); the maintenance
+/// level the environment's owner chose, which <c>maintain</c> configures the machine to; and on a <c>provision</c>, the
+/// machine's size and the current version and its bundles, which bootstrap the server (ADR-0077).
 /// </summary>
 public sealed record MachineAssignment(
-    string? Location,
-    string? Harness,
+    string Machine,
     int Epoch,
     DateTimeOffset ExpiresAt,
     string Action,
-    string? Maintenance)
+    string? Maintenance = null,
+    string? Size = null,
+    string? Version = null,
+    IReadOnlyList<WorkBundle>? Bundles = null)
 {
-    public const string Configure = "configure";
+    public const string Provision = "provision";
+
+    public const string Start = "start";
+
+    public const string Stop = "stop";
 
     public const string Update = "update";
 
     public const string Reboot = "reboot";
 
-    /// <summary>The machine as a log line names it: <c>environment default</c>, <c>harness 0f8e…</c>.</summary>
-    public string Named => this.Harness is { } harness ? $"harness {harness}" : $"environment {this.Location}";
+    public const string Maintain = "maintain";
+
+    public const string Deprovision = "deprovision";
+
+    /// <summary>The machine as a log line names it: <c>machine 3f8e…</c>.</summary>
+    public string Named => $"machine {this.Machine}";
 }
 
 /// <summary>
-/// A supervisor's live assignments, and its live machine work (feature 0029, protocol <c>1.6</c>), which a platform before
-/// <c>1.6</c> doesn't send.
+/// A machine the platform has a supervisor hold (protocol <c>1.12</c>, ADR-0076): its id, 32 hexadecimal digits, and its
+/// environment's location in the supervisor's catalogue.
 /// </summary>
-public sealed record WorkAssignments(IReadOnlyList<WorkAssignment>? Assignments, IReadOnlyList<MachineAssignment>? Machines = null);
+public sealed record HeldMachine(string Machine, string Location);
+
+/// <summary>
+/// A supervisor's live assignments, its live machine work (feature 0029, protocol <c>1.6</c>), and the machines it holds
+/// (protocol <c>1.12</c>, ADR-0076), which a platform before <c>1.12</c> doesn't send: it then holds none.
+/// </summary>
+public sealed record WorkAssignments(
+    IReadOnlyList<WorkAssignment>? Assignments,
+    IReadOnlyList<MachineAssignment>? Machines = null,
+    IReadOnlyList<HeldMachine>? Held = null);
 
 /// <summary>
 /// A supervisor's report on an assignment (ADR-0295, ADR-0296): its epoch, the phase it observes, a message, its
@@ -192,13 +212,11 @@ public sealed record CatalogueSizeBody(
 public sealed record CatalogueGpuBody(int Count, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Model);
 
 /// <summary>
-/// A supervisor's report of one of its machines (feature 0029, ADR-0043): exactly one of <see cref="Location"/>, the
-/// location of a machine-bound environment (protocol <c>1.9</c>), or <see cref="Harness"/>, 32 hexadecimal digits, the other left out; then
-/// the machine as Setup's <c>machine-status</c> says it is, every field written, nulls too.
+/// A supervisor's report of one of the machines it holds (feature 0029, ADR-0043): the machine, by its id (protocol
+/// <c>1.12</c>, ADR-0076); then the machine as Setup's <c>machine-status</c> says it is, every field written, nulls too.
 /// </summary>
 public sealed record MachineReport(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Location,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Harness,
+    string Machine,
     string? Os,
     int UpdatesPending,
     int? SecurityUpdatesPending,
@@ -208,14 +226,13 @@ public sealed record MachineReport(
     string? Maintenance);
 
 /// <summary>
-/// A supervisor's report on a piece of machine work (feature 0029, ADR-0044): the machine, named as the assignment names
-/// it, the other left out; its epoch; the phase it observes, <c>pending</c>, <c>running</c>, <c>rebooting</c>,
-/// <c>done</c> or <c>failed</c>; a message; and <c>done</c> or <c>failed</c> when it ends the work. The null ones are
-/// left out.
+/// A supervisor's report on a piece of machine work (feature 0029, ADR-0044): the machine, by its id, as the work names
+/// it (protocol <c>1.12</c>); its epoch; the phase it observes, <c>pending</c>, <c>provisioning</c>, <c>starting</c>,
+/// <c>running</c>, <c>stopping</c>, <c>rebooting</c>, <c>removing</c>, <c>done</c> or <c>failed</c>; a message; and
+/// <c>done</c> or <c>failed</c> when it ends the work. The null ones are left out.
 /// </summary>
 public sealed record MachineWorkReport(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Location,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Harness,
+    string Machine,
     int Epoch,
     string Phase,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Message = null,
@@ -250,6 +267,7 @@ public sealed record ConfigurationReport(
 [JsonSerializable(typeof(SecretOperations))]
 [JsonSerializable(typeof(SecretsAcknowledgement))]
 [JsonSerializable(typeof(WorkAssignments))]
+[JsonSerializable(typeof(HeldMachine))]
 [JsonSerializable(typeof(WorkReport))]
 [JsonSerializable(typeof(ConnectionKeyRequest))]
 [JsonSerializable(typeof(PreflightReport))]

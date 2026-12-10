@@ -2,43 +2,63 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/work-assignments.schema.json",
   "title": "Work assignments",
-  "description": "The 200 answer of GET /supervisors/{id}/work, signed for cogito2-work: the supervisor's live assignments, and since protocol 1.6 its live machine work. Protocol 1.0. Protocol 1.9: an assignment and a machine name an environment by its location (ADR-0064).",
+  "description": "The 200 answer of GET /supervisors/{id}/work, signed for cogito2-work: the machines the supervisor holds, its live assignments, and its live machine work. Protocol 1.0. Protocol 1.6: machine work. Protocol 1.9: an environment is named by its location (ADR-0064). Protocol 1.12: held; an assignment and machine work name their machine by its id; machine work runs the machine's lifecycle (ADR-0075, ADR-0076, ADR-0077, ADR-0079).",
   "type": "object",
-  "required": ["assignments"],
+  "required": ["held", "assignments"],
   "properties": {
+    "held": {
+      "description": "Every machine the platform has the supervisor hold, with its environment's location: a machine-bound environment's from the claim, a cloud machine's from its provision until its deprovision ends. The supervisor reads and reports these machines, and no other. Since protocol 1.12 (ADR-0076).",
+      "type": "array",
+      "items": { "$ref": "#/$defs/held" }
+    },
     "assignments": {
       "type": "array",
       "items": { "$ref": "#/$defs/assignment" }
     },
     "machines": {
-      "description": "The supervisor's live machine work, one piece at most per machine. Since protocol 1.6; a platform before it sends none.",
+      "description": "The supervisor's live machine work, one piece at most per machine, and none on a machine while a harness assignment is live there. Since protocol 1.6; protocol 1.12 names the machine by its id and adds its lifecycle (ADR-0075).",
       "type": "array",
       "items": { "$ref": "#/$defs/machine" }
     }
   },
   "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "held": {
+      "type": "object",
+      "required": ["machine", "location"],
+      "properties": {
+        "machine": {
+          "description": "The machine's id, 32 lower-case hexadecimal digits.",
+          "$ref": "#/$defs/id"
+        },
+        "location": {
+          "description": "The location of the machine's environment, of the supervisor's catalogue (protocol 1.9, ADR-0064).",
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "bundles": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "required": ["rid", "address", "sha256"],
+        "properties": {
+          "rid": { "description": "The runtime identifier: linux-x64, linux-arm64.", "type": "string" },
+          "address": { "description": "Where to download it.", "type": "string", "format": "uri" },
+          "sha256": { "description": "Its SHA-256, lower-case hexadecimal.", "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
     "machine": {
       "type": "object",
-      "required": ["epoch", "expires_at", "action"],
-      "oneOf": [
-        {
-          "required": ["location"],
-          "properties": { "location": { "type": "string" }, "harness": { "type": "null" } }
-        },
-        {
-          "required": ["harness"],
-          "properties": { "harness": { "type": "string" }, "location": { "type": "null" } }
-        }
-      ],
+      "required": ["machine", "epoch", "expires_at", "action"],
       "properties": {
-        "location": {
-          "description": "The machine of a machine-bound environment: the environment's location (protocol 1.9, ADR-0064).",
-          "type": ["string", "null"],
-          "pattern": "^[0-9a-f]{32}$"
-        },
-        "harness": {
-          "description": "The machine of a harness, where the supervisor's kind makes a machine per harness: the harness, 32 hexadecimal digits.",
-          "type": ["string", "null"]
+        "machine": {
+          "description": "The machine, by its id, 32 lower-case hexadecimal digits, which held lists (protocol 1.12, ADR-0075).",
+          "$ref": "#/$defs/id"
         },
         "epoch": {
           "description": "The work's epoch, which every report on it carries.",
@@ -50,23 +70,39 @@
           "format": "date-time"
         },
         "action": {
-          "description": "The one action to take.",
-          "enum": ["configure", "update", "reboot"]
+          "description": "The one action to take: the machine's lifecycle (provision, start, stop, deprovision; protocol 1.12) or its upkeep (update, reboot, and maintain, which was configure before 1.12).",
+          "enum": ["provision", "start", "stop", "update", "reboot", "maintain", "deprovision"]
         },
         "maintenance": {
-          "description": "The environment's maintenance level, off, security or managed: what configure configures the machine to.",
+          "description": "On maintain: the environment's maintenance level, off, security or managed, which the machine is configured to.",
           "type": ["string", "null"]
+        },
+        "size": {
+          "description": "On provision: the key of the machine's size, of its environment (ADR-0077).",
+          "type": ["string", "null"]
+        },
+        "version": {
+          "description": "On provision: the platform's current harness version, whose bundle bootstraps the server; null when none is current (ADR-0077).",
+          "type": ["string", "null"]
+        },
+        "bundles": {
+          "description": "On provision: the version's bundles, one per runtime identifier (ADR-0077).",
+          "$ref": "#/$defs/bundles"
         }
       }
     },
     "assignment": {
       "type": "object",
-      "required": ["harness", "epoch", "expires_at", "action", "keep_data", "target"],
+      "required": ["harness", "machine", "epoch", "expires_at", "action", "keep_data", "target"],
       "properties": {
         "harness": {
           "description": "The harness's id, 32 hexadecimal digits.",
           "type": "string",
           "minLength": 1
+        },
+        "machine": {
+          "description": "The machine the harness's gateway is on, by its id, 32 lower-case hexadecimal digits, which held lists with its location (protocol 1.12, ADR-0075, replacing location and size).",
+          "$ref": "#/$defs/id"
         },
         "epoch": {
           "description": "The assignment's epoch, which every report and key request for it carries.",
@@ -78,7 +114,7 @@
           "format": "date-time"
         },
         "action": {
-          "description": "The one action to take.",
+          "description": "The one action to take, on the harness's gateway alone.",
           "enum": ["deploy", "update", "restart", "stop", "start", "remove"]
         },
         "keep_data": {
@@ -107,25 +143,7 @@
         },
         "bundles": {
           "description": "The version's bundles, one per runtime identifier; null when no version is targeted.",
-          "type": ["array", "null"],
-          "items": {
-            "type": "object",
-            "required": ["rid", "address", "sha256"],
-            "properties": {
-              "rid": { "description": "The runtime identifier: linux-x64, linux-arm64.", "type": "string" },
-              "address": { "description": "Where to download it.", "type": "string", "format": "uri" },
-              "sha256": { "description": "Its SHA-256, lower-case hexadecimal.", "type": "string", "pattern": "^[0-9a-f]{64}$" }
-            }
-          }
-        },
-        "location": {
-          "description": "The location of the environment, of the supervisor's catalogue, the harness is placed in (protocol 1.9, ADR-0064).",
-          "type": ["string", "null"],
-          "pattern": "^[0-9a-f]{32}$"
-        },
-        "size": {
-          "description": "The key of the size, of that environment, the harness is placed on.",
-          "type": ["string", "null"]
+          "$ref": "#/$defs/bundles"
         },
         "custody": {
           "description": "Who holds the harness's store key: cogito2, the platform, or supervisor, the supervisor's vault (ADR-0047). Absent: cogito2. Added in 1.7; a value a supervisor doesn't know fails the work.",

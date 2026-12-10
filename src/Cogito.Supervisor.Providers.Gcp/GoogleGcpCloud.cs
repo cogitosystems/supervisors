@@ -21,7 +21,9 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
 {
     public const string Network = "cogito";
 
-    public const string HarnessTag = GcpProvider.HarnessLabel;
+    // Feature 0061 R12: a machine's VM is labelled cogito-machine=<id> and carries the network tag cogito-machine, which
+    // the template's SSH rule targets.
+    public const string MachineTag = GcpProvider.MachineLabel;
 
     // The metadata server, which names the service account the supervisor runs as.
     public static readonly Uri MetadataServer = new("http://metadata.google.internal/computeMetadata/v1/");
@@ -154,16 +156,13 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
         });
     }
 
-    public Task<HarnessVm?> FindAsync(string region, string harness, CancellationToken ct) =>
-        Guard($"finding {GcpProvider.NameOf(harness)} in {region}", async () =>
+    public Task<MachineVm?> FindAsync(string region, string machine, CancellationToken ct) =>
+        Guard($"finding {GcpProvider.NameOf(machine)} in {region}", async () =>
         {
-            var filter = $"(name = \"{GcpProvider.NameOf(harness)}\") OR (labels.{HarnessTag} = \"{harness}\")";
-            var found = await this.ListInstancesAsync(filter, [region], ct);
-            return found.FirstOrDefault(vm => vm.Harness == harness) ?? found.FirstOrDefault();
+            var filter = $"(name = \"{GcpProvider.NameOf(machine)}\") OR (labels.{MachineTag} = \"{machine}\")";
+            var found = await this.ListInstancesAsync(filter, region, ct);
+            return found.FirstOrDefault(vm => vm.Machine == machine) ?? found.FirstOrDefault();
         });
-
-    public Task<IReadOnlyList<HarnessVm>> ListAsync(IReadOnlyList<string> regions, CancellationToken ct) =>
-        Guard("listing the harnesses' VMs", async () => (IReadOnlyList<HarnessVm>)await this.ListInstancesAsync($"labels.{HarnessTag}:*", regions, ct));
 
     public Task<bool> NetworkExistsAsync(CancellationToken ct) =>
         Guard($"reading the VPC {Network}", async () =>
@@ -192,7 +191,7 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
                     return false;
                 }
 
-                throw new WorkFailedException($"The router {name} in {region} has no NAT: delete it, and the next deploy there makes it again with its NAT.");
+                throw new WorkFailedException($"The router {name} in {region} has no NAT: delete it, and the next provision there makes it again with its NAT.");
             }
             catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)
             {
@@ -203,7 +202,7 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
             {
                 Name = name,
                 Network = $"projects/{this.Project}/global/networks/{Network}",
-                Description = "cogito: the outbound route of the region's harness VMs (ADR-0070)",
+                Description = "cogito: the outbound route of the region's machines' VMs (ADR-0070)",
                 Nats =
                 {
                     new RouterNat
@@ -227,20 +226,20 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
         });
 
     // R5: Debian 13 for the architecture, Shielded VM where the image supports it, no external address and no service
-    // account, labelled and tagged as the harness's.
-    public async Task<HarnessVm> CreateAsync(VmRequest request, string zone, CancellationToken ct)
+    // account, labelled and tagged as the machine's (feature 0061 R12).
+    public async Task<MachineVm> CreateAsync(VmRequest request, string zone, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         var family = request.Architecture == "arm64" ? "debian-13-arm64" : "debian-13";
         var image = await Guard($"reading Debian's image {family}", () => this.images.Value.GetFromFamilyAsync("debian-cloud", family, ct));
         var tpm = image.GuestOsFeatures.Any(feature => feature.Type == "UEFI_COMPATIBLE");
-        var name = GcpProvider.NameOf(request.Harness);
+        var name = GcpProvider.NameOf(request.Machine);
 
         var instance = new Instance
         {
             Name = name,
             MachineType = $"zones/{zone}/machineTypes/{request.Type}",
-            Description = "cogito: a harness's VM (feature 0051)",
+            Description = "cogito: a machine's VM (feature 0051, feature 0061)",
             Disks =
             {
                 new AttachedDisk
@@ -253,7 +252,7 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
                         SourceImage = image.SelfLink,
                         DiskSizeGb = DiskGib,
                         DiskType = $"zones/{zone}/diskTypes/{DiskTypeOf(request.Type)}",
-                        Labels = { [HarnessTag] = request.Harness },
+                        Labels = { [MachineTag] = request.Machine },
                     },
                 },
             },
@@ -265,8 +264,8 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
                     Subnetwork = $"regions/{request.Region}/subnetworks/{Network}",
                 },
             },
-            Tags = new Tags { Items = { HarnessTag } },
-            Labels = { [HarnessTag] = request.Harness },
+            Tags = new Tags { Items = { MachineTag } },
+            Labels = { [MachineTag] = request.Machine },
             Metadata = new Metadata
             {
                 Items =
@@ -311,7 +310,7 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
     }
 
     // R13: its stopping waited out, then started in its zone.
-    public async Task StartAsync(HarnessVm vm, CancellationToken ct)
+    public async Task StartAsync(MachineVm vm, CancellationToken ct)
     {
         await this.WaitForAsync(vm, "TERMINATED", ct);
         await Guard($"starting {vm.Name} in {vm.Zone}", async () =>
@@ -321,14 +320,14 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
         });
     }
 
-    public async Task StopAsync(HarnessVm vm, CancellationToken ct) =>
+    public async Task StopAsync(MachineVm vm, CancellationToken ct) =>
         await Guard($"stopping {vm.Name} in {vm.Zone}", async () =>
         {
             await Complete(await this.instances.Value.StopAsync(this.Project, vm.Zone, vm.Name, ct), $"stopping {vm.Name} in {vm.Zone}");
             return 0;
         });
 
-    public async Task DeleteAsync(HarnessVm vm, CancellationToken ct) =>
+    public async Task DeleteAsync(MachineVm vm, CancellationToken ct) =>
         await Guard($"deleting {vm.Name} in {vm.Zone}", async () =>
         {
             try
@@ -343,7 +342,7 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
             return 0;
         });
 
-    public Task<string?> HostKeyAsync(HarnessVm vm, CancellationToken ct) =>
+    public Task<string?> HostKeyAsync(MachineVm vm, CancellationToken ct) =>
         Guard($"reading {vm.Name}'s host keys", async () =>
         {
             try
@@ -428,15 +427,15 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
             _ => VmState.Other,
         };
 
-    private static HarnessVm ToVm(Instance instance)
+    private static MachineVm ToVm(Instance instance)
     {
-        var harness = instance.Labels.TryGetValue(HarnessTag, out var label) ? label : null;
+        var machine = instance.Labels.TryGetValue(MachineTag, out var label) ? label : null;
         var boot = instance.Disks.FirstOrDefault(disk => disk.Boot);
         var type = LastPart(instance.MachineType);
-        return new HarnessVm(
+        return new MachineVm(
             instance.Name,
             LastPart(instance.Zone),
-            harness,
+            machine,
             type,
             ArchitectureOf(boot?.Architecture, type),
             instance.NetworkInterfaces.FirstOrDefault()?.NetworkIP is { Length: > 0 } address ? address : null,
@@ -476,15 +475,14 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
     private static WorkFailedException Refused(string doing, RpcException ex) =>
         new($"Google Cloud refused {doing}: {ex.StatusCode} ({ex.Status.Detail}).", ex);
 
-    // The VM's instances in the regions matching filter, across their zones.
-    private async Task<List<HarnessVm>> ListInstancesAsync(string filter, IReadOnlyList<string> regions, CancellationToken ct)
+    // The instances in the region matching filter, across its zones (ADR-0072).
+    private async Task<List<MachineVm>> ListInstancesAsync(string filter, string region, CancellationToken ct)
     {
-        var wanted = regions.ToHashSet(StringComparer.Ordinal);
-        var found = new List<HarnessVm>();
+        var found = new List<MachineVm>();
         var request = new AggregatedListInstancesRequest { Project = this.Project, Filter = filter };
         await foreach (var (scope, list) in this.instances.Value.AggregatedListAsync(request).WithCancellation(ct))
         {
-            if (!scope.StartsWith("zones/", StringComparison.Ordinal) || !wanted.Contains(GcpZones.RegionOf(LastPart(scope))))
+            if (!scope.StartsWith("zones/", StringComparison.Ordinal) || GcpZones.RegionOf(LastPart(scope)) != region)
             {
                 continue;
             }
@@ -496,7 +494,7 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
     }
 
     // A VM's state waited for, when it is on its way there (stopping).
-    private async Task WaitForAsync(HarnessVm vm, string status, CancellationToken ct)
+    private async Task WaitForAsync(MachineVm vm, string status, CancellationToken ct)
     {
         if (vm.State != VmState.Stopping)
         {

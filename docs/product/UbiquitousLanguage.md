@@ -10,12 +10,12 @@ The words specs, ADRs and code use. A design that needs a word missing here adds
 | **Bundle** | A release's archive for one runtime identifier (`rid`), named in an assignment by `address` and `sha256`, and signed. |
 | **Setup** | The program in a bundle that installs and runs a harness on a machine. Cogito's, in cogito2. |
 | **Supervisor** | A long-running process that serves an environment: it takes work from the platform and carries it out through its provider. |
-| **Provider** | How a supervisor carries out work: `local` (this machine, under systemd), `azure` (a VM per harness in Azure), `aws` (an EC2 instance per harness), `gcp` (a Compute Engine VM per harness); privately `hetzner` and `debug`. Its name is the environment's **kind**, which the platform stores. |
+| **Provider** | How a supervisor carries out work: `local` (this machine, under systemd), `azure` (a VM per machine in Azure), `aws` (an EC2 instance per machine), `gcp` (a Compute Engine VM per machine); privately `hetzner` and `debug`. Its name is the environment's **kind**, which the platform stores. |
 | **Host** | The supervisor's program around a provider: command line, key sources, connection, preflight, work loop, catalogue. |
 | **Environment** | Where harnesses run, of one provider kind; served by one or more supervisors. |
 | **Catalogue** | What an environment offers: its environments and sizes, reported by the supervisor. |
 | **Assignment** | A unit of work the platform gives a supervisor (deploy, update, restart, stop, start, remove), with an epoch. |
-| **Machine** | What a provider keeps up to date beneath its harnesses (feature 0029, ADR-0043): the environment's, where its kind is machine-bound (`local`), or each harness's, where its kind makes a machine per harness (`azure`'s VMs). Read with Setup's `machine-status` and reported to the platform at start, daily and after work on it. |
+| **Machine** | What a provider keeps up to date beneath its harnesses (feature 0029, ADR-0043), named by the id the platform gives it and held by one supervisor (feature 0061, ADR-0075, ADR-0076): where its kind is machine-bound (`local`), the supervisor's own host; otherwise a server the platform provisions, starts, stops and deprovisions (`azure`'s, `aws`'s and `gcp`'s `machine-<id>`), which several of an account's harnesses share, each with its own gateway. Read with Setup's `machine-status` and reported to the platform at start, daily and after work on it. |
 | **Machine work** | A unit of work the platform gives a supervisor on one of its machines (feature 0029, ADR-0044): `configure` its updates to a level, `update` it, or `reboot` it, with an epoch, beside the harnesses' assignments. |
 | **Preflight** | The supervisor's own check of what it is short of, reported to the platform. |
 | **Connection key** | What a person copies from the web app to connect a supervisor: platform address, node id and enrolment token. |

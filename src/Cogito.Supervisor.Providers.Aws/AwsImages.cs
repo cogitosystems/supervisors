@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Providers.Aws;
 
-// The image a harness's instance is run from (R25, ADR-0058). Its source is Debian 13's AMI for the architecture, from
+// The image a machine's instance is run from (R25, ADR-0058). Its source is Debian 13's AMI for the architecture, from
 // Debian's public parameter. A type without NitroTPM 2.0 and UEFI gets it as it is, and so does any type when it is
 // registered with TpmSupport v2.0. Otherwise the image is the group's cogito-<group>-debian-13-<arch>-<source AMI>: found
 // by its name and tags, or made by copying the source and registering the copy's root snapshot with UEFI, TpmSupport

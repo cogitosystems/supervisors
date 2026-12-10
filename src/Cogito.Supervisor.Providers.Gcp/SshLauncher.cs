@@ -2,11 +2,11 @@ using System.Text.RegularExpressions;
 
 namespace Cogito.Supervisor.Providers.Gcp;
 
-// The launcher on a harness's VM, over SSH (R7, ADR-0068): each call is one session running
+// The launcher on a machine's VM, over SSH (R7, ADR-0068): each call is one session running
 // sudo -n /usr/local/sbin/cogito-gateway-setup <arguments>, as the supervisor's OS Login user, whose admin role gives it
 // sudo with no password. Standard input reaches Setup through the session alone, kept nowhere, so the connection key goes
 // on it (--key -), as on azure and local. Each argument is checked to be a word the shell reads as it is.
-internal sealed partial class SshLauncher(GcpSsh ssh, HarnessVm vm) : ILauncher
+internal sealed partial class SshLauncher(GcpSsh ssh, MachineVm vm) : ILauncher
 {
     public string Path => SetupActions.LauncherPath;
 

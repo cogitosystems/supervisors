@@ -11,7 +11,7 @@ public sealed partial record AwsOptions(string Group)
 
     public const string GroupKey = "Aws:Group";
 
-    // The instance profile a harness's instance is given: AmazonSSMManagedInstanceCore alone (ADR-0056).
+    // The instance profile a machine's instance is given: AmazonSSMManagedInstanceCore alone (ADR-0056).
     public string InstanceProfile => $"cogito-{this.Group}-harness";
 
     // Reads and checks the section.

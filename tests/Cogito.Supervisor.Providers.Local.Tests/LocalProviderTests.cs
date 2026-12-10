@@ -651,25 +651,36 @@ public sealed partial class LocalProviderTests : IDisposable
         await Assert.That(GatewayStatus.Parse(["nothing to read"])).IsNull();
     }
 
-    // #29, R4: its one machine is the environment its catalogue declares.
+    // Feature 0061, R9: its one machine is the supervisor's own host, which the platform never provisions, starts, stops or
+    // deprovisions. Scenario: A local supervisor is told to provision its machine (the provider's half)
     [Test]
-    [Arguments(null, "default")]
-    [Arguments("lab", "lab")]
-    public async Task ItsOneMachineIsItsCataloguesEnvironment(string? configured, string environment)
+    [Arguments(MachineAssignment.Provision, "provisioned")]
+    [Arguments(MachineAssignment.Start, "started by the platform")]
+    [Arguments(MachineAssignment.Stop, "stopped by the platform")]
+    [Arguments(MachineAssignment.Deprovision, "deprovisioned")]
+    public async Task ALifecycleActionFailsAndRunsNothing(string action, string verb)
     {
-        var provider = configured is null ? this.Provider() : this.Provider(environment: configured);
+        var provider = this.Provider();
+        var work = new FakeMachineReporter(FakeMachineReporter.Of(action, size: "default", version: "1.2.0"));
 
-        var machines = await provider.MachinesAsync(CancellationToken.None);
+        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => action switch
+        {
+            MachineAssignment.Provision => provider.ProvisionAsync(work, CancellationToken.None),
+            MachineAssignment.Start => provider.StartAsync(work, CancellationToken.None),
+            MachineAssignment.Stop => provider.StopAsync(work, CancellationToken.None),
+            _ => provider.DeprovisionAsync(work, CancellationToken.None),
+        });
 
-        await Assert.That(machines).IsEquivalentTo([new Machine(environment, null)]);
-        await Assert.That(machines.Single().Key).IsEqualTo($"environment:{environment}");
+        await Assert.That(failure!.Message).IsEqualTo($"local's machine is the supervisor's own host: it is never {verb}.");
+        await Assert.That(this.launcher.Runs).IsEmpty();
+        await Assert.That(work.Reports).IsEmpty();
     }
 
-    // Scenario: A local supervisor reports its machine at start (the provider's half)
+    // Scenario: A local supervisor reports its machine at start (the provider's half): the machine held at its location
     [Test]
     public async Task ItsMachineIsReadWithMachineStatusNamingNoHarness()
     {
-        var status = await this.Provider().StatusAsync(Machine.OfEnvironment("default"), CancellationToken.None);
+        var status = await this.Provider().StatusAsync(Here, CancellationToken.None);
 
         await Assert.That(status).IsEqualTo(FakeLauncher.Ubuntu);
         await Assert.That(status!.Summary).IsEqualTo("ubuntu 24.04, 12 pending (3 security), no reboot needed");
@@ -677,12 +688,11 @@ public sealed partial class LocalProviderTests : IDisposable
     }
 
     [Test]
-    public async Task AMachineNotItsOwnIsNotRead()
+    public async Task AMachineHeldAtAnotherLocationIsNotRead()
     {
         var provider = this.Provider();
 
-        await Assert.That(await provider.StatusAsync(Machine.OfEnvironment("elsewhere"), CancellationToken.None)).IsNull();
-        await Assert.That(await provider.StatusAsync(Machine.OfHarness(Harness), CancellationToken.None)).IsNull();
+        await Assert.That(await provider.StatusAsync(Machine.Of(FakeReporter.MachineId, Elsewhere), CancellationToken.None)).IsNull();
         await Assert.That(this.launcher.Runs).IsEmpty();
     }
 
@@ -692,7 +702,7 @@ public sealed partial class LocalProviderTests : IDisposable
     {
         this.launcher.Failing["machine-status"] = new LauncherResult(2, "error: unknown target 'machine-status'.");
 
-        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().StatusAsync(Machine.OfEnvironment("default"), CancellationToken.None));
+        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().StatusAsync(Here, CancellationToken.None));
 
         await Assert.That(failure!.Message).IsEqualTo(
             "Setup refused machine-status (error: unknown target 'machine-status'.): a Setup before launcher contract 2.2 is too old to report the machine, and one that isn't refuses a machine with neither apt nor dnf.");
@@ -703,7 +713,7 @@ public sealed partial class LocalProviderTests : IDisposable
     {
         this.launcher.Failing["machine-status"] = new LauncherResult(1, "sudo: a password is required");
 
-        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().StatusAsync(Machine.OfEnvironment("default"), CancellationToken.None));
+        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().StatusAsync(Here, CancellationToken.None));
 
         await Assert.That(failure!.Message).IsEqualTo(LocalProvider.SudoRefused);
     }
@@ -715,7 +725,7 @@ public sealed partial class LocalProviderTests : IDisposable
     {
         this.launcher.Failing["machine-status"] = new LauncherResult(0, output);
 
-        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().StatusAsync(Machine.OfEnvironment("default"), CancellationToken.None));
+        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().StatusAsync(Here, CancellationToken.None));
 
         await Assert.That(failure!.Message).StartsWith("Setup's machine-status said nothing this supervisor can read");
     }
@@ -729,7 +739,7 @@ public sealed partial class LocalProviderTests : IDisposable
 
         var deploy = provider.DeployAsync(new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0")), CancellationToken.None);
         await this.launcher.Entered.Task;
-        var read = provider.StatusAsync(Machine.OfEnvironment("default"), CancellationToken.None);
+        var read = provider.StatusAsync(Here, CancellationToken.None);
 
         // a negative with no later signal (ADR-0380): a read held back leaves nothing to observe until the install lets go
         await Task.Delay(100);
@@ -740,13 +750,13 @@ public sealed partial class LocalProviderTests : IDisposable
         await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install", "status", "machine-status"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
-    // Scenario: Configure (the provider's half)
+    // Scenario: Maintain (the provider's half)
     [Test]
-    public async Task ConfigureRunsMachineConfigureAtTheLevelNamingNoHarness()
+    public async Task MaintainRunsMachineConfigureAtTheLevelNamingNoHarness()
     {
-        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Configure, environment: "default", maintenance: "security"));
+        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Maintain, maintenance: "security"));
 
-        await this.Provider().ConfigureAsync(work, CancellationToken.None);
+        await this.Provider().MaintainAsync(work, CancellationToken.None);
 
         await Assert.That(this.launcher.Runs.Single().Arguments).IsEquivalentTo(
             ["machine-configure", "--maintenance", "security"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
@@ -758,9 +768,9 @@ public sealed partial class LocalProviderTests : IDisposable
     [Arguments(null)]
     public async Task ALevelSetupDoesNotTakeFailsBeforeAnythingRuns(string? level)
     {
-        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Configure, environment: "default", maintenance: level));
+        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Maintain, maintenance: level));
 
-        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().ConfigureAsync(work, CancellationToken.None));
+        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().MaintainAsync(work, CancellationToken.None));
 
         await Assert.That(failure!.Message).Contains("is none of off, security or managed");
         await Assert.That(this.launcher.Runs).IsEmpty();
@@ -771,7 +781,7 @@ public sealed partial class LocalProviderTests : IDisposable
     [Test]
     public async Task UpdateRunsMachineUpdate()
     {
-        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Update, environment: "default"));
+        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Update));
 
         await this.Provider().UpdateAsync(work, CancellationToken.None);
 
@@ -784,7 +794,7 @@ public sealed partial class LocalProviderTests : IDisposable
     public async Task AnUpdateBelowADependencysMinimumFailsWithSetupsLine()
     {
         this.launcher.Failing["machine-update"] = new LauncherResult(2, "Upgrading.\nerror: podman 4.9.3 is below 5.0, which harness 1.4.0 needs.");
-        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Update, environment: "default"));
+        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Update));
 
         var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().UpdateAsync(work, CancellationToken.None));
 
@@ -796,23 +806,21 @@ public sealed partial class LocalProviderTests : IDisposable
     public async Task ASetupTooOldToKnowTheTargetIsSaidSo()
     {
         this.launcher.Failing["machine-configure"] = new LauncherResult(2, "error: unknown target 'machine-configure'.");
-        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Configure, environment: "default", maintenance: "off"));
+        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Maintain, maintenance: "off"));
 
-        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().ConfigureAsync(work, CancellationToken.None));
+        var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().MaintainAsync(work, CancellationToken.None));
 
         await Assert.That(failure!.Message).Contains("a Setup before launcher contract 2.3 is too old to configure the machine's updates");
     }
 
     [Test]
-    [Arguments("lab", null)]
-    [Arguments(null, "a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d")]
-    public async Task WorkOnAMachineNotItsOwnFails(string? environment, string? harness)
+    public async Task WorkOnAMachineHeldAtAnotherLocationFails()
     {
-        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Update, environment: environment, harness: harness));
+        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Update), Elsewhere);
 
         var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().UpdateAsync(work, CancellationToken.None));
 
-        await Assert.That(failure!.Message).StartsWith("This supervisor's one machine is environment default's");
+        await Assert.That(failure!.Message).IsEqualTo($"This supervisor's one machine is at location {FakeReporter.Location}, not {Elsewhere}: nothing was run.");
         await Assert.That(this.launcher.Runs).IsEmpty();
     }
 
@@ -825,7 +833,7 @@ public sealed partial class LocalProviderTests : IDisposable
 
         var deploy = provider.DeployAsync(new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0")), CancellationToken.None);
         await this.launcher.Entered.Task;
-        var update = provider.UpdateAsync(new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Update, environment: "default")), CancellationToken.None);
+        var update = provider.UpdateAsync(new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Update)), CancellationToken.None);
 
         // a negative with no later signal (ADR-0380): work held back leaves nothing to observe until the install lets go
         await Task.Delay(100);
@@ -841,7 +849,7 @@ public sealed partial class LocalProviderTests : IDisposable
     public async Task ARebootReportsRebootingRunsMachineRebootAndReadsNothingAfter()
     {
         var provider = this.Provider();
-        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Reboot, environment: "default", epoch: 5));
+        var work = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Reboot, epoch: 5));
 
         await provider.RebootAsync(work, CancellationToken.None);
 
@@ -850,7 +858,7 @@ public sealed partial class LocalProviderTests : IDisposable
         await Assert.That(File.ReadAllText(Path.Combine(this.data, LocalProvider.RebootFile))).IsEqualTo("5\nboot-1\n");
 
         // the machine is going down, and the supervisor with it: it isn't read until the next start
-        await Assert.That(await provider.StatusAsync(Machine.OfEnvironment("default"), CancellationToken.None)).IsNull();
+        await Assert.That(await provider.StatusAsync(Here, CancellationToken.None)).IsNull();
         await Assert.That(this.launcher.Targets).DoesNotContain("machine-status");
     }
 
@@ -858,19 +866,19 @@ public sealed partial class LocalProviderTests : IDisposable
     [Test]
     public async Task TheSameRebootOnceTheMachineIsBackIsNotRunAgain()
     {
-        await this.Provider(bootId: () => "boot-1").RebootAsync(new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Reboot, environment: "default", epoch: 5)), CancellationToken.None);
+        await this.Provider(bootId: () => "boot-1").RebootAsync(new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Reboot, epoch: 5)), CancellationToken.None);
 
         // the machine is back, in a new boot, and the supervisor with it
-        var again = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Reboot, environment: "default", epoch: 5));
+        var again = new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Reboot, epoch: 5));
         var provider = this.Provider(bootId: () => "boot-2");
         await provider.RebootAsync(again, CancellationToken.None);
 
         await Assert.That(this.launcher.Targets).IsEquivalentTo(["machine-reboot"]);
         await Assert.That(again.Reports).IsEquivalentTo([(MachinePhases.Rebooting, (string?)"The machine has rebooted.")]);
-        await Assert.That(await provider.StatusAsync(Machine.OfEnvironment("default"), CancellationToken.None)).IsEqualTo(FakeLauncher.Ubuntu);
+        await Assert.That(await provider.StatusAsync(Here, CancellationToken.None)).IsEqualTo(FakeLauncher.Ubuntu);
 
         // a later reboot is another piece of work
-        await provider.RebootAsync(new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Reboot, environment: "default", epoch: 6)), CancellationToken.None);
+        await provider.RebootAsync(new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Reboot, epoch: 6)), CancellationToken.None);
         await Assert.That(this.launcher.Targets.Count(target => target == "machine-reboot")).IsEqualTo(2);
     }
 
@@ -878,15 +886,21 @@ public sealed partial class LocalProviderTests : IDisposable
     [Test]
     public async Task ARebootRepeatedInTheSameBootRunsAgain()
     {
-        await this.Provider().RebootAsync(new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Reboot, environment: "default", epoch: 5)), CancellationToken.None);
-        await this.Provider().RebootAsync(new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Reboot, environment: "default", epoch: 5)), CancellationToken.None);
+        await this.Provider().RebootAsync(new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Reboot, epoch: 5)), CancellationToken.None);
+        await this.Provider().RebootAsync(new FakeMachineReporter(FakeMachineReporter.Of(MachineAssignment.Reboot, epoch: 5)), CancellationToken.None);
 
         await Assert.That(this.launcher.Targets).IsEquivalentTo(["machine-reboot", "machine-reboot"]);
     }
 
+    // the machine the supervisor holds at its location, and a location that isn't its
+    private static readonly Machine Here = Machine.Of(FakeReporter.MachineId, FakeReporter.Location);
+
+    private const string Elsewhere = "0d1c2b3a49584736a5b4c3d2e1f0a9b8";
+
     private static WorkAssignment Assignment(string action, string? version = "1.2.0", string run = "running", bool keepData = true, string? harness = null) =>
         new(
             harness ?? Harness,
+            FakeReporter.MachineId,
             1,
             DateTimeOffset.UtcNow.AddMinutes(5),
             action,
@@ -904,12 +918,12 @@ public sealed partial class LocalProviderTests : IDisposable
     private IEnumerable<string> BundlesLeft =>
         Directory.Exists(Path.Combine(this.data, "bundles")) ? Directory.EnumerateFileSystemEntries(Path.Combine(this.data, "bundles")) : [];
 
-    private LocalProvider Provider(string? rid = Rid, string environment = "default", Func<string?>? bootId = null) =>
+    private LocalProvider Provider(string? rid = Rid, string location = FakeReporter.Location, Func<string?>? bootId = null) =>
         new(
             this.launcher,
             new AssignmentBundles(this.data, new HttpClient(this.downloads), NullLogger<AssignmentBundles>.Instance, rid),
             this.logger,
-            location: () => environment,
+            location: () => location,
             data: this.data,
             bootId: bootId ?? (() => "boot-1"));
 

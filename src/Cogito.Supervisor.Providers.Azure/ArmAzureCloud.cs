@@ -170,27 +170,11 @@ internal sealed class ArmAzureCloud : IAzureCloud
             return (IReadOnlyList<AzureQuota>)quotas;
         });
 
-    public Task<HarnessVm?> FindAsync(string name, CancellationToken ct) =>
+    public Task<MachineVm?> FindAsync(string name, CancellationToken ct) =>
         AskAsync($"read {name}", async () =>
         {
             var found = await this.Group.GetVirtualMachines().GetIfExistsAsync(name, InstanceViewType.InstanceView, ct);
             return found.HasValue && found.Value is { } vm ? Describe(vm.Data) : null;
-        });
-
-    // Feature 0029: the group's VMs with their instance views, in one listing, those with a harness tag.
-    public Task<IReadOnlyList<HarnessVm>> ListAsync(CancellationToken ct) =>
-        AskAsync($"list the VMs of {this.options.ResourceGroup}", async () =>
-        {
-            var vms = new List<HarnessVm>();
-            await foreach (var vm in this.Group.GetVirtualMachines().GetAllAsync(filter: null, expand: GetVirtualMachineExpandType.InstanceView, cancellationToken: ct))
-            {
-                if (vm.Data.Tags.ContainsKey(AzureProvider.HarnessTag))
-                {
-                    vms.Add(Describe(vm.Data));
-                }
-            }
-
-            return (IReadOnlyList<HarnessVm>)vms;
         });
 
     // ADR-0032: cogito-<region>, made on the first deploy there and never deleted by the supervisor.
@@ -217,7 +201,7 @@ internal sealed class ArmAzureCloud : IAzureCloud
     // deleted with it; Debian 13, with Trusted Launch (a vTPM and Secure Boot) unless the size can't have it; no identity
     // (ADR-0056); the admin user's SSH key the public half of one made and discarded here; no network
     // security group; the tags; the user data.
-    public Task<HarnessVm> CreateAsync(VmRequest request, CancellationToken ct) =>
+    public Task<MachineVm> CreateAsync(VmRequest request, CancellationToken ct) =>
         AskAsync($"make {request.Name}", async () =>
         {
             var data = new VirtualMachineData(new AzureLocation(request.Region))
@@ -291,7 +275,7 @@ internal sealed class ArmAzureCloud : IAzureCloud
                 };
             }
 
-            data.Tags[AzureProvider.HarnessTag] = request.Harness;
+            data.Tags[AzureProvider.MachineTag] = request.Machine;
             data.Tags[AzureProvider.EnvironmentTag] = request.Region;
 
             var made = await this.Group.GetVirtualMachines().CreateOrUpdateAsync(WaitUntil.Completed, request.Name, data, cancellationToken: ct);
@@ -553,7 +537,7 @@ internal sealed class ArmAzureCloud : IAzureCloud
 
     private static string NetworkName(string region) => $"cogito-{region}";
 
-    private static HarnessVm Describe(VirtualMachineData data)
+    private static MachineVm Describe(VirtualMachineData data)
     {
         var statuses = data.InstanceView?.Statuses.Select(status => status.Code).Where(code => code is not null).ToList() ?? [];
         var power = statuses.FirstOrDefault(code => code!.StartsWith("PowerState/", StringComparison.OrdinalIgnoreCase)) switch
@@ -566,9 +550,9 @@ internal sealed class ArmAzureCloud : IAzureCloud
         };
 
         var sku = data.StorageProfile?.ImageReference?.Sku ?? string.Empty;
-        return new HarnessVm(
+        return new MachineVm(
             data.Name,
-            data.Tags.TryGetValue(AzureProvider.HarnessTag, out var harness) ? harness : null,
+            data.Tags.TryGetValue(AzureProvider.MachineTag, out var machine) ? machine : null,
             data.Location.Name,
             data.HardwareProfile?.VmSize?.ToString() ?? string.Empty,
             sku.Contains("arm64", StringComparison.OrdinalIgnoreCase) ? "arm64" : "x64",

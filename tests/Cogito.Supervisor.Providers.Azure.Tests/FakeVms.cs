@@ -7,12 +7,16 @@ using Cogito.Supervisor.Sealing;
 namespace Cogito.Supervisor.Providers.Azure.Tests;
 
 // What runs on the fake's VMs, as FakeAzureCloud.Runner: cloud-init's status, the bundle script, and Setup through the
-// launcher script, keeping a gateway per VM as Setup's status reports it and changing it as each target would.
+// launcher script, keeping a gateway per VM and harness as Setup's status reports it and changing it as each target would,
+// so that several harnesses share a machine's VM (feature 0061). Setup makes a real P-256 install key per install and opens
+// what is sealed to it, as Setup at launcher contract 2.4 does.
 internal sealed class FakeVms
 {
     private static readonly JsonSerializerOptions Snake = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
-    public Dictionary<string, GatewayStatus> Gateways { get; } = [];
+    private readonly Dictionary<(string Vm, string Harness), int> statuses = [];
+
+    public Dictionary<(string Vm, string Harness), GatewayStatus> Gateways { get; } = [];
 
     // Bundles fetched on a VM, by SHA-256, and deleted.
     public List<string> Fetched { get; } = [];
@@ -35,7 +39,7 @@ internal sealed class FakeVms
 
     // What machine-status says of every VM (launcher contract 2.2); null: Setup refuses it as an unknown target, as one
     // before 2.2 does.
-    public MachineStatus? Machine { get; set; } = new("ubuntu 24.04", 12, 3, false, DateTimeOffset.Parse("2026-12-01T03:12:00Z", System.Globalization.CultureInfo.InvariantCulture), DateTimeOffset.Parse("2026-11-30T08:00:00Z", System.Globalization.CultureInfo.InvariantCulture), "security");
+    public MachineStatus? Machine { get; set; } = new("debian 13", 12, 3, false, DateTimeOffset.Parse("2026-12-01T03:12:00Z", System.Globalization.CultureInfo.InvariantCulture), DateTimeOffset.Parse("2026-11-30T08:00:00Z", System.Globalization.CultureInfo.InvariantCulture), "security");
 
     // When set, a run of Setup on a VM waits for it, having said so on Entered.
     public TaskCompletionSource? Holding { get; set; }
@@ -48,17 +52,18 @@ internal sealed class FakeVms
     // Each VM's install key, made by install-key and deleted when install ends, as Setup keeps it.
     public Dictionary<string, ECDiffieHellman> InstallKeys { get; } = [];
 
-    // What each VM's install opened from --store-key-sealed, and from --key-sealed.
-    public Dictionary<string, string> StoreKeys { get; } = [];
+    // What each harness's install on each VM opened from --store-key-sealed and --key-sealed.
+    public Dictionary<(string Vm, string Harness), string> StoreKeys { get; } = [];
 
-    public Dictionary<string, string> ConnectionKeys { get; } = [];
+    public Dictionary<(string Vm, string Harness), string> ConnectionKeys { get; } = [];
 
-    // When set, status answers this on a VM from its second run there on.
+    // Setup's targets run, in order, by VM and harness (none for a machine target).
+    public List<(string Vm, string? Harness, string Target)> Targets { get; } = [];
+
+    // When set, status answers this on a VM from its second run there on, for a harness.
     public RunResult? StatusAgain { get; set; }
 
-    private readonly Dictionary<string, int> statuses = [];
-
-    public GatewayStatus Gateway(string vm) => this.Gateways.GetValueOrDefault(vm) ?? GatewayStatus.Nothing;
+    public GatewayStatus Gateway(string vm, string harness) => this.Gateways.GetValueOrDefault((vm, harness)) ?? GatewayStatus.Nothing;
 
     public RunResult Run(RunCall run)
     {
@@ -70,7 +75,11 @@ internal sealed class FakeVms
         if (run.Script == VmBundles.Script)
         {
             var sha256 = run.Parameters[VmBundles.Sha256Parameter];
-            (run.Parameters[VmBundles.ActionParameter] == "fetch" ? this.Fetched : this.Deleted).Add(sha256);
+            lock (this.Fetched)
+            {
+                (run.Parameters[VmBundles.ActionParameter] == "fetch" ? this.Fetched : this.Deleted).Add(sha256);
+            }
+
             return new RunResult(0, $"{VmBundles.Folder}/{sha256}.tar.gz", false);
         }
 
@@ -85,6 +94,12 @@ internal sealed class FakeVms
         }
 
         var arguments = run.Parameters[RunCommandLauncher.ArgumentsParameter].Split(' ');
+        var harness = Array.IndexOf(arguments, "--harness") is var named and >= 0 ? arguments[named + 1] : null;
+        lock (this.Targets)
+        {
+            this.Targets.Add((run.Name, harness, arguments[0]));
+        }
+
         if (this.Holding is { } holding)
         {
             this.Entered.TrySetResult();
@@ -98,7 +113,21 @@ internal sealed class FakeVms
                 : new RunResult(2, "error: unknown target 'machine-status'.", false);
         }
 
-        var gateway = this.Gateway(run.Name);
+        if (harness is null)
+        {
+            return new RunResult(0, "ok", false);
+        }
+
+        lock (this.Gateways)
+        {
+            return this.Setup(run, arguments, harness);
+        }
+    }
+
+    private RunResult Setup(RunCall run, string[] arguments, string harness)
+    {
+        var at = (run.Name, harness);
+        var gateway = this.Gateway(run.Name, harness);
         switch (arguments[0])
         {
             case "install-key":
@@ -111,7 +140,6 @@ internal sealed class FakeVms
                 this.InstallKeys[run.Name] = pair;
                 return new RunResult(0, $"Made an install key.\n{{\"public_key\":\"{Base64Url.EncodeToString(Hpke.PointOf(pair))}\"}}", false);
             case "install" when arguments.Contains("--key-sealed") || arguments.Contains("--store-key-sealed"):
-                var harness = arguments[Array.IndexOf(arguments, "--harness") + 1];
                 if (!this.InstallKeys.Remove(run.Name, out var installKey))
                 {
                     return new RunResult(2, "error: --store-key-sealed doesn't open: there is no install key.", false);
@@ -121,40 +149,50 @@ internal sealed class FakeVms
                 {
                     if (Opened(arguments, "--key-sealed", installKey, $"cogito-gateway:connection:{harness}") is { } connection)
                     {
-                        this.ConnectionKeys[run.Name] = connection;
+                        this.ConnectionKeys[at] = connection;
                     }
 
                     if (Opened(arguments, "--store-key-sealed", installKey, $"cogito-gateway:store:{harness}") is { } store)
                     {
-                        this.StoreKeys[run.Name] = store;
+                        this.StoreKeys[at] = store;
                     }
                 }
 
-                this.Gateways[run.Name] = new GatewayStatus(this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]), "systemd", true, true);
+                if (run.ProtectedParameters.TryGetValue(RunCommandLauncher.InputParameter, out var input))
+                {
+                    this.ConnectionKeys[at] = input;
+                }
+
+                this.Gateways[at] = new GatewayStatus(this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]), "systemd", true, true);
                 break;
             case "status":
-                lock (this.statuses)
+                this.statuses[at] = this.statuses.GetValueOrDefault(at) + 1;
+                if (this.StatusAgain is { } again && this.statuses[at] > 1)
                 {
-                    this.statuses[run.Name] = this.statuses.GetValueOrDefault(run.Name) + 1;
-                    if (this.StatusAgain is { } again && this.statuses[run.Name] > 1)
-                    {
-                        return again;
-                    }
+                    return again;
                 }
 
                 var said = gateway.Installed is null ? gateway : gateway with { Runtime = this.Runtime, Sandbox = this.Sandbox };
                 return new RunResult(0, JsonSerializer.Serialize(said, Snake), false);
-            case "install" or "upgrade":
-                var version = this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]);
-                this.Gateways[run.Name] = arguments[0] == "install"
-                    ? new GatewayStatus(version, "cogito2", true, true)
-                    : gateway with { Installed = version };
+            case "install":
+                if (run.ProtectedParameters.TryGetValue(RunCommandLauncher.InputParameter, out var key))
+                {
+                    this.ConnectionKeys[at] = key;
+                }
+
+                this.Gateways[at] = new GatewayStatus(this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]), "cogito2", true, true);
+                break;
+            case "upgrade":
+                this.Gateways[at] = gateway with { Installed = this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]) };
                 break;
             case "start" or "restart":
-                this.Gateways[run.Name] = gateway with { Active = true };
+                this.Gateways[at] = gateway with { Active = true };
                 break;
             case "stop":
-                this.Gateways[run.Name] = gateway with { Active = false };
+                this.Gateways[at] = gateway with { Active = false };
+                break;
+            case "uninstall" or "purge":
+                this.Gateways.Remove(at);
                 break;
         }
 

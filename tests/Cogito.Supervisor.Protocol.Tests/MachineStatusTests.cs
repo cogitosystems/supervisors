@@ -52,31 +52,30 @@ public sealed class MachineStatusTests
     }
 
     [Test]
-    [Arguments("c93af13b7a01449a86dbfab4b3f7b0ec", null)]
-    [Arguments(null, "a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d")]
-    public async Task AMachineReportIsValid(string? environment, string? harness)
+    public async Task AMachineReportIsValid()
     {
         var platform = new Capturing();
         var status = MachineStatus.Parse([Protocol.Sample("machine-status").Trim()])!;
 
-        // as the machine report service builds it
+        // as the machine report service builds it, naming the machine by its id (protocol 1.12)
         await platform.Client(Connector.Supervisor).ReportMachineAsync(
             NodeId,
-            new MachineReport(environment, harness, status.Os, status.UpdatesPending, status.SecurityUpdatesPending, status.RebootRequired, status.LastUpdatedAt, status.BootedAt, status.Maintenance),
+            new MachineReport("3f8e7d6c5b4a49388271605f4e3d2c1b", status.Os, status.UpdatesPending, status.SecurityUpdatesPending, status.RebootRequired, status.LastUpdatedAt, status.BootedAt, status.Maintenance),
             CancellationToken.None);
 
         await Assert.That(platform.Requests.Single().Path).IsEqualTo($"/supervisors/{NodeId}/machines/report");
         await Assert.That(Protocol.Errors("machine-report", platform.Body)).IsEmpty();
     }
 
+    // protocol 1.12: a machine is named by its id alone, and location and harness are gone
     [Test]
-    [Arguments("""{"location":"c93af13b7a01449a86dbfab4b3f7b0ec","harness":"a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d"}""")]
     [Arguments("""{}""")]
-    [Arguments("""{"location":null,"harness":null}""")]
-    public async Task AReportNamingBothMachinesOrNeitherIsInvalid(string naming)
+    [Arguments("""{"machine":null}""")]
+    [Arguments("""{"machine":"default"}""")]
+    public async Task AReportNamingNoMachineByItsIdIsInvalid(string naming)
     {
         var report = System.Text.Json.Nodes.JsonNode.Parse(Protocol.Sample("machine-report"))!.AsObject();
-        report.Remove("location");
+        report.Remove("machine");
         foreach (var (name, value) in System.Text.Json.Nodes.JsonNode.Parse(naming)!.AsObject().ToList())
         {
             report[name] = value?.DeepClone();
@@ -91,7 +90,7 @@ public sealed class MachineStatusTests
         var status = SchemaProperties("machine-status");
         var report = SchemaProperties("machine-report");
 
-        await Assert.That(report).IsEquivalentTo(["location", "harness", .. status]);
+        await Assert.That(report).IsEquivalentTo(["machine", .. status]);
     }
 
     private static IReadOnlyList<string> SchemaProperties(string name)

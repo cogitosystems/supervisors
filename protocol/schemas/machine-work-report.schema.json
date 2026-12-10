@@ -2,28 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/machine-work-report.schema.json",
   "title": "Machine work report",
-  "description": "POST /supervisors/{id}/machines/work/report, signed for cogito2-machine-work-report: a report on a piece of the supervisor's machine work, naming its machine by exactly one of location and harness, as the work does. Protocol 1.6. Protocol 1.9: a machine-bound environment's machine is named by its location (ADR-0064).",
+  "description": "POST /supervisors/{id}/machines/work/report, signed for cogito2-machine-work-report: a report on a piece of the supervisor's machine work, naming its machine by its id, as the work does. Protocol 1.6. Protocol 1.12: a machine is named by its id alone, and the lifecycle's phases are added (ADR-0075).",
   "type": "object",
-  "required": ["epoch", "phase"],
-  "oneOf": [
-    {
-      "required": ["location"],
-      "properties": { "location": { "type": "string" }, "harness": { "type": "null" } }
-    },
-    {
-      "required": ["harness"],
-      "properties": { "harness": { "type": "string" }, "location": { "type": "null" } }
-    }
-  ],
+  "required": ["machine", "epoch", "phase"],
   "properties": {
-    "location": {
-      "description": "The machine of a machine-bound environment: the environment's location (protocol 1.9, ADR-0064).",
-      "type": ["string", "null"],
-      "pattern": "^[0-9a-f]{32}$"
-    },
-    "harness": {
-      "description": "The machine of a harness, where the supervisor's kind makes a machine per harness: the harness, 32 hexadecimal digits.",
-      "type": ["string", "null"],
+    "machine": {
+      "description": "The machine, by its id, 32 lower-case hexadecimal digits, as the work names it (protocol 1.12, ADR-0075).",
+      "type": "string",
       "pattern": "^[0-9a-f]{32}$"
     },
     "epoch": {
@@ -31,8 +16,8 @@
       "type": "integer"
     },
     "phase": {
-      "description": "The phase the supervisor observes.",
-      "enum": ["pending", "running", "rebooting", "done", "failed"]
+      "description": "The phase the supervisor observes. Protocol 1.12 adds provisioning, starting, stopping and removing.",
+      "enum": ["pending", "provisioning", "starting", "running", "stopping", "rebooting", "removing", "done", "failed"]
     },
     "message": {
       "description": "What is happening, for people; on a failure, why.",

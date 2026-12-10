@@ -11,11 +11,10 @@ public sealed class MachineClientTests : IDisposable
 {
     private static readonly string NodeId = Guid.NewGuid().ToString("N");
 
-    private static readonly string Harness = Guid.NewGuid().ToString("N");
+    private static readonly string Machine = Guid.NewGuid().ToString("N");
 
     private static readonly MachineReport Report = new(
-        "default",
-        null,
+        Machine,
         "ubuntu 24.04",
         12,
         3,
@@ -44,7 +43,7 @@ public sealed class MachineClientTests : IDisposable
         await Assert.That(outcome).IsEqualTo(MachineReportOutcome.Taken);
         await Assert.That(this.platform.Paths).Contains($"/supervisors/{NodeId}/machines/report");
         var sent = this.platform.MachineReports.Single();
-        await Assert.That(sent.GetProperty("location").GetString()).IsEqualTo("default");
+        await Assert.That(sent.GetProperty("machine").GetString()).IsEqualTo(Machine);
         await Assert.That(sent.GetProperty("updates_pending").GetInt32()).IsEqualTo(12);
     }
 
@@ -74,50 +73,66 @@ public sealed class MachineClientTests : IDisposable
         await Assert.That(outcome).IsEqualTo(MachineReportOutcome.Unreachable);
     }
 
-    // exactly one of environment and harness is written; every one of the machine's facts is, nulls too
+    // the machine by its id (protocol 1.12); every one of the machine's facts is written, nulls too
     [Test]
     public async Task TheReportIsSnakeCaseNamingOneMachine()
     {
-        var json = JsonSerializer.Serialize(Report with { Location = null, Harness = "0f8e7d6c5b4a49388271605f4e3d2c1b", SecurityUpdatesPending = null }, ConnectionJsonContext.Default.MachineReport);
+        var json = JsonSerializer.Serialize(Report with { SecurityUpdatesPending = null }, ConnectionJsonContext.Default.MachineReport);
 
         using var document = JsonDocument.Parse(json);
         await Assert.That(document.RootElement.EnumerateObject().Select(property => property.Name)).IsEquivalentTo(
-            ["harness", "os", "updates_pending", "security_updates_pending", "reboot_required", "last_updated_at", "booted_at", "maintenance"]);
+            ["machine", "os", "updates_pending", "security_updates_pending", "reboot_required", "last_updated_at", "booted_at", "maintenance"]);
         await Assert.That(document.RootElement.GetProperty("security_updates_pending").ValueKind).IsEqualTo(JsonValueKind.Null);
     }
 
-    // R7: GET work answers machines beside assignments; a machine is named by its environment's key or its harness
+    // R1, ADR-0075, ADR-0076: GET work answers the machines the node holds, and machine work beside assignments, each
+    // naming its machine by id; a provision carries its size and version
     [Test]
-    public async Task MachineWorkIsReadWithTheAssignments()
+    public async Task MachineWorkAndHeldMachinesAreReadWithTheAssignments()
     {
-        this.platform.AssignMachine(new FakeMachineAssignment("default", null, 2, MachineAssignment.Configure, "security"));
-        this.platform.AssignMachine(new FakeMachineAssignment(null, Harness, 3, MachineAssignment.Update));
+        var other = Guid.NewGuid().ToString("N");
+        this.platform.Hold(Machine, FakePlatform.DefaultLocation);
+        this.platform.AssignMachine(new FakeMachineAssignment(Machine, 2, MachineAssignment.Maintain, "security"));
+        this.platform.AssignMachine(new FakeMachineAssignment(other, 1, MachineAssignment.Provision, Maintenance: null, Size: "b2s", Version: "1.4.0"));
 
         var work = await this.client.GetWorkAsync(NodeId, CancellationToken.None);
 
         await Assert.That(work!.Assignments).IsEmpty();
-        var configure = work.Machines!.Single(machine => machine.Location == "default");
-        await Assert.That(configure.Harness).IsNull();
-        await Assert.That(configure.Epoch).IsEqualTo(2);
-        await Assert.That(configure.Action).IsEqualTo(MachineAssignment.Configure);
-        await Assert.That(configure.Maintenance).IsEqualTo("security");
-        await Assert.That(configure.Named).IsEqualTo("environment default");
-        var update = work.Machines!.Single(machine => machine.Harness == Harness);
-        await Assert.That(update.Action).IsEqualTo(MachineAssignment.Update);
-        await Assert.That(update.Named).IsEqualTo($"harness {Harness}");
+        await Assert.That(work.Held!.Select(held => (held.Machine, held.Location))).IsEquivalentTo(
+            [(Machine, FakePlatform.DefaultLocation), (other, FakePlatform.DefaultLocation)]);
+        var maintain = work.Machines!.Single(machine => machine.Machine == Machine);
+        await Assert.That(maintain.Epoch).IsEqualTo(2);
+        await Assert.That(maintain.Action).IsEqualTo(MachineAssignment.Maintain);
+        await Assert.That(maintain.Maintenance).IsEqualTo("security");
+        await Assert.That(maintain.Named).IsEqualTo($"machine {Machine}");
+        var provision = work.Machines!.Single(machine => machine.Machine == other);
+        await Assert.That(provision.Action).IsEqualTo(MachineAssignment.Provision);
+        await Assert.That(provision.Size).IsEqualTo("b2s");
+        await Assert.That(provision.Version).IsEqualTo("1.4.0");
+    }
+
+    // a platform before protocol 1.12 sends no held: the node holds no machine
+    [Test]
+    public async Task AnAnswerWithoutHeldHoldsNone()
+    {
+        this.platform.SendsHeld = false;
+
+        var work = await this.client.GetWorkAsync(NodeId, CancellationToken.None);
+
+        await Assert.That(work!.Held).IsNull();
     }
 
     [Test]
     public async Task MachineWorkIsReportedSignedAtItsRoute()
     {
-        this.platform.AssignMachine(new FakeMachineAssignment("default", null, 2, MachineAssignment.Update));
+        this.platform.AssignMachine(new FakeMachineAssignment(Machine, 2, MachineAssignment.Update));
 
-        var outcome = await this.client.ReportMachineWorkAsync(NodeId, new MachineWorkReport("default", null, 2, "done", Outcome: "done"), CancellationToken.None);
+        var outcome = await this.client.ReportMachineWorkAsync(NodeId, new MachineWorkReport(Machine, 2, "done", Outcome: "done"), CancellationToken.None);
 
         await Assert.That(outcome).IsEqualTo(ReportOutcome.Taken);
         await Assert.That(this.platform.Paths).Contains($"/supervisors/{NodeId}/machines/work/report");
         var sent = this.platform.MachineWorkReports.Single();
-        await Assert.That(sent.EnumerateObject().Select(property => property.Name)).IsEquivalentTo(["location", "epoch", "phase", "outcome"]);
+        await Assert.That(sent.EnumerateObject().Select(property => property.Name)).IsEquivalentTo(["machine", "epoch", "phase", "outcome"]);
         await Assert.That(this.platform.MachineAssignments).IsEmpty();
     }
 
@@ -131,10 +146,10 @@ public sealed class MachineClientTests : IDisposable
     [Arguments(2, HttpStatusCode.ServiceUnavailable, ReportOutcome.Unreachable)]
     public async Task AMachineWorkReportIsAnsweredAsAHarnesssIs(int epoch, HttpStatusCode? refused, ReportOutcome expected)
     {
-        this.platform.AssignMachine(new FakeMachineAssignment(null, Harness, 2, MachineAssignment.Reboot));
+        this.platform.AssignMachine(new FakeMachineAssignment(Machine, 2, MachineAssignment.Reboot));
         this.platform.MachineWorkRefusal = _ => refused is { } status ? new HttpResponseMessage(status) : null;
 
-        var outcome = await this.client.ReportMachineWorkAsync(NodeId, new MachineWorkReport(null, Harness, epoch, "rebooting"), CancellationToken.None);
+        var outcome = await this.client.ReportMachineWorkAsync(NodeId, new MachineWorkReport(Machine, epoch, "rebooting"), CancellationToken.None);
 
         await Assert.That(outcome).IsEqualTo(expected);
     }
@@ -144,7 +159,7 @@ public sealed class MachineClientTests : IDisposable
     {
         this.platform.Unreachable = 1;
 
-        var outcome = await this.client.ReportMachineWorkAsync(NodeId, new MachineWorkReport("default", null, 1, "running"), CancellationToken.None);
+        var outcome = await this.client.ReportMachineWorkAsync(NodeId, new MachineWorkReport(Machine, 1, "running"), CancellationToken.None);
 
         await Assert.That(outcome).IsEqualTo(ReportOutcome.Unreachable);
     }

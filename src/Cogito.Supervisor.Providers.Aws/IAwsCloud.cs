@@ -20,37 +20,35 @@ internal interface IAwsCloud
     // Whether the region is one enabled for the account (R17, aws-regions).
     Task<bool> IsRegionAsync(string region, CancellationToken ct);
 
-    // The harness's instance in the region, not terminated: the one tagged cogito-group and cogito-harness as the
-    // harness's, or else one named harness-<id> however it is tagged, for the provider to refuse (R4); null: none.
-    Task<HarnessInstance?> FindAsync(string region, string harness, CancellationToken ct);
-
-    // Every instance in the regions tagged with the group and a harness, not terminated (R16): the provider's machines.
-    Task<IReadOnlyList<HarnessInstance>> ListAsync(IReadOnlyList<string> regions, CancellationToken ct);
+    // The machine's instance in the region, not terminated (feature 0061 R11): the one tagged cogito-group and
+    // cogito-machine as the machine's, or else one named machine-<id> however it is tagged, for the provider to refuse;
+    // null: none.
+    Task<MachineInstance?> FindAsync(string region, string machine, CancellationToken ct);
 
     // The region's network, cogito-<group>-<region>, found by its tags and made or completed when missing (R6).
     Task<HarnessNetwork> EnsureNetworkAsync(string region, CancellationToken ct);
 
     // One instance, as R5 has it, tagged on its instance, volume and network interface.
-    Task<HarnessInstance> RunAsync(InstanceRequest request, CancellationToken ct);
+    Task<MachineInstance> RunAsync(InstanceRequest request, CancellationToken ct);
 
     // Starts it, waiting out stopping first, and waits for running (R13).
-    Task StartAsync(HarnessInstance instance, CancellationToken ct);
+    Task StartAsync(MachineInstance instance, CancellationToken ct);
 
     // Stops it and waits for stopped (R13).
-    Task StopAsync(HarnessInstance instance, CancellationToken ct);
+    Task StopAsync(MachineInstance instance, CancellationToken ct);
 
     // EC2's reboot of it (R16).
-    Task RebootAsync(HarnessInstance instance, CancellationToken ct);
+    Task RebootAsync(MachineInstance instance, CancellationToken ct);
 
     // Terminates it and waits for terminated (R9, R15); one already gone is not an error.
-    Task TerminateAsync(HarnessInstance instance, CancellationToken ct);
+    Task TerminateAsync(MachineInstance instance, CancellationToken ct);
 
     // Whether its SSM Agent is Online (R9), and, given since, has pinged SSM since then (R16, after a reboot).
-    Task<bool> AgentOnlineAsync(HarnessInstance instance, DateTimeOffset? since, CancellationToken ct);
+    Task<bool> AgentOnlineAsync(MachineInstance instance, DateTimeOffset? since, CancellationToken ct);
 
     // Runs commands on it through SSM Run Command (AWS-RunShellScript), as root, waiting for a final status or its time to
     // run out (R7). Whatever is sent is kept in the account's command history: never a secret.
-    Task<RunResult> SendAsync(HarnessInstance instance, string commands, TimeSpan timeout, CancellationToken ct);
+    Task<RunResult> SendAsync(MachineInstance instance, string commands, TimeSpan timeout, CancellationToken ct);
 
     // Of the probes given, those the task role's policies deny it (iam:SimulatePrincipalPolicy, each on its resource and in
     // its context).
@@ -106,10 +104,10 @@ internal sealed record AwsType(ProviderType Type, bool NitroTpm2, bool Uefi)
     public bool Tpm => this.NitroTpm2 && this.Uefi;
 }
 
-// An instance, by its id: its region, its tags Name, cogito-group and cogito-harness (null: none), its type, its
-// architecture (x64 or arm64), the image it was run from, and its state.
-internal sealed record HarnessInstance(
-    string Id, string Region, string? Name, string? Group, string? Harness, string Type, string Architecture, string ImageId, InstanceState State);
+// A machine's instance (feature 0061 R11), by its id: its region, its tags Name, cogito-group and cogito-machine (null:
+// none), its type, its architecture (x64 or arm64), the image it was run from, and its state.
+internal sealed record MachineInstance(
+    string Id, string Region, string? Name, string? Group, string? Machine, string Type, string Architecture, string ImageId, InstanceState State);
 
 internal enum InstanceState
 {
@@ -121,8 +119,8 @@ internal enum InstanceState
     Other,
 }
 
-// An instance to run (R5): its harness, region, type, architecture (x64 or arm64), image, user data and network.
-internal sealed record InstanceRequest(string Harness, string Region, string Type, string Architecture, string ImageId, string UserData, HarnessNetwork Network);
+// An instance to run (R5): its machine, region, type, architecture (x64 or arm64), image, user data and network.
+internal sealed record InstanceRequest(string Machine, string Region, string Type, string Architecture, string ImageId, string UserData, HarnessNetwork Network);
 
 // A region's network (R6): the subnet and security group an instance is run in, and whether any of it was made now.
 internal sealed record HarnessNetwork(string SubnetId, string SecurityGroupId, bool Made = false);

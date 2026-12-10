@@ -3,9 +3,9 @@ using System.Text.RegularExpressions;
 
 namespace Cogito.Supervisor.Providers.Gcp;
 
-// A harness VM's fixed scripts, over SSH as root (R11, ADR-0068): sudo -n sh -s, the script on standard input after its
+// A machine VM's fixed scripts, over SSH as root (R11, ADR-0068): sudo -n sh -s, the script on standard input after its
 // environment, each value exported single-quoted.
-internal sealed partial class GcpScripts(GcpSsh ssh, HarnessVm vm) : IMachineScripts
+internal sealed partial class GcpScripts(GcpSsh ssh, MachineVm vm) : IMachineScripts
 {
     public const string Command = "sudo -n /bin/sh -s";
 

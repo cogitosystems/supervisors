@@ -222,6 +222,7 @@ public sealed class AssignmentBundlesTests : IDisposable
     private static FakeReporter Work(IReadOnlyList<WorkBundle>? bundles) =>
         new(new WorkAssignment(
             Guid.NewGuid().ToString("N"),
+            FakeReporter.MachineId,
             1,
             DateTimeOffset.UtcNow.AddMinutes(5),
             WorkAssignment.Deploy,

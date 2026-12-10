@@ -5,7 +5,7 @@ gateway itself: it runs **Setup**, the program released with every harness versi
 (cogito2 ADR-0277), through the one path a sudoers rule lets it run as root (cogito2 ADR-0278). This page is what a
 supervisor expects of Setup. It is owned here, on the same terms as the platform protocol
 ([ADR-0010](../docs/architecture/0010-the-protocol-is-written-down-here.md)): Setup, which is cogito2's, checks itself
-against a copy. It is version `2.5`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
+against a copy. It is version `2.6`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
 and no target or option is removed or changes meaning within a major version. Its version, and the supervisor
 protocol's, are also in [`versions.json`](versions.json)
 ([ADR-0042](../docs/architecture/0042-the-contracts-versions-are-in-protocol-versions-json.md)).
@@ -45,6 +45,15 @@ driven as before, and a Setup ignores what it doesn't write. With it, `local`'s 
 `cogito-launcher` ([ADR-0061](../docs/architecture/0061-local-runs-bundles-through-a-launcher-of-its-own.md)), which runs
 a verified bundle's Setup; Setup's targets, options, output and exit codes are unchanged.
 
+`2.6` ([ADR-0078](../docs/architecture/0078-launcher-contract-2-6-a-stopped-gateway-stays-stopped-across-boots.md))
+keeps a stopped gateway stopped across its machine's boots: `stop` disables the harness's gateway's units as well as
+stopping them, `start` and `restart` enable them, and `install` and `upgrade` leave the gateway enabled when they start
+it and disabled when they leave it stopped. A machine shared by several harnesses is started and rebooted by machine
+work (protocol `1.12`, [ADR-0075](../docs/architecture/0075-the-platform-runs-each-machines-lifecycle-and-harness-work-acts-on-gateways-alone.md)),
+which then brings back only the gateways meant to run. It is additive: `status`'s `active` is unchanged, and a Setup
+before `2.6` stops as before, its stopped gateways starting again at the next boot until a newer version is installed
+on the machine.
+
 ## The launcher
 
 The launcher is the one program a supervisor runs as root on a harness's machine. Whichever it is, it runs each target
@@ -68,7 +77,8 @@ with a Setup: the bundle's, given `--bundle`, or one that answers for the gatewa
     writable by no one else.
   - Setup's output and exit code are its own; its own lines start `cogito-launcher:`, and never `sudo:`.
 - **`azure`'s, `aws`'s and `gcp`'s launcher**: `/usr/local/sbin/cogito-gateway-setup`, owned by root, `0755`. It is a Setup,
-  placed on the VM from the first bundle it is given, and Setup keeps it current as versions are installed, never
+  placed on the machine's server by its bootstrap, from the bundle its `provision` carries
+  ([ADR-0077](../docs/architecture/0077-a-provision-carries-the-versions-bundles-which-bootstrap-the-server.md)), and Setup keeps it current as versions are installed, never
   replacing it with an older version's. It runs the target with the Setup of the version installed for the harness
   named, or of the bundle given.
 - **The sudoers rule** (`local`): one file, `/etc/sudoers.d/cogito-{name}`, `0440`, owned by root, holding one rule:
@@ -88,12 +98,12 @@ A harness bundle's `manifest.json` names its `version` and `rid`, and since `2.5
 speaks, one `MAJOR.MINOR` per major:
 
 ```json
-{ "version": "1.4.0", "rid": "linux-x64", "launcher": ["2.5"] }
+{ "version": "1.4.0", "rid": "linux-x64", "launcher": ["2.6"] }
 ```
 
 A supervisor that holds the bundle (`local`, which downloads it) reads `launcher` before it runs the launcher, and fails
 the action when no entry shares its own major, naming the release and both contracts: `Harness release echo 1.4.0's
-Setup speaks launcher contract 3.0, and this supervisor speaks 2.5: a supervisor release that speaks 3 installs it.`
+Setup speaks launcher contract 3.0, and this supervisor speaks 2.6: a supervisor release that speaks 3 installs it.`
 The bundle is deleted, and the harness keeps the version it has. A bundle without `launcher`, or one that isn't a list
 of `MAJOR.MINOR`, is driven as before. A lower or higher minor of the same major is driven: each target added in a minor
 fails by name on a Setup before it. `local`'s launcher checks the same, refusing (`2`) in the same words. `azure` and
@@ -103,7 +113,7 @@ fails by name on a Setup before it. `local`'s launcher checks the same, refusing
 
 A machine holds a **gateway per harness**, each acted on alone. Each has its own:
 
-- service, `cogito-gateway-<id>`, started at boot;
+- service, `cogito-gateway-<id>`, started at boot unless the harness was left stopped (since `2.6`);
 - user, which alone reads its data;
 - data folder, `/var/lib/cogito/gateway/<id>`: its connection (an identity, and on a sealing host a credential sealed
   to the machine) and its data;
@@ -128,9 +138,9 @@ act on the machine, under every harness on it, and name no harness.
 |---|---|---|---|
 | `status` | `--harness <id>` | Prints what the harness's gateway is (below). Changes nothing; stages nothing. | 1 minute |
 | `install-key` | `--harness <id>` | Makes a key pair for the harness's next `install`, keeps its private half sealed on the machine, and prints its public half (below). Since `2.4`. | 1 minute |
-| `install` | `--harness <id>` `--bundle <path>` `[--key -\|--key-sealed <value>]` `[--store-key-sealed <value>]` | Installs the bundle's version for the harness. With `--key -` or `--key-sealed`, connects its gateway as the harness with that connection key; without either, keeps the connection its data folder holds. With `--store-key-sealed`, its gateway's store key is the one given, kept sealed on the machine (since `2.4`). Starts the gateway. | 15 minutes |
-| `upgrade` | `--harness <id>` `--bundle <path>` | Moves the harness's installed gateway to the bundle's version, keeping its connection and data. | 15 minutes |
-| `start`, `stop`, `restart` | `--harness <id>` | The harness's gateway's service. | 1 minute |
+| `install` | `--harness <id>` `--bundle <path>` `[--key -\|--key-sealed <value>]` `[--store-key-sealed <value>]` | Installs the bundle's version for the harness. With `--key -` or `--key-sealed`, connects its gateway as the harness with that connection key; without either, keeps the connection its data folder holds. With `--store-key-sealed`, its gateway's store key is the one given, kept sealed on the machine (since `2.4`). Starts the gateway. Since `2.6`, leaves its units enabled. | 15 minutes |
+| `upgrade` | `--harness <id>` `--bundle <path>` | Moves the harness's installed gateway to the bundle's version, keeping its connection and data. Since `2.6`, leaves its units enabled when it starts the gateway, and disabled when it leaves it stopped. | 15 minutes |
+| `start`, `stop`, `restart` | `--harness <id>` | The harness's gateway's service. Since `2.6`, `stop` also disables its units, so that it stays stopped when the machine boots, and `start` and `restart` enable them. | 1 minute |
 | `uninstall` | `--harness <id>` | Removes the harness's gateway, keeping its data folder and connection. | 15 minutes |
 | `purge` | `--harness <id>` | Removes the harness's gateway, its data folder and its connection. | 15 minutes |
 | `machine-status` | | Prints what the machine is (below). Changes nothing. Since `2.2`. | 1 minute |

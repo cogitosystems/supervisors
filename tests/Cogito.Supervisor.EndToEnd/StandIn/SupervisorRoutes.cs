@@ -26,6 +26,12 @@ public sealed partial class StandInPlatform
     /// </summary>
     public static readonly string Location = ScopeLocation("echo-test/stand-in/echo");
 
+    /// <summary>
+    /// The one machine the stand-in holds its supervisor (protocol 1.12, ADR-0076), at <see cref="Location"/>: every harness
+    /// is assigned to it, and its machine work is on it.
+    /// </summary>
+    public const string Machine = "3f8e7d6c5b4a49388271605f4e3d2c1b";
+
     private readonly ConcurrentDictionary<string, StandInAssignment> assignments = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, StandInMachineWork> machineWork = new(StringComparer.Ordinal);
     private int epochs;
@@ -63,13 +69,19 @@ public sealed partial class StandInPlatform
     }
 
     /// <summary>
-    /// Gives its supervisor machine work on its environment's machine (the variant's one environment), at a new epoch,
-    /// replacing any live work on it, and says <c>work</c> on its stream (machines.md).
+    /// Gives its supervisor machine work on its one machine, at a new epoch, replacing any live work on it, and says
+    /// <c>work</c> on its stream (machines.md). A provision is made at <see cref="Size"/> and the version given, with its bundle.
     /// </summary>
-    public StandInMachineWork AssignMachine(string action, string maintenance = "managed")
+    public StandInMachineWork AssignMachine(string action, string maintenance = "managed", string? version = null)
     {
-        var work = new StandInMachineWork(Location, Interlocked.Increment(ref this.epochs), action, maintenance);
-        this.machineWork[work.Location] = work;
+        var work = new StandInMachineWork(
+            Machine,
+            Interlocked.Increment(ref this.epochs),
+            action,
+            action == "maintain" ? maintenance : null,
+            action == "provision" ? Size : null,
+            action == "provision" ? version : null);
+        this.machineWork[work.Machine] = work;
         this.Supervisor.Raise(EventNames.Work);
         return work;
     }
@@ -122,8 +134,7 @@ public sealed partial class StandInPlatform
                 ["bundles"] = assignment.Address is null
                     ? null
                     : new JsonArray(new JsonObject { ["rid"] = EchoBundle.Rid, ["address"] = assignment.Address, ["sha256"] = assignment.Sha256 }),
-                ["location"] = Location,
-                ["size"] = Size,
+                ["machine"] = Machine,
                 ["custody"] = assignment.Custody,
                 ["keep_key"] = assignment.KeepKey,
                 ["key_of"] = assignment.KeyOf,
@@ -133,25 +144,36 @@ public sealed partial class StandInPlatform
         var machines = new JsonArray();
         foreach (var work in this.machineWork.Values.OrderBy(work => work.Epoch))
         {
+            var bundle = work.Version is null ? null : this.ReleaseOf(work.Version);
             machines.Add(new JsonObject
             {
-                ["location"] = work.Location,
+                ["machine"] = work.Machine,
                 ["epoch"] = work.Epoch,
                 ["expires_at"] = DateTimeOffset.UtcNow.AddMinutes(10).ToString("O"),
                 ["action"] = work.Action,
                 ["maintenance"] = work.Maintenance,
+                ["size"] = work.Size,
+                ["version"] = work.Version,
+                ["bundles"] = bundle is null
+                    ? null
+                    : new JsonArray(new JsonObject { ["rid"] = EchoBundle.Rid, ["address"] = bundle.Value.Address, ["sha256"] = bundle.Value.Sha256 }),
             });
         }
 
-        return new Answer(HttpStatusCode.OK, Own("work-assignments", new JsonObject { ["assignments"] = assignments, ["machines"] = machines }));
+        return new Answer(HttpStatusCode.OK, Own("work-assignments", new JsonObject
+        {
+            ["assignments"] = assignments,
+            ["machines"] = machines,
+            ["held"] = new JsonArray(new JsonObject { ["machine"] = Machine, ["location"] = Location }),
+        }));
     }
 
     // a report on machine work is answered as a harness's is (machines.md)
     private Answer ReportMachineWork(byte[] body)
     {
         using var report = JsonDocument.Parse(body);
-        if (!report.RootElement.TryGetProperty("location", out var location)
-            || this.machineWork.GetValueOrDefault(location.GetString() ?? string.Empty) is not { } work)
+        if (!report.RootElement.TryGetProperty("machine", out var machine)
+            || this.machineWork.GetValueOrDefault(machine.GetString() ?? string.Empty) is not { } work)
         {
             return new Answer(HttpStatusCode.NotFound);
         }
@@ -160,13 +182,13 @@ public sealed partial class StandInPlatform
         {
             return new Answer(
                 HttpStatusCode.Conflict,
-                Problem(HttpStatusCode.Conflict, ConnectionClient.AssignmentLostProblemType, $"Machine {work.Location} has work at epoch {work.Epoch} now."),
+                Problem(HttpStatusCode.Conflict, ConnectionClient.AssignmentLostProblemType, $"Machine {work.Machine} has work at epoch {work.Epoch} now."),
                 Problem: true);
         }
 
         if (report.RootElement.TryGetProperty("outcome", out var outcome) && outcome.ValueKind == JsonValueKind.String)
         {
-            this.machineWork.TryRemove(new KeyValuePair<string, StandInMachineWork>(work.Location, work));
+            this.machineWork.TryRemove(new KeyValuePair<string, StandInMachineWork>(work.Machine, work));
         }
 
         return new Answer(HttpStatusCode.NoContent);

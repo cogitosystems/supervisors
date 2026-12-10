@@ -8,9 +8,10 @@ using Cogito.Supervisor.Sealing;
 namespace Cogito.Supervisor.Providers.Aws.Tests;
 
 // What runs on the fake's instances, as FakeAwsCloud.Runner, read from the commands Run Command carries: cloud-init's
-// status, the bundle script with its exported environment, and Setup through exec, keeping a gateway per instance as
-// Setup's status reports it and changing it as each target would. Setup makes a real P-256 install key per install and
-// opens what is sealed to it, as Setup at launcher contract 2.4 does.
+// status, the bundle script with its exported environment, and Setup through exec, keeping a gateway per instance and
+// harness as Setup's status reports it and changing it as each target would, so that several harnesses share a machine's
+// instance (feature 0061). Setup makes a real P-256 install key per install and opens what is sealed to it, as Setup at
+// launcher contract 2.4 does.
 internal sealed partial class FakeInstances
 {
     private const string Launch = "exec /usr/local/sbin/cogito-gateway-setup ";
@@ -19,7 +20,7 @@ internal sealed partial class FakeInstances
 
     private static readonly JsonSerializerOptions Snake = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
-    public Dictionary<string, GatewayStatus> Gateways { get; } = [];
+    public Dictionary<(string Instance, string Harness), GatewayStatus> Gateways { get; } = [];
 
     public List<string> Fetched { get; } = [];
 
@@ -39,15 +40,15 @@ internal sealed partial class FakeInstances
     // Each instance's install key, made by install-key and deleted when install ends.
     public Dictionary<string, ECDiffieHellman> InstallKeys { get; } = [];
 
-    // What each instance's install opened from --key-sealed and --store-key-sealed.
-    public Dictionary<string, string> ConnectionKeys { get; } = [];
+    // What each harness's install on each instance opened from --key-sealed and --store-key-sealed.
+    public Dictionary<(string Instance, string Harness), string> ConnectionKeys { get; } = [];
 
-    public Dictionary<string, string> StoreKeys { get; } = [];
+    public Dictionary<(string Instance, string Harness), string> StoreKeys { get; } = [];
 
-    // Setup's targets run, in order, by instance.
-    public List<(string Instance, string Target)> Targets { get; } = [];
+    // Setup's targets run, in order, by instance and harness (none for a machine target).
+    public List<(string Instance, string? Harness, string Target)> Targets { get; } = [];
 
-    public GatewayStatus Gateway(string instance) => this.Gateways.GetValueOrDefault(instance) ?? GatewayStatus.Nothing;
+    public GatewayStatus Gateway(string instance, string harness) => this.Gateways.GetValueOrDefault((instance, harness)) ?? GatewayStatus.Nothing;
 
     // The arguments a command passes Setup; none for a command that isn't Setup's.
     public static string[]? ArgumentsOf(string command) =>
@@ -81,9 +82,10 @@ internal sealed partial class FakeInstances
         }
 
         var instance = sent.InstanceId;
+        var harness = Array.IndexOf(arguments, "--harness") is var named and >= 0 ? arguments[named + 1] : null;
         lock (this.Targets)
         {
-            this.Targets.Add((instance, arguments[0]));
+            this.Targets.Add((instance, harness, arguments[0]));
         }
 
         if (arguments[0] == "machine-status")
@@ -93,7 +95,13 @@ internal sealed partial class FakeInstances
                 : new RunResult(2, "error: unknown target 'machine-status'.", false);
         }
 
-        var gateway = this.Gateway(instance);
+        if (harness is null)
+        {
+            return new RunResult(0, "ok", false);
+        }
+
+        var at = (instance, harness);
+        var gateway = this.Gateway(instance, harness);
         switch (arguments[0])
         {
             case "install-key":
@@ -106,7 +114,6 @@ internal sealed partial class FakeInstances
                 this.InstallKeys[instance] = pair;
                 return new RunResult(0, $"Made an install key.\n{{\"public_key\":\"{Base64Url.EncodeToString(Hpke.PointOf(pair))}\"}}", false);
             case "install":
-                var harness = arguments[Array.IndexOf(arguments, "--harness") + 1];
                 if (!this.InstallKeys.Remove(instance, out var installKey))
                 {
                     return new RunResult(2, "error: a sealed key doesn't open: there is no install key.", false);
@@ -116,27 +123,30 @@ internal sealed partial class FakeInstances
                 {
                     if (Opened(arguments, "--key-sealed", installKey, $"cogito-gateway:connection:{harness}") is { } connection)
                     {
-                        this.ConnectionKeys[instance] = connection;
+                        this.ConnectionKeys[at] = connection;
                     }
 
                     if (Opened(arguments, "--store-key-sealed", installKey, $"cogito-gateway:store:{harness}") is { } store)
                     {
-                        this.StoreKeys[instance] = store;
+                        this.StoreKeys[at] = store;
                     }
                 }
 
-                this.Gateways[instance] = new GatewayStatus(this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]), arguments.Contains("--store-key-sealed") ? "systemd" : "cogito2", true, true);
+                this.Gateways[at] = new GatewayStatus(this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]), arguments.Contains("--store-key-sealed") ? "systemd" : "cogito2", true, true);
                 break;
             case "status":
                 return new RunResult(0, JsonSerializer.Serialize(gateway, Snake), false);
             case "upgrade":
-                this.Gateways[instance] = gateway with { Installed = this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]) };
+                this.Gateways[at] = gateway with { Installed = this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]) };
                 break;
             case "start" or "restart":
-                this.Gateways[instance] = gateway with { Active = true };
+                this.Gateways[at] = gateway with { Active = true };
                 break;
             case "stop":
-                this.Gateways[instance] = gateway with { Active = false };
+                this.Gateways[at] = gateway with { Active = false };
+                break;
+            case "uninstall" or "purge":
+                this.Gateways.Remove(at);
                 break;
         }
 

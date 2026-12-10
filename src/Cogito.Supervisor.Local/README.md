@@ -51,7 +51,7 @@ released with every harness version (cogito2's `gateway/README.md`, *Setting up 
 (`cogito-gateway-<harness>`), user, data folder (`/var/lib/cogito/gateway/<harness>`), sealed credential and loopback
 ports. The supervisor reaches root only by running its **launcher**, `/usr/local/sbin/cogito-launcher`, with
 `sudo -n`, through the one sudoers rule its install writes, and names the assignment's harness to every target
-(`--harness <id>`, 32 hexadecimal digits; [launcher contract `2.5`](../../protocol/launcher.md)). The launcher is the
+(`--harness <id>`, 32 hexadecimal digits; [launcher contract `2.6`](../../protocol/launcher.md)). The launcher is the
 supervisor's own, not a gateway's Setup
 ([ADR-0061](../../docs/architecture/0061-local-runs-bundles-through-a-launcher-of-its-own.md)): given a bundle, it
 verifies its signature against the supervisor's bundle keys and runs that bundle's own Setup, and it keeps the newest
@@ -90,7 +90,7 @@ the release, when there is no bundle for this machine (`echo 1.0.0 has no bundle
 (its address and status), or the SHA-256 differs (both digests), and Setup is given nothing. It then reads the bundle's
 `manifest.json`, nothing extracted or run, and fails the work when its Setup states no launcher contract this supervisor
 speaks ([ADR-0062](../../docs/architecture/0062-a-bundle-states-the-launcher-contracts-its-setup-speaks.md): `Harness
-release echo 1.4.0's Setup speaks launcher contract 3.0, and this supervisor speaks 2.5: a supervisor release that speaks
+release echo 1.4.0's Setup speaks launcher contract 3.0, and this supervisor speaks 2.6: a supervisor release that speaks
 3 installs it.`); the harness keeps the version it has. A bundle stating none is driven as before. Once Setup has
 installed or upgraded from it, whether it succeeded or not, `<data>/bundles/` is emptied, so a redeploy downloads it
 again. The launcher checks its signature before anything in it runs, and Setup checks it again (cogito2 ADR-0282).

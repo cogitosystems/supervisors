@@ -6,15 +6,17 @@ using Microsoft.Extensions.Options;
 namespace Cogito.Supervisor.Host.Machines;
 
 /// <summary>
-/// Reads the supervisor's machines and reports each to the platform (feature 0029, R6, ADR-0043): every machine at start,
-/// once the supervisor is enrolled, and then once a day (<see cref="Every"/>, fixed); and a machine again after any
-/// harness action on it ends, when <see cref="MachineReadSignal"/> asks (<c>azure</c>: the harness's VM; <c>local</c>: its
-/// one machine), and after each piece of machine work on it (ADR-0044), which waits for the read. A provider that isn't an <see cref="IMachineProvider"/> has no machines, and nothing is read. A machine
-/// that can't be read now (a deallocated VM), or that Setup refuses to read (one too old to know <c>machine-status</c>), is
-/// logged and skipped until its next read. A report answered <c>404</c> (a platform before protocol <c>1.5</c>, or a
-/// machine it doesn't hold as this supervisor's) is logged as a warning; any other that isn't taken is reported again at
-/// its next read, never in a loop, but at start, where one that isn't taken because the supervisor hasn't enrolled yet, or
-/// the platform can't be reached, is sent again after a backoff. While the platform refuses the supervisor and it waits
+/// Reads the machines the supervisor holds and reports each to the platform (feature 0029, R6, ADR-0043; feature 0061 R3,
+/// ADR-0076): exactly the machines its latest <c>GET work</c> holds (<see cref="HeldMachines"/>), never another. Every
+/// held machine at start, once its work has been read and the supervisor is enrolled, and then once a day
+/// (<see cref="Every"/>, fixed); and a machine again after any harness action or machine work on it ends, when
+/// <see cref="MachineReadSignal"/> asks, which machine work waits for. A provider that isn't an
+/// <see cref="IMachineProvider"/> has no machines, and nothing is read. A machine that can't be read now (a stopped server,
+/// or none made yet), or that Setup refuses to read (one too old to know <c>machine-status</c>), is logged and skipped until
+/// its next read. A report answered <c>404</c> (a platform before protocol <c>1.5</c>, or a machine it doesn't hold as
+/// this supervisor's) is logged as a warning; any other that isn't taken is reported again at its next read, never in a
+/// loop, but at start, where one that isn't taken because the supervisor hasn't enrolled yet, or the platform can't be
+/// reached, is sent again after a backoff. While the platform refuses the supervisor and it waits
 /// (<see cref="IRefusalState"/>, ADR-0333) nothing is read or reported.
 /// </summary>
 public sealed class MachineReportService(
@@ -22,6 +24,7 @@ public sealed class MachineReportService(
     ConnectionClient client,
     IOptions<ConnectionOptions> options,
     MachineReadSignal signal,
+    HeldMachines held,
     TimeProvider clock,
     ILogger<MachineReportService> logger,
     IRefusalState? refusals = null) : BackgroundService
@@ -82,27 +85,23 @@ public sealed class MachineReportService(
             // stopping
         }
     }
-
     /// <summary>
-    /// The machines a harness action's end asks to be read: the harness's own, where the provider makes a machine per
-    /// harness; otherwise the environment's it was placed on, where its kind is machine-bound, or every environment's
-    /// when the assignment named none. Machine work's end asks for the machine it named.
+    /// The machines held now that a read asks for: those <paramref name="asked"/> names that are still held, or every held
+    /// one when it names none (R3): a machine no longer held (deprovisioned since) is not read.
     /// </summary>
-    internal static IEnumerable<Machine> Of(IReadOnlyList<Machine> machines, MachineRead read)
+    internal static IReadOnlyList<Machine> Of(IReadOnlyList<HeldMachine> held, IReadOnlyList<MachineRead>? asked)
     {
-        if (read.Machine is { } named)
+        var all = held.Select(machine => Machine.Of(machine.Machine, machine.Location)).ToList();
+        if (asked is null)
         {
-            return [named];
+            return all;
         }
 
-        var harness = Guid.TryParse(read.Harness, out var id) ? id.ToString("N") : read.Harness;
-        var its = machines.Where(machine => machine.Harness == harness).ToList();
-        return its.Count > 0
-            ? its
-            : machines.Where(machine => machine.Harness is null && (read.Location is null || machine.Location == read.Location));
+        var named = asked.Select(read => read.Machine.Id).ToHashSet(StringComparer.Ordinal);
+        return [.. all.Where(machine => named.Contains(machine.Id))];
     }
 
-    /// <summary>Reads and reports every machine, or those <paramref name="asked"/> names.</summary>
+    /// <summary>Reads and reports every held machine, or those <paramref name="asked"/> names that are held.</summary>
     private async Task ReadAsync(string nodeId, IMachineProvider machines, IReadOnlyList<MachineRead>? asked, bool atStart, CancellationToken cancellationToken)
     {
         // a supervisor the platform refuses, waiting to be let back in, reports nothing (ADR-0333)
@@ -111,18 +110,13 @@ public sealed class MachineReportService(
             await refusals.WaitUntilAcceptedAsync(cancellationToken);
         }
 
-        IReadOnlyList<Machine> all;
-        try
+        // the machines its latest read of its work holds, waiting for the first read at start (ADR-0076)
+        var reading = Of(await held.WaitAsync(cancellationToken), asked);
+        if (asked is null && reading.Count == 0)
         {
-            all = await machines.MachinesAsync(cancellationToken);
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            logger.LogWarning("Supervisor {NodeId}'s machines could not be listed: {Reason} They are read again at the next read.", nodeId, exception.Message);
-            return;
+            logger.LogDebug("Supervisor {NodeId} holds no machine: none is read.", nodeId);
         }
 
-        var reading = asked is null ? all : [.. asked.SelectMany(read => Of(all, read)).DistinctBy(machine => machine.Key)];
         foreach (var machine in reading)
         {
             if (await this.StatusAsync(machines, machine, cancellationToken) is { } status)
@@ -159,8 +153,7 @@ public sealed class MachineReportService(
     private async Task ReportAsync(string nodeId, Machine machine, MachineStatus status, bool atStart, CancellationToken cancellationToken)
     {
         var report = new MachineReport(
-            machine.Harness is null ? machine.Location : null,
-            machine.Harness,
+            machine.Id,
             status.Os,
             status.UpdatesPending,
             status.SecurityUpdatesPending,

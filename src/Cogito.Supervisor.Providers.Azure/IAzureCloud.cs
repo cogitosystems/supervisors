@@ -22,17 +22,14 @@ internal interface IAzureCloud
     Task<IReadOnlyList<AzureQuota>> QuotasAsync(string region, CancellationToken ct);
 
     // The VM of that name in the group, with its tag and power; null: none.
-    Task<HarnessVm?> FindAsync(string name, CancellationToken ct);
-
-    // Every VM in the group that carries a harness tag, with its power (feature 0029, ADR-0043): the provider's machines.
-    Task<IReadOnlyList<HarnessVm>> ListAsync(CancellationToken ct);
+    Task<MachineVm?> FindAsync(string name, CancellationToken ct);
 
     // The region's network, cogito-<region>, made when there is none (ADR-0032).
     Task EnsureNetworkAsync(string region, CancellationToken ct);
 
     // The VM, made in one request with its address, NIC and disk, each deleted with it (R5); from Debian 13, with Trusted
     // Launch when the request asks for it (feature 0010 R23, ADR-0057, ADR-0058).
-    Task<HarnessVm> CreateAsync(VmRequest request, CancellationToken ct);
+    Task<MachineVm> CreateAsync(VmRequest request, CancellationToken ct);
 
     Task StartAsync(string name, CancellationToken ct);
 
@@ -72,8 +69,8 @@ internal interface IAzureCloud
     Task<IReadOnlyList<string>> MissingVaultPermissionsAsync(string vault, IReadOnlyList<string> actions, IReadOnlyList<string> dataActions, CancellationToken ct);
 }
 
-// A VM in the group, by its name: its cogito-harness tag (null: none), region, size, architecture (x64 or arm64) and power.
-internal sealed record HarnessVm(string Name, string? HarnessTag, string Region, string Size, string Architecture, VmPower Power);
+// A machine's VM in the group, by its name: its cogito-machine tag (null: none), region, size, architecture (x64 or arm64) and power.
+internal sealed record MachineVm(string Name, string? MachineTag, string Region, string Size, string Architecture, VmPower Power);
 
 // A VM size a region offers, and whether it may be made with Trusted Launch (its SKU doesn't say TrustedLaunchDisabled).
 internal sealed record AzureSize(ProviderType Type, bool TrustedLaunch, string? Family = null);
@@ -91,9 +88,9 @@ internal enum VmPower
     Other,
 }
 
-// A VM to make: its name, its harness (32 hexadecimal digits), region, size, architecture (x64 or arm64), user data, and
+// A VM to make: its name, its machine (32 hexadecimal digits, ADR-0075), region, size, architecture (x64 or arm64), user data, and
 // whether it has Trusted Launch, a vTPM and Secure Boot (ADR-0058). It is given no identity (ADR-0056).
-internal sealed record VmRequest(string Name, string Harness, string Region, string Size, string Architecture, string UserData, bool TrustedLaunch = true);
+internal sealed record VmRequest(string Name, string Machine, string Region, string Size, string Architecture, string UserData, bool TrustedLaunch = true);
 
 // What a run command's script did: its exit code, what it wrote (both streams), and whether it ran out of its time.
 internal sealed record RunResult(int ExitCode, string Output, bool TimedOut);

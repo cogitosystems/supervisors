@@ -22,8 +22,8 @@ In the resource group you deploy it to:
   organization made: one vault holds every supervisor's store and every harness's key (ADR-0046). The supervisor's
   identity key and connection are its secrets `<name>-supervisor-private-key`, `<name>-supervisor-platform-url`,
   `<name>-supervisor-node-id` and `<name>-supervisor-enrollment-token`; a harness whose owner chose *Its supervisor's
-  vault* has its store key in `harness-<id>`, which the supervisor alone reads, and seals to the harness's VM at each
-  install (ADR-0056);
+  vault* has its store key in `harness-<id>`, which the supervisor alone reads, and seals to the harness's install on its
+  machine's VM each time (ADR-0056);
 - on the vault, for the identity: *Key Vault Secrets Officer*, and *Reader*, so it finds the vault by its name;
 - a **Container Apps environment** (Consumption) and an **app** of exactly one replica, with no ingress, `Store=keyvault`,
   `StoreUri` the vault and `StoreName` its name, the secret `settings` (mounted at `/settings`), and
@@ -31,11 +31,17 @@ In the resource group you deploy it to:
   see: it enrols the supervisor once, and is spent once it has connected (ADR-0023).
 
 In the harnesses' group: *Contributor* for the identity. The supervisor makes everything else there itself, as it
-deploys harnesses: a virtual network per region (`cogito-<region>`, kept), and per harness a VM `harness-<id>` with its
-disk, network interface and public address, deleted with it, with its key in the vault if it has one. Each VM is Debian
-13 with Trusted Launch, whose vTPM seals the harness's store key (ADR-0057, ADR-0058); a size that can't have Trusted
-Launch makes a weak host, said so in the work's reference (`no TPM`) and the log. A VM has no identity and is granted
-nothing.
+does the platform's work: a virtual network per region (`cogito-<region>`, kept); per machine the platform names a VM
+`machine-<id>`, tagged `cogito-machine=<id>`, with its disk, network interface and public address (feature 0061,
+ADR-0075); and per harness its key `harness-<id>` in the vault, if it has one. The platform runs each machine's life: it
+provisions the VM before the machine's first harness is deployed, stops it (deallocating it) and starts it, and
+deprovisions it, deleting it with its disk, interface and address, once its last harness is removed. Several harnesses of
+one account share their machine's VM, each its own gateway and key; deploying, stopping or removing a harness acts on its
+gateway alone, and never makes, starts, stops or deletes a VM. The supervisor acts only on a VM tagged with the machine's
+id. A VM `harness-<id>` made before protocol `1.12` is not adopted: its harness is deployed again, and you delete it.
+Each VM is Debian 13 with Trusted Launch, whose vTPM seals its harnesses' store keys (ADR-0057, ADR-0058); a size that
+can't have Trusted Launch makes a weak host, said so in the provision's progress (`with no TPM`) and the log. A VM has no
+identity and is granted nothing.
 
 Azure makes one more thing by itself: the first virtual network in a region of the subscription turns on Network
 Watcher there, unless the region already has it, as `NetworkWatcher_<region>` in a group `NetworkWatcherRG` that Azure

@@ -11,7 +11,10 @@ internal sealed class WorkReporter(ConnectionClient client, string nodeId, WorkA
 {
     public WorkAssignment Assignment => assignment;
 
-    /// <summary>The declared environment the assignment's location names (ADR-0064), set before the provider acts.</summary>
+    /// <summary>The machine the assignment names, as held (ADR-0076), set before the provider acts.</summary>
+    public Machine Machine { get; set; } = null!;
+
+    /// <summary>The declared environment the machine's location names (ADR-0064), set before the provider acts.</summary>
     public ConfiguredEnvironment? Environment { get; set; }
 
     /// <summary>The last phase reported, or <see cref="WorkPhases.Pending"/> before any.</summary>

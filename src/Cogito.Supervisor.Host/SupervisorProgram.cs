@@ -321,6 +321,7 @@ public static class SupervisorProgram
         // Its machines (feature 0029, ADR-0043), where its provider has any: each read and reported at start, daily, and
         // after any harness action on it, which the work loop asks for.
         builder.Services.AddSingleton<MachineReadSignal>();
+        builder.Services.AddSingleton<HeldMachines>();
 
         builder.Services.AddHostedService<WorkService>();
         builder.Services.AddHostedService<PreflightService>();

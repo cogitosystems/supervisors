@@ -2,28 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/machine-report.schema.json",
   "title": "Machine report",
-  "description": "POST /supervisors/{id}/machines/report, signed for cogito2-machine-report: one of the supervisor's machines, named by exactly one of location and harness, as Setup's machine-status says it is (machine-status.schema.json, whose fields these are). Protocol 1.5. Protocol 1.9: a machine-bound environment's machine is named by its location (ADR-0064).",
+  "description": "POST /supervisors/{id}/machines/report, signed for cogito2-machine-report: one of the machines the supervisor holds, named by its id, as Setup's machine-status says it is (machine-status.schema.json, whose fields these are). Protocol 1.5. Protocol 1.12: a machine is named by its id alone (ADR-0076).",
   "type": "object",
-  "required": ["os", "updates_pending", "security_updates_pending", "reboot_required", "last_updated_at", "booted_at", "maintenance"],
-  "oneOf": [
-    {
-      "required": ["location"],
-      "properties": { "location": { "type": "string" }, "harness": { "type": "null" } }
-    },
-    {
-      "required": ["harness"],
-      "properties": { "harness": { "type": "string" }, "location": { "type": "null" } }
-    }
-  ],
+  "required": ["machine", "os", "updates_pending", "security_updates_pending", "reboot_required", "last_updated_at", "booted_at", "maintenance"],
   "properties": {
-    "location": {
-      "description": "The machine of a machine-bound environment: the environment's location (protocol 1.9, ADR-0064).",
-      "type": ["string", "null"],
-      "pattern": "^[0-9a-f]{32}$"
-    },
-    "harness": {
-      "description": "The machine of a harness, where the supervisor's kind makes a machine per harness: the harness, 32 hexadecimal digits.",
-      "type": ["string", "null"],
+    "machine": {
+      "description": "The machine, by its id, 32 lower-case hexadecimal digits, as GET work's held lists it (protocol 1.12, ADR-0076).",
+      "type": "string",
       "pattern": "^[0-9a-f]{32}$"
     },
     "os": {

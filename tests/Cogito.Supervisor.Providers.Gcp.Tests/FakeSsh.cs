@@ -8,10 +8,10 @@ using Cogito.Supervisor.Sealing;
 namespace Cogito.Supervisor.Providers.Gcp.Tests;
 
 // SSH to the fake's VMs, and what runs on them: each VM's host key (published through FakeGcpCloud.HostKeyOf), its boot,
-// cloud-init's status, the bundle script on sh's standard input, and Setup through sudo, keeping a gateway per VM as
-// Setup's status reports it and changing it as each target would. Setup takes the connection key on standard input
-// (--key -) and makes a real P-256 install key per install, opening the store key sealed to it, as Setup at launcher
-// contract 2.4 does.
+// cloud-init's status, the bundle script on sh's standard input, and Setup through sudo, keeping a gateway per harness on
+// each VM as Setup's status reports it and changing it as each target would. Setup takes the connection key on standard
+// input (--key -) and makes a real P-256 install key per install, opening the store key sealed to it, as Setup at
+// launcher contract 2.4 does.
 internal sealed partial class FakeSsh : ISshClient
 {
     private const string Launch = "sudo -n /usr/local/sbin/cogito-gateway-setup ";
@@ -59,7 +59,11 @@ internal sealed partial class FakeSsh : ISshClient
     public static string[]? ArgumentsOf(string command) =>
         command.StartsWith(Launch, StringComparison.Ordinal) ? command[Launch.Length..].Split(' ') : null;
 
-    public GatewayStatus Gateway(string vm) => this.Gateways.GetValueOrDefault(vm) ?? GatewayStatus.Nothing;
+    // A harness's gateway on a VM, as Gateways, InstallKeys, ConnectionKeys and StoreKeys key it: several harnesses share
+    // a machine's VM (feature 0061).
+    public static string GatewayOf(string vm, string harness) => $"{vm}/{harness}";
+
+    public GatewayStatus Gateway(string vm, string harness) => this.Gateways.GetValueOrDefault(GatewayOf(vm, harness)) ?? GatewayStatus.Nothing;
 
     public Task<SshResult> RunAsync(SshTarget target, string command, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken)
     {
@@ -125,46 +129,56 @@ internal sealed partial class FakeSsh : ISshClient
                 : new SshResult(2, "error: unknown target 'machine-status'.", false);
         }
 
-        var gateway = this.Gateway(vm);
+        if (Array.IndexOf(arguments, "--harness") is not (var named and >= 0))
+        {
+            // a machine's target: machine-configure, machine-update
+            return new SshResult(0, "ok", false);
+        }
+
+        var harness = arguments[named + 1];
+        var on = GatewayOf(vm, harness);
+        var gateway = this.Gateway(vm, harness);
         switch (arguments[0])
         {
             case "install-key":
                 var pair = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
-                this.InstallKeys[vm] = pair;
+                this.InstallKeys[on] = pair;
                 return new SshResult(0, $"Made an install key.\n{{\"public_key\":\"{Base64Url.EncodeToString(Hpke.PointOf(pair))}\"}}", false);
             case "install":
-                var harness = arguments[Array.IndexOf(arguments, "--harness") + 1];
                 if (Array.IndexOf(arguments, "--key") is var key and >= 0 && arguments[key + 1] == "-")
                 {
-                    this.ConnectionKeys[vm] = input ?? string.Empty;
+                    this.ConnectionKeys[on] = input ?? string.Empty;
                 }
 
                 if (Array.IndexOf(arguments, "--store-key-sealed") is var store and >= 0)
                 {
-                    if (!this.InstallKeys.Remove(vm, out var installKey))
+                    if (!this.InstallKeys.Remove(on, out var installKey))
                     {
                         return new SshResult(2, "error: a sealed key doesn't open: there is no install key.", false);
                     }
 
                     using (installKey)
                     {
-                        this.StoreKeys[vm] = Encoding.UTF8.GetString(
+                        this.StoreKeys[on] = Encoding.UTF8.GetString(
                             Hpke.Open(installKey, Encoding.UTF8.GetBytes($"cogito-gateway:store:{harness}"), [], Base64Url.DecodeFromChars(arguments[store + 1])));
                     }
                 }
 
-                this.Gateways[vm] = new GatewayStatus(this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]), arguments.Contains("--store-key-sealed") ? "systemd" : "cogito2", true, true);
+                this.Gateways[on] = new GatewayStatus(this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]), arguments.Contains("--store-key-sealed") ? "systemd" : "cogito2", true, true);
                 break;
             case "status":
                 return new SshResult(0, JsonSerializer.Serialize(gateway, Snake), false);
             case "upgrade":
-                this.Gateways[vm] = gateway with { Installed = this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]) };
+                this.Gateways[on] = gateway with { Installed = this.VersionOf(arguments[Array.IndexOf(arguments, "--bundle") + 1]) };
                 break;
             case "start" or "restart":
-                this.Gateways[vm] = gateway with { Active = true };
+                this.Gateways[on] = gateway with { Active = true };
                 break;
             case "stop":
-                this.Gateways[vm] = gateway with { Active = false };
+                this.Gateways[on] = gateway with { Active = false };
+                break;
+            case "uninstall" or "purge":
+                this.Gateways.Remove(on);
                 break;
         }
 

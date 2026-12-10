@@ -62,11 +62,11 @@ otherwise, as a fork's or a local build's is. The label is for people: it grants
 | `src/Cogito.Supervisor.Providers` | what a provider implements and registers, and the decisions Setup is driven by |
 | `src/Cogito.Supervisor.Providers.Local` | the provider `local`, and its install as a systemd service |
 | `src/Cogito.Supervisor.Local` | `local`'s variant: its `Main`, settings and `supervisor.sh`; its program is `cogito-supervisor` |
-| `src/Cogito.Supervisor.Providers.Azure` | the provider `azure`: a VM per harness in one resource group, driven by Setup through managed Run Command |
+| `src/Cogito.Supervisor.Providers.Azure` | the provider `azure`: a VM per machine (`machine-<id>`, shared by its harnesses) in one resource group, driven by Setup through managed Run Command |
 | `src/Cogito.Supervisor.Azure` | `azure`'s variant, a container variant: its image is `ghcr.io/cogitosystems/supervisor-azure` |
-| `src/Cogito.Supervisor.Providers.Aws` | the provider `aws`: an EC2 instance per harness, scoped by its group's tag, driven by Setup through SSM Run Command |
+| `src/Cogito.Supervisor.Providers.Aws` | the provider `aws`: an EC2 instance per machine, scoped by its group's tag, driven by Setup through SSM Run Command |
 | `src/Cogito.Supervisor.Aws` | `aws`'s variant, a container variant: its image is `ghcr.io/cogitosystems/supervisor-aws` |
-| `src/Cogito.Supervisor.Providers.Gcp` | the provider `gcp`: a Compute Engine VM per harness in the group's project, private behind Cloud NAT, driven by Setup over SSH through OS Login |
+| `src/Cogito.Supervisor.Providers.Gcp` | the provider `gcp`: a Compute Engine VM per machine in the group's project, private behind Cloud NAT, driven by Setup over SSH through OS Login |
 | `src/Cogito.Supervisor.Gcp` | `gcp`'s variant, a container variant: its image is `ghcr.io/cogitosystems/supervisor-gcp` |
 | `src/Cogito.Supervisor.Connection`, `src/Cogito.Supervisor.Sealing` | connecting to the platform, and sealing what it sends |
 | `src/Cogito.Supervisor.Secrets`, `src/Cogito.Supervisor.Secrets.Azure`, `src/Cogito.Supervisor.Secrets.Aws`, `src/Cogito.Supervisor.Secrets.Gcp` | the secret store (a file, a Key Vault, Secrets Manager or Secret Manager: `Store`) and its key sources |

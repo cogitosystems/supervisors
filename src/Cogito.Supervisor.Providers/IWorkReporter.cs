@@ -25,10 +25,13 @@ public interface IWorkReporter
     /// <summary>The assignment being carried out.</summary>
     WorkAssignment Assignment { get; }
 
+    /// <summary>The machine the assignment names, with its location, as the supervisor holds it (protocol <c>1.12</c>, ADR-0076).</summary>
+    Machine Machine { get; }
+
     /// <summary>
-    /// The environment the assignment's <c>location</c> names, of those the configuration declares (ADR-0064): its region,
-    /// for a cloud kind. None when the assignment names no location; the supervisor fails an assignment naming one it
-    /// does not declare before its provider is asked.
+    /// The environment the machine's location names, of those the configuration declares (ADR-0064): its region, for a
+    /// cloud kind. The supervisor fails an assignment on a machine it doesn't hold, or held at a location it doesn't
+    /// declare, before its provider is asked.
     /// </summary>
     ConfiguredEnvironment? Environment { get; }
 
