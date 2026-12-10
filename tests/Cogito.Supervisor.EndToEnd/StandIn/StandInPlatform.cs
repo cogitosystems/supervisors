@@ -60,7 +60,8 @@ public sealed partial class StandInPlatform : IAsyncDisposable
     private StandInPlatform(WebApplication app)
     {
         this.app = app;
-        this.Supervisor = new StandInNode(StandInNode.Supervisors, Guid.NewGuid().ToString("N"));
+        // its id derived from its first token, so its first key carries none (protocol 1.11)
+        this.Supervisor = StandInNode.WithDerivedId(StandInNode.Supervisors);
     }
 
     /// <summary>Its address, which every connection key it issues names.</summary>

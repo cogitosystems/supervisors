@@ -24,7 +24,8 @@ namespace Cogito.Supervisor.Providers.Local.Installation;
 /// </summary>
 /// <param name="platform">What a weak host's requests to the platform are sent with; by default the system's handler.</param>
 /// <param name="retry">How long a platform that can't be reached is tried; by default <see cref="ReleasedStoreKey.DefaultRetry"/>.</param>
-internal sealed class Installer(IHostCommands host, TextWriter output, Func<HttpMessageHandler>? platform = null, TimeSpan? retry = null)
+/// <param name="platformAddress">The address a bare token connects to: <c>Connection:PlatformBaseUrl</c> (ADR-0074), or none.</param>
+internal sealed class Installer(IHostCommands host, TextWriter output, Func<HttpMessageHandler>? platform = null, TimeSpan? retry = null, Uri? platformAddress = null)
 {
     /// <summary>The exit code for an install or uninstall that was refused before it changed anything it could not leave.</summary>
     public const int Refused = 2;
@@ -596,9 +597,9 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
     {
         if (options.ConnectionKey is not null)
         {
-            return ConnectionKey.TryParse(options.ConnectionKey, out var given)
+            return ConnectionKey.TryParse(options.ConnectionKey, platformAddress, out var given, out var refusal)
                 ? given
-                : throw Refuse("That is not a connection key: copy it again from the web app.");
+                : throw Refuse(refusal ?? "That is not a connection key: copy it again from the web app.");
         }
 
         if (host.IsInputRedirected || options.StoreKeyFromStandardInput)
@@ -611,12 +612,12 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         {
             output.Write("Connection key: ");
             var line = host.ReadLine() ?? throw Refuse("No connection key was given.");
-            if (ConnectionKey.TryParse(line, out var asked))
+            if (ConnectionKey.TryParse(line, platformAddress, out var asked, out var refusal))
             {
                 return asked;
             }
 
-            output.WriteLine("That is not a connection key. Copy it again from the web app.");
+            output.WriteLine(refusal ?? "That is not a connection key. Copy it again from the web app.");
         }
     }
 

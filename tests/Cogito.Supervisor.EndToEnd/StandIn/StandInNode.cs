@@ -1,5 +1,7 @@
+using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading.Channels;
 using Cogito.Supervisor.Connection;
 
@@ -17,10 +19,23 @@ public sealed class StandInNode
 
     private readonly ConcurrentDictionary<Channel<string>, byte> streams = new();
 
+    // the token its id was derived from (protocol 1.11), which its first key carries without the id
+    private string? firstToken;
+
     internal StandInNode(string routes, string id)
     {
         this.Routes = routes;
         this.Id = id;
+    }
+
+    /// <summary>
+    /// A supervisor whose id is derived from its first token, as the platform makes one since cogito2 ADR-0572
+    /// (protocol 1.11).
+    /// </summary>
+    internal static StandInNode WithDerivedId(string routes)
+    {
+        var token = ConnectionKey.TokenPrefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        return new StandInNode(routes, ConnectionKey.SupervisorIdOf(token)) { firstToken = token };
     }
 
     /// <summary>Its routes' segment: <see cref="Supervisors"/> or <see cref="Harnesses"/>.</summary>
@@ -40,12 +55,27 @@ public sealed class StandInNode
 
     internal bool TokenUsed { get; set; }
 
-    /// <summary>A new connection key for it, as its owner is shown one: the identity it had enrolled is retired (cogito2 ADR-0260).</summary>
+    /// <summary>
+    /// A new connection key for it, as its owner is shown one: the identity it had enrolled is retired (cogito2 ADR-0260).
+    /// The first key of a node whose id its token derives carries no id (protocol 1.11); any other carries it, since its
+    /// token derives another.
+    /// </summary>
     public string IssueKey(Uri platform)
     {
-        this.Token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         this.TokenUsed = false;
         this.Enrolled = null;
+        if (this.firstToken is { } first)
+        {
+            this.firstToken = null;
+            this.Token = first;
+            return Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, string>
+            {
+                ["url"] = platform.ToString(),
+                ["token"] = first,
+            }));
+        }
+
+        this.Token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         return new ConnectionKey(platform, this.Id, this.Token).Encode();
     }
 

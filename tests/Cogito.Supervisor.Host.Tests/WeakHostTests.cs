@@ -143,7 +143,7 @@ public sealed class WeakHostTests : IDisposable
     {
         Directory.CreateDirectory(this.Data);
         Directory.CreateDirectory(this.Credentials);
-        var connection = ConnectionKey.TryParse(this.Key, out var parsed) ? parsed : throw new InvalidOperationException("Not a connection key.");
+        var connection = ConnectionKey.TryParse(this.Key, null, out var parsed) ? parsed : throw new InvalidOperationException("Not a connection key.");
         using var source = new ReleasedStoreKey(
             Connector.Supervisor with { Provider = "fake" },
             connection,

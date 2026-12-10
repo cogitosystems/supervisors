@@ -2,7 +2,7 @@
 
 | Field  | Value    |
 |--------|----------|
-| Status | Ready    |
+| Status | Complete |
 | Issue  | #59      |
 | ADRs   | ADR-0074 |
 
@@ -17,7 +17,8 @@
 
 A supervisor's connection key is base64url JSON of `{ url, id, token }`, about 167 characters. cogito2 ADR-0572
 (cogitosystems/cogito2#312) makes a pending enrolment's id a function of its token, so a key needs no `id`, and lets
-the platform issue the token alone (`c2s_…`) when the address the key would carry is the supervisors' default. Today a
+the platform issue the token alone (`c2s_…`) where its flag `Server:Supervisors:TokenOnlyKeys` says its address is the
+supervisors' default. Today a
 supervisor refuses anything but the JSON key, wherever it reads one, so the platform can't issue the short key until a
 supervisor release reads it.
 
@@ -189,7 +190,7 @@ R7: the protocol
 - **No enrolment without an id**, and the supervisor still does not enrol on `404`: cogito2 #312's `409` is the fix.
 - **Deploy templates, `install.sh` and the image** pass the key on unchanged; their README text ("the connection key the
   web app showed") already covers both forms.
-- **The web app, the platform's `Server:Supervisors:DefaultAddress`, and refreshing cogito2's protocol copy** are cogito2's
+- **The web app, the platform's `Server:Supervisors:TokenOnlyKeys`, and refreshing cogito2's protocol copy** are cogito2's
   (cogitosystems/cogito2#312).
 - **No `DefaultPlatformUrl`** (ADR-0074), contrary to the issue's first wording.
 
@@ -274,7 +275,7 @@ the id was derived from, and with `id` for a key issued again (`UnattendedTests`
 
 | What cogito2 must do | Issue | Status |
 |---|---|---|
-| Answer a beat or signed request for a pending enrolment's id `409`; derive a pending enrolment's id from its `c2s_` token; issue a bare token where its address is `Server:Supervisors:DefaultAddress`; refresh its protocol copy to `1.11` from this repository's `main` | cogitosystems/cogito2#312 | Ready (its spec 0312); this feature is its phase 2 |
+| Answer a beat or signed request for a pending enrolment's id `409`; derive a pending enrolment's id from its `c2s_` token; issue a bare token where `Server:Supervisors:TokenOnlyKeys` is on; refresh its protocol copy to `1.11` from this repository's `main` | cogitosystems/cogito2#312 | Ready (its spec 0312); this feature is its phase 2 |
 
 cogito2's spec 0312 (R6, phase 2) describes this repository's side as `ConnectionOptions.DefaultPlatformUrl`, with
 `PlatformBaseUrl` overriding it. ADR-0074 uses `PlatformBaseUrl` alone instead. What cogito2 relies on (both forms read,
@@ -314,14 +315,14 @@ One session, in this order:
 | R5 | Integration | `InitialKeyTests` (host), the installer's tests in `Providers.Local.Tests` |
 | R6 | Unit | the `appsettings.json` test |
 | R6 end to end | End to end | the stand-in's JSON key without `id`; `UnattendedTests`' reissued key with `id` |
-| Production | Manual | After the release is Official and cogito2 sets `DefaultAddress`: add a supervisor in the web app, run `install.sh --key c2s_…` on a Debian machine, see it listed connected within seconds. (cogito2 spec 0312's acceptance signal.) |
+| Production | Manual | After the release is Official and cogito2 turns on `TokenOnlyKeys`: add a supervisor in the web app, run `install.sh --key c2s_…` on a Debian machine, see it listed connected within seconds. (cogito2 spec 0312's acceptance signal.) |
 
 ## Non-Development Tasks
 
 | Task | Owner | Status |
 |------|-------|--------|
 | Release a supervisor version with protocol `1.11`, and label it Official | Owner | After merge |
-| Tell cogito2 the release is Official, so it sets `Server:Supervisors:DefaultAddress` in production (cogito2 spec 0312, R5) | Owner | After the release |
+| Tell cogito2 the release is Official, so it turns on `Server:Supervisors:TokenOnlyKeys` in production (cogito2 spec 0312, R5) | Owner | After the release |
 | Comment on cogitosystems/cogito2#312: the setting here is `Connection:PlatformBaseUrl` (ADR-0074), not `DefaultPlatformUrl` | Owner, at refinement's end | To do |
 
 ## Open Questions

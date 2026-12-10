@@ -26,7 +26,7 @@ public static class CheckCommand
     /// Opens the store the supervisor runs with: <c>secrets.dat</c> with its key source's key, or its vault (ADR-0035).
     /// </param>
     /// <param name="released">The key source <c>cogito2</c>, whose identity and connection live beside the store, or none.</param>
-    /// <param name="configuredPlatform">The platform's address as configuration gives it, ahead of the saved connection's.</param>
+    /// <param name="configuredPlatform">The platform's address as configuration gives it, used when no connection is held (ADR-0074).</param>
     internal static async Task<int> RunAsync(
         Func<ISecretsStore> open,
         ReleasedStoreKey? released,
@@ -51,9 +51,8 @@ public static class CheckCommand
         using (store as IDisposable)
         {
             var connection = released?.Connection ?? SavedConnection.LoadOrSave(null, store.Get, store.Set, SupervisorProgram.ConnectionPrefix);
-            var platform = !string.IsNullOrWhiteSpace(configuredPlatform) && Uri.TryCreate(configuredPlatform, UriKind.Absolute, out var configured)
-                ? configured
-                : connection?.PlatformBaseUrl;
+            // a connection's address wins over the setting, as it does when the supervisor runs (ADR-0074)
+            var platform = connection?.PlatformBaseUrl ?? ConnectionKey.AddressOf(configuredPlatform);
 
             using var http = new HttpClient();
             var preflight = new SupervisorPreflight(
