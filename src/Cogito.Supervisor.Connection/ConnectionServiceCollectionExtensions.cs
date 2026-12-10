@@ -51,7 +51,10 @@ public static class ConnectionServiceCollectionExtensions
         return services;
     }
 
-    /// <summary>A connection key fills whatever is not configured on its own; a key that cannot be read stops the host.</summary>
+    /// <summary>
+    /// A connection key's address is always the one used, a bare token's being the configured address (ADR-0074); its id
+    /// and token fill whatever is not configured on its own. A key that cannot be read stops the host.
+    /// </summary>
     internal static void ApplyKey(ConnectionOptions options)
     {
         if (string.IsNullOrWhiteSpace(options.Key))
@@ -59,15 +62,12 @@ public static class ConnectionServiceCollectionExtensions
             return;
         }
 
-        if (!ConnectionKey.TryParse(options.Key, out var key))
+        if (!ConnectionKey.TryParse(options.Key, ConnectionKey.AddressOf(options.PlatformBaseUrl), out var key, out var refusal))
         {
-            throw new InvalidOperationException($"{ConnectionOptions.SectionName}:{nameof(ConnectionOptions.Key)} is not a connection key.");
+            throw new InvalidOperationException(refusal ?? $"{ConnectionOptions.SectionName}:{nameof(ConnectionOptions.Key)} is not a connection key.");
         }
 
-        if (string.IsNullOrEmpty(options.PlatformBaseUrl))
-        {
-            options.PlatformBaseUrl = key.PlatformBaseUrl.ToString();
-        }
+        options.PlatformBaseUrl = key.PlatformBaseUrl.ToString();
 
         if (string.IsNullOrEmpty(options.NodeId))
         {

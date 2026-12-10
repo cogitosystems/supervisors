@@ -17,6 +17,9 @@ public sealed class InstallTests : InstallerTestBase
     /// <summary>A weak host's id: the platform's routes take a supervisor's id as a GUID.</summary>
     private static readonly string WeakHost = Guid.NewGuid().ToString("N");
 
+    // the protocol's vector token (1.11)
+    private const string BareToken = "c2s_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
     [Test]
     public async Task ItSealsTheKeyMakesTheUserWritesTheUnitAndStartsTheServiceInThatOrder()
     {
@@ -388,6 +391,41 @@ public sealed class InstallTests : InstallerTestBase
         await Assert.That(Directory.Exists(this.Data)).IsFalse();
     }
 
+    // Feature 0059 (ADR-0074): a bare token installs the supervisor at the configured platform as the id it derives,
+    // given with --key or pasted at the console, and is refused, unsaid, with no platform configured.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ABareTokenInstallsTheSupervisorAtTheConfiguredPlatform(bool asked)
+    {
+        this.PlatformAddress = new Uri("https://api.cogito2.test/");
+        if (asked)
+        {
+            this.Host.IsInputRedirected = false;
+            this.Host.Input.Enqueue($"  {BareToken}  ");
+        }
+
+        var exitCode = await this.InstallAsync(key: asked ? null : BareToken, noKey: asked, keySource: StoreKeySource.Systemd);
+
+        await Assert.That(exitCode).IsEqualTo(0).Because(this.Output.ToString());
+        using var store = EncryptedFileSecretsStore.Open(this.StorePath, Convert.FromBase64String(this.Host.SealedInput!));
+        await Assert.That(store.Get("supervisor-node-id")).IsEqualTo(global::Cogito.Supervisor.Connection.ConnectionKey.SupervisorIdOf(BareToken));
+        await Assert.That(store.Get("supervisor-platform-url")).IsEqualTo("https://api.cogito2.test/");
+        await Assert.That(store.Get("supervisor-enrollment-token")).IsEqualTo(BareToken);
+        await Assert.That(this.Output.ToString()).DoesNotContain(BareToken);
+    }
+
+    [Test]
+    public async Task ABareTokenWithNoPlatformConfiguredIsRefusedBeforeAnythingIsMade()
+    {
+        var exitCode = await this.InstallAsync(key: BareToken);
+
+        await Assert.That(exitCode).IsEqualTo(2);
+        await Assert.That(this.Output.ToString()).Contains("Connection:PlatformBaseUrl");
+        await Assert.That(this.Output.ToString()).DoesNotContain(BareToken);
+        await this.NothingWasInstalled();
+    }
+
     [Test]
     public async Task WithNoConnectionKeyAndNoConsoleItSaysToPassOne()
     {
@@ -626,7 +664,7 @@ public sealed class InstallTests : InstallerTestBase
     public async Task AnIdentityJsonLeftInTheFolderIsSealedAndRemoved()
     {
         Directory.CreateDirectory(this.Data);
-        var connection = global::Cogito.Supervisor.Connection.ConnectionKey.TryParse(ConnectionKey(WeakHost), out var parsed)
+        var connection = global::Cogito.Supervisor.Connection.ConnectionKey.TryParse(ConnectionKey(WeakHost), null, out var parsed)
             ? parsed
             : throw new InvalidOperationException("Not a connection key.");
         using var earlier = IdentityKey.Create();

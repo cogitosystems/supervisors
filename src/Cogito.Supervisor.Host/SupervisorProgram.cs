@@ -227,8 +227,8 @@ public static class SupervisorProgram
                             {
                                 Host = HostReport.Current with { KeySource = StoreKeyOptions.NameOf(builder.Configuration), KeyProtection = KeyProtection.Platform },
                             },
-                            checking ? null : GivenKey(builder.Configuration["Connection:Key"]),
-                            checking ? () => null : () => InitialKey(builder.Configuration) ?? AskIfThereIsAConsole(),
+                            checking ? null : GivenKey(builder.Configuration["Connection:Key"], ConnectionKey.AddressOf(builder.Configuration["Connection:PlatformBaseUrl"])),
+                            checking ? () => null : () => InitialKey(builder.Configuration) ?? AskIfThereIsAConsole(ConnectionKey.AddressOf(builder.Configuration["Connection:PlatformBaseUrl"])),
                             logger,
                             onRefusal: checking ? OnRefusal.Exit : onRefusal,
                             refusedRetry: builder.Configuration.GetValue<TimeSpan?>("Connection:RefusedRetry"),
@@ -332,7 +332,8 @@ public static class SupervisorProgram
         builder.Services.PostConfigure<ConnectionOptions>(options =>
         {
             options.OnRefusal = onRefusal;
-            options.PlatformBaseUrl = string.IsNullOrEmpty(options.PlatformBaseUrl) ? connection!.PlatformBaseUrl.ToString() : options.PlatformBaseUrl;
+            // the connection's address always, a bare token's having been resolved to the configured one (ADR-0074)
+            options.PlatformBaseUrl = connection!.PlatformBaseUrl.ToString();
             options.NodeId = string.IsNullOrEmpty(options.NodeId) ? connection!.NodeId : options.NodeId;
             options.EnrollmentToken = string.IsNullOrEmpty(options.EnrollmentToken) ? connection!.EnrollmentToken : options.EnrollmentToken;
         });
@@ -342,7 +343,7 @@ public static class SupervisorProgram
         var store = host.Services.GetRequiredService<ISecretsStore>();
         try
         {
-            connection = released?.Connection ?? Connection(builder.Configuration["Connection:Key"], () => InitialKey(builder.Configuration), store);
+            connection = released?.Connection ?? Connection(builder.Configuration["Connection:Key"], () => InitialKey(builder.Configuration), ConnectionKey.AddressOf(builder.Configuration["Connection:PlatformBaseUrl"]), store);
         }
         catch (StoreKeyException ex)
         {
@@ -436,16 +437,16 @@ public static class SupervisorProgram
     /// run, the initial key (ADR-0023) or one asked for. A supervisor that has connected once therefore needs nothing
     /// more than its data folder.
     /// </summary>
-    private static ConnectionKey Connection(string? configuredKey, Func<ConnectionKey?> initialKey, ISecretsStore store)
+    private static ConnectionKey Connection(string? configuredKey, Func<ConnectionKey?> initialKey, Uri? address, ISecretsStore store)
     {
         ConnectionKey? given = null;
-        if (!string.IsNullOrWhiteSpace(configuredKey) && !ConnectionKey.TryParse(configuredKey, out given))
+        if (!string.IsNullOrWhiteSpace(configuredKey) && !ConnectionKey.TryParse(configuredKey, address, out given, out var refusal))
         {
-            throw new InvalidOperationException("That is not a connection key: copy it again from the web app.");
+            throw new InvalidOperationException(refusal ?? "That is not a connection key: copy it again from the web app.");
         }
 
         return SavedConnection.LoadOrSave(given, store.Get, store.Set, ConnectionPrefix)
-            ?? SavedConnection.LoadOrSave(initialKey() ?? Ask(), store.Get, store.Set, ConnectionPrefix)!;
+            ?? SavedConnection.LoadOrSave(initialKey() ?? Ask(address), store.Get, store.Set, ConnectionPrefix)!;
     }
 
     /// <summary>
@@ -461,30 +462,32 @@ public static class SupervisorProgram
             return null;
         }
 
-        return ConnectionKey.TryParse(initial, out var key)
+        return ConnectionKey.TryParse(initial, ConnectionKey.AddressOf(configuration["Connection:PlatformBaseUrl"]), out var key, out var refusal)
             ? key
-            : throw new StoreKeyException("Connection:InitialKey is not a connection key: copy it again from the web app.");
+            : throw new StoreKeyException(refusal is null
+                ? "Connection:InitialKey is not a connection key: copy it again from the web app."
+                : $"Connection:InitialKey: {refusal}");
     }
 
     /// <summary>The key given with <c>--key</c>, for the source that needs it before the store opens.</summary>
     /// <exception cref="StoreKeyException">What was given is not a connection key.</exception>
-    private static ConnectionKey? GivenKey(string? configuredKey)
+    private static ConnectionKey? GivenKey(string? configuredKey, Uri? address)
     {
         if (string.IsNullOrWhiteSpace(configuredKey))
         {
             return null;
         }
 
-        return ConnectionKey.TryParse(configuredKey, out var given)
+        return ConnectionKey.TryParse(configuredKey, address, out var given, out var refusal)
             ? given
-            : throw new StoreKeyException("That is not a connection key: copy it again from the web app.");
+            : throw new StoreKeyException(refusal ?? "That is not a connection key: copy it again from the web app.");
     }
 
     /// <summary>Asks for a key at the console, or answers none when there is no console to ask at.</summary>
-    private static ConnectionKey? AskIfThereIsAConsole() => Console.IsInputRedirected ? null : Ask();
+    private static ConnectionKey? AskIfThereIsAConsole(Uri? address) => Console.IsInputRedirected ? null : Ask(address);
 
     /// <summary>Asks for a key until one is given; with no one to ask, as under a service manager, it refuses to start.</summary>
-    private static ConnectionKey Ask()
+    private static ConnectionKey Ask(Uri? address)
     {
         if (Console.IsInputRedirected)
         {
@@ -498,12 +501,12 @@ public static class SupervisorProgram
             Console.Write("Connection key: ");
             var line = Console.ReadLine() ?? throw new InvalidOperationException("No connection key was given.");
 
-            if (ConnectionKey.TryParse(line, out var key))
+            if (ConnectionKey.TryParse(line, address, out var key, out var refusal))
             {
                 return key;
             }
 
-            Console.WriteLine("That is not a connection key. Copy it again from the web app.");
+            Console.WriteLine(refusal ?? "That is not a connection key. Copy it again from the web app.");
         }
     }
 }

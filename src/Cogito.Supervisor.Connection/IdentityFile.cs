@@ -125,7 +125,7 @@ public static class IdentityFile
         try
         {
             var content = JsonSerializer.Deserialize(File.ReadAllBytes(path), IdentityFileJsonContext.Default.Content);
-            if (content is { Connection: { } connection, PrivateKey: { Length: > 0 } privateKey } && ConnectionKey.TryParse(connection, out var key))
+            if (content is { Connection: { } connection, PrivateKey: { Length: > 0 } privateKey } && ConnectionKey.TryParse(connection, null, out var key))
             {
                 return (key, IdentityKey.FromPrivateKey(privateKey));
             }

@@ -5,16 +5,33 @@ from then on says it is present with a signed beat every 30 seconds.
 
 ## The connection key
 
-An owner adds a supervisor in the web app and is shown its connection key once. The key is base64url (no padding) of a
-JSON object:
+An owner adds a supervisor in the web app and is shown its connection key once. It has two forms (the first since
+`1.11`):
 
-```json
-{ "url": "https://platform.example.com/", "id": "0f8e7d6c5b4a49388271605f4e3d2c1b", "token": "…" }
-```
+- **The token alone**: `c2s_` and 43 base64url characters (32 bytes), such as
+  `c2s_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`. It means the supervisor's own configured platform (in this
+  repository's supervisors, `Connection:PlatformBaseUrl`), and the id the token derives (below). A supervisor with no
+  platform configured refuses it.
+- **The JSON key**: base64url (no padding) of a JSON object:
 
-- `url`: the platform's address, under which every route is.
-- `id`: the supervisor's id, 32 hexadecimal digits: `{id}` in every route.
-- `token`: the enrolment token, single use, and expiring. It is a secret until it's used.
+  ```json
+  { "url": "https://platform.example.com/", "id": "0f8e7d6c5b4a49388271605f4e3d2c1b", "token": "…" }
+  ```
+
+  - `url`: the platform's address, under which every route is. Required.
+  - `id`: the supervisor's id, 32 hexadecimal digits: `{id}` in every route. Optional since `1.11`: absent, it is the
+    id the token derives.
+  - `token`: the enrolment token, single use, and expiring. It is a secret until it's used. Required.
+
+A supervisor resolves either form once, when it reads it, to the address, id and token, and uses those from then on.
+A JSON key's `url` is always the address used: the configured platform is only for a token alone.
+
+### How the id is derived
+
+Since `1.11`, the platform makes a supervisor's id from its token, so a key need not carry it: the first 16 bytes of
+SHA-256 over the UTF-8 of `cogito2-supervisor-id|` followed by the token, as 32 lower-case hexadecimal digits. The
+token `c2s_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA` derives `21e6e02dbfc35cf80ba91775613bdd16`;
+[`vectors/supervisor-id.json`](vectors/supervisor-id.json) has more.
 
 ## The identity key
 
@@ -170,7 +187,7 @@ sends can be repeated by another, so they prove nothing. A platform that doesn't
 | `401` | The signature doesn't verify with the enrolled key. | Back off and try again. |
 | `403` | Refused ([refusals.md](refusals.md)). | Exit `3` or `5`, or wait. |
 | `404` | No supervisor has that id: a wrong id, or one deleted over a day ago. | Back off, doubling, up to an hour. |
-| `409` | It hasn't enrolled this key. | Enrol, then beat at once. |
+| `409` | It hasn't enrolled this key, or its enrolment is pending: it was given a key and hasn't used it, expired or not (since `1.11`). | Enrol, then beat at once. |
 | `5xx`, no answer | | Back off, doubling from 2 seconds up to a minute. |
 
 ## `POST /supervisors/{id}/goodbye`

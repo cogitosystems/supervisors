@@ -224,7 +224,7 @@ public sealed class SignedRequestTests : IDisposable
         var saved = IdentityFile.Read(this.folder)!.Value;
 
         await Assert.That(document.RootElement.EnumerateObject().Select(property => property.Name)).IsEquivalentTo(new[] { "connection", "private_key" });
-        await Assert.That(ConnectionKey.Parse(document.RootElement.GetProperty("connection").GetString()!)).IsEqualTo(connection);
+        await Assert.That(ConnectionKey.Parse(document.RootElement.GetProperty("connection").GetString()!, null)).IsEqualTo(connection);
         await Assert.That(saved.Connection).IsEqualTo(connection);
         await Assert.That(saved.Identity.PublicKeySpki).IsEqualTo(this.identity.PublicKeySpki);
         await Assert.That(File.Exists(path + ".tmp")).IsFalse();
@@ -276,7 +276,7 @@ public sealed class SignedRequestTests : IDisposable
     {
         var key = new ConnectionKey(new Uri("https://api.cogito2.test/"), NodeId, "the-token");
 
-        await Assert.That(ConnectionKey.Parse(key.Encode())).IsEqualTo(key);
+        await Assert.That(ConnectionKey.Parse(key.Encode(), null)).IsEqualTo(key);
     }
 
     [Test]
