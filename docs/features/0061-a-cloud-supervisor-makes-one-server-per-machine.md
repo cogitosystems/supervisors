@@ -2,7 +2,7 @@
 
 | Field  | Value                                  |
 |--------|----------------------------------------|
-| Status | Ready                                  |
+| Status | Complete                               |
 | Issue  | #61                                    |
 | ADRs   | ADR-0075, ADR-0076, ADR-0077, ADR-0078, ADR-0079 |
 
@@ -105,7 +105,9 @@ Phase 1: the protocol, the host, `local`, `azure`
 - R6. **Machine work** (`IMachineProvider`), each under the machine's lock, each safe to repeat:
   - `provision`: a server there and tagged as the machine's is bootstrapped-checked and done; otherwise made at the
     `provision`'s size in its environment, bootstrapped with its bundle (ADR-0077), its agent and cloud-init waited
-    for; a bootstrap that fails deletes it and fails, as today. Reports `provisioning`.
+    for; a bootstrap that fails deletes it and fails, as today. A server found there whose bootstrap check fails is kept,
+    since it may hold harnesses: the work fails, saying the platform deprovisions the machine and provisions it again.
+    Reports `provisioning`.
   - `start`: the server started (done when running); its agent waited for. Reports `starting`.
   - `stop`: the server stopped (`azure`: deallocated; done when already). Reports `stopping`.
   - `deprovision`: the server deleted with its disk, interface and address, whatever it holds; done when there is none.
