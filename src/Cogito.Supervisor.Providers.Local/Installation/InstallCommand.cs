@@ -43,12 +43,15 @@ public static class InstallCommand
 
     public static bool Handles(string[] args) => args.Length > 0 && args[0] is Install or Uninstall;
 
-    /// <summary>Installs or uninstalls on this machine, answering the exit code.</summary>
-    public static Task<int> RunAsync(string[] args, TextWriter output) => RunAsync(args, new HostCommands(), output);
+    /// <summary>
+    /// Installs or uninstalls on this machine, answering the exit code; <paramref name="platform"/> is the address a bare
+    /// token connects to (ADR-0074), or none.
+    /// </summary>
+    public static Task<int> RunAsync(string[] args, TextWriter output, Uri? platform) => RunAsync(args, new HostCommands(), output, platform);
 
-    internal static async Task<int> RunAsync(string[] args, IHostCommands host, TextWriter output)
+    internal static async Task<int> RunAsync(string[] args, IHostCommands host, TextWriter output, Uri? platform = null)
     {
-        var installer = new Installer(host, output);
+        var installer = new Installer(host, output, platformAddress: platform);
         try
         {
             return args[0] == Install

@@ -17,6 +17,9 @@ public sealed class InitialKeyTests : IDisposable
 {
     private static readonly string NodeId = Guid.NewGuid().ToString("N");
 
+    // the protocol's vector token (1.11)
+    private const string BareToken = "c2s_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
     private readonly string folder = Path.Combine(Path.GetTempPath(), "cogito-supervisor-initial-" + Guid.NewGuid().ToString("N"));
     private readonly FakePlatform platform = new("supervisors");
     private readonly FakePlatformServer server;
@@ -109,6 +112,52 @@ public sealed class InitialKeyTests : IDisposable
         await Assert.That(output).Contains("Connection:InitialKey is not a connection key");
         await Assert.That(output).DoesNotContain("certainly-not-a-key");
         await Assert.That(this.platform.Paths).IsEmpty();
+    }
+
+    // Feature 0059 (ADR-0074): a bare token connects to the configured platform as the id it derives, given as the
+    // initial key or with --key, and is refused, unsaid, with no platform configured.
+    [Test]
+    [Arguments("--Connection:InitialKey")]
+    [Arguments("--key")]
+    public async Task ABareTokenEnrolsAtTheConfiguredPlatformAsTheIdItDerives(string option)
+    {
+        this.platform.Token = BareToken;
+
+        var (exitCode, output) = this.Run("--key-source", "cogito2", "--Connection:PlatformBaseUrl", this.server.Address.ToString(), option, BareToken);
+
+        var derived = ConnectionKey.SupervisorIdOf(BareToken);
+        await Assert.That(exitCode).IsEqualTo(ExitCodes.Disabled).Because(output);
+        await Assert.That(this.platform.Paths).Contains($"/supervisors/{derived}/enroll");
+        await Assert.That(IdentityFile.Read(this.Data)!.Value.Connection).IsEqualTo(new ConnectionKey(this.server.Address, derived, BareToken));
+        await Assert.That(output).DoesNotContain(BareToken);
+        await Assert.That(this.Logs()).DoesNotContain(BareToken);
+    }
+
+    [Test]
+    public async Task ABareTokenWithNoPlatformConfiguredIsRefusedWithoutRepeatingIt()
+    {
+        var (exitCode, output) = this.Run("--key-source", "cogito2", "--Connection:InitialKey", BareToken);
+
+        await Assert.That(exitCode).IsEqualTo(2);
+        await Assert.That(output).Contains("Connection:PlatformBaseUrl");
+        await Assert.That(output).DoesNotContain(BareToken);
+        await Assert.That(this.platform.Paths).IsEmpty();
+    }
+
+    // A saved connection's address wins over the setting (ADR-0074): a supervisor that has connected never moves.
+    [Test]
+    public async Task ASavedConnectionsAddressWinsOverTheSetting()
+    {
+        this.Run("--key-source", "cogito2", "--Connection:InitialKey", this.Key());
+        var elsewhere = new FakePlatform("supervisors");
+        using var other = new FakePlatformServer(elsewhere);
+        var before = this.platform.Paths.Count;
+
+        var (exitCode, output) = this.Run("--key-source", "cogito2", "--Connection:PlatformBaseUrl", other.Address.ToString());
+
+        await Assert.That(exitCode).IsEqualTo(ExitCodes.Disabled).Because(output);
+        await Assert.That(this.platform.Paths.Count).IsGreaterThan(before);
+        await Assert.That(elsewhere.Paths).IsEmpty();
     }
 
     private ConnectionKey Connection(string? token = null) => new(this.server.Address, NodeId, token ?? this.platform.Token);

@@ -107,5 +107,8 @@ public abstract class InstallerTestBase : IDisposable
     private protected Task<int> UninstallAsync(string name = "supervisor", bool deleteData = false) =>
         this.Installer().UninstallAsync(new UninstallOptions(name, deleteData));
 
-    private protected Installer Installer() => new(this.Host, this.Output, () => this.Platform, TimeSpan.Zero);
+    /// <summary>The address a bare token connects to, as a variant's <c>Connection:PlatformBaseUrl</c> gives it (ADR-0074).</summary>
+    private protected Uri? PlatformAddress { get; set; }
+
+    private protected Installer Installer() => new(this.Host, this.Output, () => this.Platform, TimeSpan.Zero, this.PlatformAddress);
 }

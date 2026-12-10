@@ -11,12 +11,16 @@ public sealed class ConnectionOptions
     public const string SectionName = "Connection";
 
     /// <summary>
-    /// A connection key from the web app (spike #138), which supplies <see cref="PlatformBaseUrl"/>,
-    /// <see cref="NodeId"/> and <see cref="EnrollmentToken"/> wherever they are not set themselves.
+    /// A connection key from the web app (spike #138): a bare <c>c2s_</c> token or the JSON key (protocol 1.11). Its
+    /// address always replaces <see cref="PlatformBaseUrl"/> (ADR-0074), and it supplies <see cref="NodeId"/> and
+    /// <see cref="EnrollmentToken"/> wherever they are not set themselves.
     /// </summary>
     public string? Key { get; set; }
 
-    /// <summary>Base URL of the platform control plane, e.g. <c>https://platform.example</c>.</summary>
+    /// <summary>
+    /// Base URL of the platform control plane, e.g. <c>https://platform.example</c>: the address a key that names none,
+    /// a bare token, connects to (ADR-0074). A key's own address, and a saved connection's, always win over it.
+    /// </summary>
     public string PlatformBaseUrl { get; set; } = string.Empty;
 
     /// <summary>The pre-created record's id this node enrolls against.</summary>

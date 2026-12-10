@@ -1,0 +1,18 @@
+{
+  "description": "A supervisor's id is the first 16 bytes of SHA-256 of the prefix and its enrolment token (UTF-8), as 32 lower-case hexadecimal digits (protocol 1.11, enrolment-and-presence.md). Each token derives the id beside it.",
+  "prefix": "cogito2-supervisor-id|",
+  "tokens": [
+    {
+      "token": "c2s_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "21e6e02dbfc35cf80ba91775613bdd16"
+    },
+    {
+      "token": "c2s_DOAVyi0PfU1vX7zdviu97oM0zNeUcilTykcczfgj6_0",
+      "id": "a3983510e722a6163ffaa96407f00d3f"
+    },
+    {
+      "token": "c2s_n8_4WCmWAC9YxMI39Hzgumx_Zx4J7QOeOMAD_gy1QO0",
+      "id": "16b6acf2fcc5f0707f0918c46c64fc3e"
+    }
+  ]
+}

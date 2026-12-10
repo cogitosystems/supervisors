@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.10
+# The supervisor protocol, version 1.11
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -46,8 +46,8 @@ against.
 ## Conventions
 
 - **Routes.** Every route is relative to the platform's address, as the connection key gives it (one `/` between
-  them): `/supervisors/{id}/…`, where `{id}` is the supervisor's id as the connection key gives it, 32 lower-case
-  hexadecimal digits.
+  them): `/supervisors/{id}/…`, where `{id}` is the supervisor's id as the connection key gives it or derives it
+  ([enrolment-and-presence.md](enrolment-and-presence.md#how-the-id-is-derived)), 32 lower-case hexadecimal digits.
 - **Bodies.** Each page names a body's properties; its schema says which are required and their types. A property a
   page calls optional may be left out.
 - **JSON** is UTF-8, `application/json`, with `snake_case` names. A property that is absent and one that is `null` mean
@@ -68,7 +68,14 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.10`.** Nothing in a request names a version. `1.10` added the rest of the host report,
+- **This document is version `1.11`.** Nothing in a request names a version. `1.11` added the connection key's
+  second form, the enrolment token alone (`c2s_…`), meaning the supervisor's configured platform, made the JSON key's
+  `id` optional, and wrote down how a supervisor's id is derived from its token
+  ([enrolment-and-presence.md](enrolment-and-presence.md#the-connection-key),
+  [ADR-0074](../docs/architecture/0074-a-bare-token-connects-to-the-variants-configured-platform-and-a-keys-address-wins.md));
+  a heartbeat's `409` may now also be for a pending enrolment, which a supervisor already answers by enrolling. A
+  platform before `1.11` issues only JSON keys with `id`, and a supervisor before it refuses a token alone, so the
+  platform issues one only to supervisors that read it. `1.10` added the rest of the host report,
   `os`, `architecture` and `version`, to enrolment, so that the platform can judge a supervisor Official before it
   beats, and the problem types `urn:cogito2:supervisor:kind-not-offered` and `…:not-official`, by which an account's
   plan refuses an enrolment for its kind or its build, exit `3`
