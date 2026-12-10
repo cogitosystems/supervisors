@@ -3,10 +3,10 @@ using System.Text.RegularExpressions;
 
 namespace Cogito.Supervisor.Providers.Aws;
 
-// A harness instance's fixed scripts, run through SSM Run Command (ADR-0048): the environment exported before the script,
+// A machine's instance's fixed scripts, run through SSM Run Command (ADR-0048): the environment exported before the script,
 // each value single-quoted. Run Command keeps the command in its history, which is why the environment is never a secret
 // (IMachineScripts).
-internal sealed partial class AwsScripts(IAwsCloud cloud, HarnessInstance instance) : IMachineScripts
+internal sealed partial class AwsScripts(IAwsCloud cloud, MachineInstance instance) : IMachineScripts
 {
     public string Machine => AwsProvider.NameOf(instance);
 

@@ -4,13 +4,13 @@ using Microsoft.Extensions.Logging;
 
 namespace Cogito.Supervisor.Providers.Aws;
 
-// The launcher on a harness's instance, run through SSM Run Command (R7, ADR-0048): each call is one AWS-RunShellScript
+// The launcher on a machine's instance, run through SSM Run Command (R7, ADR-0048): each call is one AWS-RunShellScript
 // command, exec /usr/local/sbin/cogito-gateway-setup <arguments>, as root. Run Command has no protected parameter: what is
 // sent stays in the account's command history. So the launcher carries no secret input (ADR-0056): a call given standard
 // input is refused before anything is sent, and SetupActions seals the connection key instead (R10, R24), so that only
 // HPKE ciphertext for one install key is ever sent. Each argument is checked to be a word the shell reads as it is.
 // Each call is logged at Debug, with its target, its command and exit code.
-internal sealed partial class RunCommandLauncher(IAwsCloud cloud, HarnessInstance instance, ILogger logger) : ILauncher
+internal sealed partial class RunCommandLauncher(IAwsCloud cloud, MachineInstance instance, ILogger logger) : ILauncher
 {
     public string Path => SetupActions.LauncherPath;
 

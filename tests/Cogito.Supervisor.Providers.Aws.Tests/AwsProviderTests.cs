@@ -5,11 +5,12 @@ using TUnit.Assertions.Enums;
 namespace Cogito.Supervisor.Providers.Aws.Tests;
 
 /// <summary>
-/// The aws provider's actions (R4 to R16, R25) against a fake AWS whose instances run a fake Setup: an instance per
-/// harness, found by the group's and the harness's tags and refused when only named for it, made with its network and
-/// image, waited for until its agent is online and its bootstrap done, started before Setup runs and stopped when its
-/// harness is left stopped, and terminated to remove it; the connection key, and a held store key, sealed to the install
-/// key Setup makes, so that no command carries a key (R10, R14, ADR-0056); and its machines are its harnesses' instances.
+/// The aws provider (R4 to R16, R25; feature 0061 R5, R6, R11) against a fake AWS whose instances run a fake Setup: an
+/// instance per machine, machine-&lt;id&gt;, found by the group's and the machine's tags and refused when only named for
+/// it; run at a provision with its network and image, waited for until its agent is online and its bootstrap done;
+/// started, stopped and terminated by machine work alone. Harness actions act on one gateway on the machine's running
+/// instance, and fail on none or a stopped one, but remove, which forgets the key; the connection key, and a held store
+/// key, sealed to the install key Setup makes, so that no command carries a key (R10, R14, ADR-0056).
 /// </summary>
 public sealed class AwsProviderTests
 {
@@ -44,7 +45,9 @@ public sealed class AwsProviderTests
         ];
     }
 
-    private static string Name => $"harness-{Assignments.Harness}";
+    private static string Name => Assignments.Instance;
+
+    private static string Secret => $"harness-{Assignments.Harness}";
 
     // A removed harness whose archive a restore reads the key of (feature 0036).
     private const string Archived = "5e0b9a7c3d2f41e8b6a4c2d0e8f6a4b2";
@@ -53,13 +56,59 @@ public sealed class AwsProviderTests
 
     private static string ImageName => "cogito-eu-debian-13-arm64-ami-d13";
 
-    // Scenario: A first deploy makes the harness's instance and installs its gateway
+    // Phase 2 scenario: provisions M, deploys A and B on it, stops and starts M, removes both and deprovisions M
     [Test]
-    public async Task AFirstDeployMakesTheInstanceAndInstallsItsGatewaySealingTheConnectionKey()
+    public async Task OneInstanceServesTheMachineThroughoutItsLifeStoppedAndStartedOnceThenTerminated()
     {
-        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, size: "arm"));
+        var provider = this.Provider();
+        var a = Assignments.Harness;
+        var b = Assignments.Other;
 
-        await this.Pumped(this.Provider().DeployAsync(work, CancellationToken.None));
+        await this.Pumped(provider.ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None));
+        var id = this.cloud.Instances.Values.Single().Id;
+        await this.Pumped(provider.DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, harness: a, custody: WorkAssignment.SupervisorCustody)), CancellationToken.None));
+        var deployB = new FakeWork(Assignments.Of(WorkAssignment.Deploy, harness: b, custody: WorkAssignment.SupervisorCustody));
+        await this.Pumped(provider.DeployAsync(deployB, CancellationToken.None));
+
+        await Assert.That(this.cloud.Instances.Keys).IsEquivalentTo([id]);
+        await Assert.That(this.instances.Gateway(id, a).Active).IsTrue();
+        await Assert.That(this.instances.Gateway(id, b).Active).IsTrue();
+        await Assert.That(this.instances.StoreKeys[(id, a)]).IsNotEqualTo(this.instances.StoreKeys[(id, b)]);
+        await Assert.That(this.instances.Targets.Where(target => target.Harness == a).Select(target => target.Target)).IsEquivalentTo(
+            ["status", "install-key", "install", "status"], CollectionOrdering.Matching);
+
+        await this.Pumped(provider.StopAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Stop)), CancellationToken.None));
+        await Assert.That(this.cloud.Instances[id].State).IsEqualTo(InstanceState.Stopped);
+        await this.Pumped(provider.StartAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Start)), CancellationToken.None));
+        await Assert.That(this.cloud.Instances[id].State).IsEqualTo(InstanceState.Running);
+
+        await this.Pumped(provider.RemoveAsync(new FakeWork(Assignments.Of(WorkAssignment.Remove, harness: a, keepData: false)), CancellationToken.None));
+        await Assert.That(this.cloud.Instances.Keys).IsEquivalentTo([id]);
+        await this.Pumped(provider.RemoveAsync(new FakeWork(Assignments.Of(WorkAssignment.Remove, harness: b, keepData: false)), CancellationToken.None));
+        await Assert.That(this.instances.Gateways).IsEmpty();
+        await Assert.That(this.cloud.Instances.Keys).IsEquivalentTo([id]);
+        await this.Pumped(provider.DeprovisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Deprovision)), CancellationToken.None));
+
+        await Assert.That(this.cloud.Run.Count).IsEqualTo(1);
+        await Assert.That(this.cloud.Calls.Count(call => call == nameof(IAwsCloud.StopAsync))).IsEqualTo(1);
+        await Assert.That(this.cloud.Calls.Count(call => call == nameof(IAwsCloud.StartAsync))).IsEqualTo(1);
+        await Assert.That(this.cloud.Terminated).IsEquivalentTo([id]);
+        await Assert.That(this.cloud.Instances).IsEmpty();
+        await Assert.That(this.cloud.Secrets[$"harness-{a}"].State).IsEqualTo(SecretState.ScheduledForDeletion);
+        await Assert.That(this.cloud.Secrets[$"harness-{b}"].State).IsEqualTo(SecretState.ScheduledForDeletion);
+
+        // every line about the instance names the machine
+        await Assert.That(this.logger.Lines.Where(line => line.Contains($"({id})", StringComparison.Ordinal)).All(line => line.Contains($"machine {Assignments.Machine}", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(this.logger.Lines.Count(line => line.Contains($"({id})", StringComparison.Ordinal))).IsEqualTo(4);
+    }
+
+    // Scenario: A provision runs the machine's instance with the provision's bundle
+    [Test]
+    public async Task AProvisionRunsTheMachinesInstanceBootstrappedWithItsBundle()
+    {
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision, size: "arm"));
+
+        await this.Pumped(this.Provider().ProvisionAsync(work, CancellationToken.None));
 
         await Assert.That(this.cloud.NetworksMade).IsEquivalentTo(["eu-west-1"]);
         await Assert.That(this.cloud.Copied).IsEquivalentTo(["ami-d13"]);
@@ -68,35 +117,29 @@ public sealed class AwsProviderTests
         await Assert.That(this.cloud.Deregistered).IsEquivalentTo([(this.cloud.Deregistered.Single().ImageId, false)]);
 
         var run = this.cloud.Run.Single();
+        await Assert.That(run.Machine).IsEqualTo(Assignments.Machine);
         await Assert.That(run.Type).IsEqualTo("t4g.medium");
         await Assert.That(run.Architecture).IsEqualTo("arm64");
         await Assert.That(run.ImageId).IsEqualTo(image.ImageId);
         await Assert.That(run.Network).IsEqualTo(new HarnessNetwork("subnet-eu-west-1", "sg-eu-west-1", true));
         await Assert.That(run.UserData).Contains("amazon-ssm-eu-west-1/latest/debian_arm64/amazon-ssm-agent.deb");
         await Assert.That(run.UserData).Contains(Assignments.Address("1.2.0", "linux-arm64"));
-        await Assert.That(run.UserData).DoesNotContain(FakeWork.Key);
 
-        var id = this.cloud.Instances.Values.Single().Id;
-        await Assert.That(work.Reports.Any(report => report.Phase == WorkPhases.Provisioning && report.Reference == $"{Name} (eu-west-1, t4g.medium, {id}, TPM)")).IsTrue();
-
-        await Assert.That(this.Commands()).IsEquivalentTo(
-            ["cloud-init", "status", "fetch", "install-key", "install", "delete", "status"], CollectionOrdering.Matching);
-        var install = FakeInstances.ArgumentsOf(this.cloud.Sent.Single(sent => FakeInstances.ArgumentsOf(sent.Commands)?[0] == "install").Commands)!;
-        await Assert.That(install).Contains("--key-sealed");
-        await Assert.That(install).DoesNotContain("--key");
-        await Assert.That(install).DoesNotContain("--store-key-sealed");
-        await Assert.That(this.instances.ConnectionKeys[id]).IsEqualTo(FakeWork.Key);
-        await Assert.That(this.cloud.Sent.Any(sent => sent.Commands.Contains(FakeWork.Key, StringComparison.Ordinal))).IsFalse();
-        await Assert.That(this.logger.Lines.Any(line => line.Contains(FakeWork.Key, StringComparison.Ordinal))).IsFalse();
-
-        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
-        await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Information: Made {Name} ({id}) for harness {Assignments.Harness}: t4g.medium in eu-west-1", StringComparison.Ordinal))).IsTrue();
+        var instance = this.cloud.Instances.Values.Single();
+        await Assert.That(instance.Name).IsEqualTo(Name);
+        await Assert.That(instance.Machine).IsEqualTo(Assignments.Machine);
+        await Assert.That(instance.State).IsEqualTo(InstanceState.Running);
+        await Assert.That(this.Commands()).IsEquivalentTo(["cloud-init"]);
+        await Assert.That(work.Reports.Select(report => report.Phase).Distinct()).IsEquivalentTo([MachinePhases.Provisioning]);
+        await Assert.That(work.Reports.Any(report => report.Message == $"{Name} ({instance.Id}) is made, with NitroTPM; waiting for its agent and bootstrap.")).IsTrue();
+        await Assert.That(this.logger.Lines.Any(line => line.StartsWith(
+            $"Information: Made {Name} ({instance.Id}) for machine {Assignments.Machine}: t4g.medium in eu-west-1", StringComparison.Ordinal))).IsTrue();
     }
 
     [Test]
-    public async Task ADeployOfNoSizeMakesTheEnvironmentsDefault()
+    public async Task AProvisionOfNoSizeRunsTheEnvironmentsDefault()
     {
-        await this.Pumped(this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, size: null)), CancellationToken.None));
+        await this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision, size: null)), CancellationToken.None));
 
         await Assert.That(this.cloud.Run.Single().Type).IsEqualTo("t4g.medium");
     }
@@ -105,17 +148,18 @@ public sealed class AwsProviderTests
     [Test]
     public async Task ASizeWithoutNitroTpmGetsDebiansAmiAndIsAWeakHost()
     {
-        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, size: "small"));
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision, size: "small"));
 
-        await this.Pumped(this.Provider().DeployAsync(work, CancellationToken.None));
+        await this.Pumped(this.Provider().ProvisionAsync(work, CancellationToken.None));
 
         var run = this.cloud.Run.Single();
         await Assert.That(run.ImageId).IsEqualTo("ami-d13x");
         await Assert.That(run.Architecture).IsEqualTo("x64");
         await Assert.That(run.UserData).Contains("debian_amd64/amazon-ssm-agent.deb");
+        await Assert.That(run.UserData).Contains(Assignments.Address("1.2.0", "linux-x64"));
         await Assert.That(this.cloud.Copied).IsEmpty();
         await Assert.That(this.cloud.Images).IsEmpty();
-        await Assert.That(work.Reports.Any(report => report.Reference?.EndsWith(", no TPM)", StringComparison.Ordinal) == true)).IsTrue();
+        await Assert.That(work.Reports.Any(report => report.Message?.Contains("with no TPM", StringComparison.Ordinal) == true)).IsTrue();
         await Assert.That(this.logger.Lines.Any(line => line.StartsWith("Warning:", StringComparison.Ordinal) && line.Contains("weak host", StringComparison.Ordinal))).IsTrue();
     }
 
@@ -124,19 +168,20 @@ public sealed class AwsProviderTests
     public async Task DebiansAmiWithTpmSupportIsUsedAsItIs()
     {
         this.cloud.Debian[("eu-west-1", "arm64")] = new SourceImage("ami-d13", "arm64", TpmSupport: true);
-        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, size: "arm"));
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision, size: "arm"));
 
-        await this.Pumped(this.Provider().DeployAsync(work, CancellationToken.None));
+        await this.Pumped(this.Provider().ProvisionAsync(work, CancellationToken.None));
 
         await Assert.That(this.cloud.Run.Single().ImageId).IsEqualTo("ami-d13");
         await Assert.That(this.cloud.Copied).IsEmpty();
-        await Assert.That(work.Reports.Any(report => report.Reference?.EndsWith(", TPM)", StringComparison.Ordinal) == true)).IsTrue();
+        await Assert.That(work.Reports.Any(report => report.Message?.Contains("with NitroTPM", StringComparison.Ordinal) == true)).IsTrue();
     }
 
     [Test]
-    public async Task ADeployOfASizeAwsNoLongerOffersFailsNamingItsTypeAndMakesNothing()
+    public async Task AProvisionOfASizeAwsNoLongerOffersFailsNamingItsTypeAndMakesNothing()
     {
-        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, size: "gone")), CancellationToken.None));
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision, size: "gone")), CancellationToken.None));
 
         await Assert.That(failed!.Message).Contains("t1.retired, which AWS doesn't offer");
         await Assert.That(this.cloud.NetworksMade).IsEmpty();
@@ -144,49 +189,86 @@ public sealed class AwsProviderTests
     }
 
     [Test]
-    public async Task ADeployToARegionTheCatalogueDoesNotDeclareFails()
+    public async Task AProvisionInNoEnvironmentTheSupervisorDeclaresFails()
     {
-        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, environment: "eu-central-1")), CancellationToken.None));
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision), environment: "eu-central-1"), CancellationToken.None));
 
-        await Assert.That(failed!.Message).Contains("names no environment");
+        await Assert.That(failed!.Message).IsEqualTo($"Machine {Assignments.Machine} is in no environment this supervisor declares: nothing was made.");
         await Assert.That(this.cloud.Run).IsEmpty();
     }
 
-    // Scenario: A deploy given again finds the instance and does nothing new
+    // ADR-0077: a provision with no version fails, before anything is asked of AWS
     [Test]
-    public async Task ADeployGivenAgainFindsTheInstanceAndDoesNothingNew()
+    public async Task AProvisionWithNoVersionFailsAndAsksNothing()
     {
-        var instance = this.cloud.Add(Assignments.Harness);
-        this.instances.Gateways[instance.Id] = new GatewayStatus("1.2.0", "cogito2", true, true);
-        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, size: "arm"));
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision, version: null)), CancellationToken.None));
 
-        await this.Pumped(this.Provider().DeployAsync(work, CancellationToken.None));
-
-        await Assert.That(this.cloud.Run).IsEmpty();
-        await Assert.That(work.KeysAsked).IsEqualTo(0);
-        await Assert.That(this.Commands()).IsEquivalentTo(["cloud-init", "status", "status"], CollectionOrdering.Matching);
-        await Assert.That(work.Reports.Single().Phase).IsEqualTo(WorkPhases.Started);
+        await Assert.That(failed!.Message).Contains("No version is current");
+        await Assert.That(this.cloud.Calls).IsEmpty();
     }
 
-    // Scenario: An instance named for the harness but not tagged for the group is never touched
+    // Scenario: A provision of a machine whose instance is there and bootstrapped is done, nothing made
     [Test]
-    [Arguments(WorkAssignment.Deploy, null, "")]
-    [Arguments(WorkAssignment.Update, null, "")]
-    [Arguments(WorkAssignment.Restart, null, "")]
-    [Arguments(WorkAssignment.Stop, null, "")]
-    [Arguments(WorkAssignment.Start, null, "")]
-    [Arguments(WorkAssignment.Remove, null, "")]
-    [Arguments(WorkAssignment.Remove, "another", "")]
-    [Arguments(WorkAssignment.Stop, FakeAwsCloud.Group, null)]
-    public async Task AnInstanceNamedForTheHarnessButNotTaggedAsItsIsNeverTouched(string action, string? group, string? harness)
+    public async Task AProvisionRepeatedFindsTheInstanceAndEndsDone()
     {
-        this.cloud.Add(Assignments.Harness, group: group, tag: harness);
+        var instance = this.cloud.Add(Assignments.Machine);
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision));
 
-        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Act(action, new FakeWork(Assignments.Of(action))));
+        await this.Pumped(this.Provider().ProvisionAsync(work, CancellationToken.None));
 
-        await Assert.That(failed!.Message).IsEqualTo($"{Name} in eu-west-1 is not this harness's instance: nothing was done.");
+        await Assert.That(this.cloud.Run).IsEmpty();
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.StartAsync));
+        await Assert.That(this.Commands()).IsEquivalentTo(["cloud-init"]);
+        await Assert.That(work.Reports[^1].Message).IsEqualTo($"{Name} ({instance.Id}) is made and bootstrapped: t4g.medium in eu-west-1.");
+    }
+
+    [Test]
+    public async Task AProvisionOfAMachineWhoseInstanceIsStoppedStartsIt()
+    {
+        var instance = this.cloud.Add(Assignments.Machine, InstanceState.Stopped);
+
+        await this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None));
+
+        await Assert.That(this.cloud.Run).IsEmpty();
+        await Assert.That(this.cloud.Instances[instance.Id].State).IsEqualTo(InstanceState.Running);
+    }
+
+    // Scenario: An instance named for the machine but tagged as another's is never touched
+    [Test]
+    [Arguments(true, MachineAssignment.Provision)]
+    [Arguments(true, MachineAssignment.Start)]
+    [Arguments(true, MachineAssignment.Stop)]
+    [Arguments(true, MachineAssignment.Deprovision)]
+    [Arguments(true, MachineAssignment.Maintain)]
+    [Arguments(false, WorkAssignment.Deploy)]
+    [Arguments(false, WorkAssignment.Update)]
+    [Arguments(false, WorkAssignment.Restart)]
+    [Arguments(false, WorkAssignment.Remove)]
+    public async Task AnInstanceTaggedAsAnotherMachinesIsNeverTouched(bool machineWork, string action)
+    {
+        var another = Guid.NewGuid().ToString("N");
+        this.cloud.Add(Assignments.Machine, tag: another);
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => machineWork ? this.Work(action) : this.Act(action));
+
+        await Assert.That(failed!.Message).IsEqualTo($"{Name} in eu-west-1 is tagged cogito-machine={another}, not machine {Assignments.Machine}'s: nothing was done.");
         await Assert.That(this.cloud.Calls).IsEquivalentTo([nameof(IAwsCloud.FindAsync)]);
-        await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Warning: {Name} (", StringComparison.Ordinal) && line.Contains("it is not acted on", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Warning: {Name} (", StringComparison.Ordinal) && line.Contains("does not act on it", StringComparison.Ordinal))).IsTrue();
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("another")]
+    public async Task AnInstanceNamedForTheMachineButNotTaggedWithTheGroupIsNeverTouched(string? group)
+    {
+        this.cloud.Add(Assignments.Machine, group: group);
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Work(MachineAssignment.Deprovision));
+
+        await Assert.That(failed!.Message).IsEqualTo($"{Name} in eu-west-1 is tagged cogito-group={group ?? "(none)"}, not group {FakeAwsCloud.Group}'s: nothing was done.");
+        await Assert.That(this.cloud.Terminated).IsEmpty();
     }
 
     // Scenario: An SSM Agent that never comes online on a new instance
@@ -195,7 +277,8 @@ public sealed class AwsProviderTests
     {
         this.cloud.AgentOnline = false;
 
-        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Pumped(this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy)), CancellationToken.None)));
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
 
         await Assert.That(failed!.Message).Contains("was not online within 10 minutes of its making, so it was terminated: the next attempt makes it again");
         await Assert.That(this.cloud.Instances).IsEmpty();
@@ -205,54 +288,41 @@ public sealed class AwsProviderTests
     [Test]
     public async Task AnAgentNeverOnlineOnAnInstanceFoundFailsTheActionAndLeavesIt()
     {
-        this.cloud.Add(Assignments.Harness);
+        this.cloud.Add(Assignments.Machine);
         this.cloud.AgentOnline = false;
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Pumped(this.Provider().RestartAsync(new FakeWork(Assignments.Of(WorkAssignment.Restart)), CancellationToken.None)));
 
-        await Assert.That(failed!.Message).Contains("was not online within 10 minutes.");
+        await Assert.That(failed!.Message).IsEqualTo($"{Name}'s SSM Agent was not online within 10 minutes.");
         await Assert.That(this.cloud.Instances).IsNotEmpty();
     }
 
-    // Scenario: A bootstrap that failed on an empty instance is undone
+    // Scenario: A bootstrap that failed is undone
     [Test]
     [Arguments(true)]
     [Arguments(false)]
-    public async Task ABootstrapThatFailedOnAnEmptyInstanceIsUndone(bool launcherPlaced)
+    public async Task ABootstrapThatFailedTerminatesTheInstance(bool launcherPlaced)
     {
         this.instances.Bootstrap = 1;
         this.instances.LauncherPlaced = launcherPlaced;
 
-        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Pumped(this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy)), CancellationToken.None)));
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
 
         await Assert.That(failed!.Message).Contains("so it was terminated: the next attempt makes it again");
         await Assert.That(this.cloud.Instances).IsEmpty();
-        await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Warning: {Name}'s bootstrap failed", StringComparison.Ordinal))).IsTrue();
-    }
-
-    [Test]
-    public async Task ABootstrapThatFailedWhereSomethingIsInstalledIsLoggedAndTheActionGoesOn()
-    {
-        var instance = this.cloud.Add(Assignments.Harness);
-        this.instances.Gateways[instance.Id] = new GatewayStatus("1.2.0", "cogito2", true, false);
-        this.instances.Bootstrap = 1;
-        var work = new FakeWork(Assignments.Of(WorkAssignment.Start));
-
-        await this.Pumped(this.Provider().StartAsync(work, CancellationToken.None));
-
-        await Assert.That(this.cloud.Instances.ContainsKey(instance.Id)).IsTrue();
-        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
-        await Assert.That(this.logger.Lines.Any(line => line.Contains("going on", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Warning: {Name} (", StringComparison.Ordinal) && line.Contains("'s bootstrap failed", StringComparison.Ordinal))).IsTrue();
     }
 
     // Scenario: AWS has no capacity for the type
     [Test]
-    public async Task AwsWithNoCapacityFailsTheDeployWithItsMessageLeavingOnlyTheNetworkAndImage()
+    public async Task AwsWithNoCapacityFailsTheProvisionWithItsMessageLeavingOnlyTheNetworkAndImage()
     {
         this.cloud.RunFailure = new WorkFailedException(
-            "AWS refused to run harness's instance in eu-west-1: InsufficientInstanceCapacity: We currently do not have sufficient t4g.medium capacity.");
+            "AWS refused to run machine's instance in eu-west-1: InsufficientInstanceCapacity: We currently do not have sufficient t4g.medium capacity.");
 
-        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Pumped(this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, size: "arm")), CancellationToken.None)));
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision, size: "arm")), CancellationToken.None)));
 
         await Assert.That(failed!.Message).Contains("InsufficientInstanceCapacity");
         await Assert.That(this.cloud.Instances).IsEmpty();
@@ -261,61 +331,166 @@ public sealed class AwsProviderTests
         await Assert.That(this.cloud.Sent).IsEmpty();
     }
 
+    // Scenario: A deploy installs the harness's gateway on its machine's instance
+    [Test]
+    public async Task ADeployInstallsTheGatewayOnTheMachinesInstanceSealingTheConnectionKey()
+    {
+        var instance = this.cloud.Add(Assignments.Machine);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy));
+
+        await this.Pumped(this.Provider().DeployAsync(work, CancellationToken.None));
+
+        await Assert.That(this.cloud.Run).IsEmpty();
+        await Assert.That(this.Commands()).IsEquivalentTo(["status", "fetch", "install-key", "install", "delete", "status"], CollectionOrdering.Matching);
+        await Assert.That(this.instances.Fetched).IsEquivalentTo([Assignments.Sha256("1.2.0", "linux-arm64")]);
+        var install = FakeInstances.ArgumentsOf(this.cloud.Sent.Single(sent => FakeInstances.ArgumentsOf(sent.Commands)?[0] == "install").Commands)!;
+        await Assert.That(install).Contains("--key-sealed");
+        await Assert.That(install).DoesNotContain("--key");
+        await Assert.That(install).DoesNotContain("--store-key-sealed");
+        await Assert.That(this.instances.ConnectionKeys[(instance.Id, Assignments.Harness)]).IsEqualTo(FakeWork.Key);
+        await Assert.That(this.cloud.Sent.Any(sent => sent.Commands.Contains(FakeWork.Key, StringComparison.Ordinal))).IsFalse();
+        await Assert.That(this.logger.Lines.Any(line => line.Contains(FakeWork.Key, StringComparison.Ordinal))).IsFalse();
+        await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
+    }
+
+    // Scenario: A deploy given again changes nothing
+    [Test]
+    public async Task ADeployGivenAgainDoesNothingNew()
+    {
+        var instance = this.cloud.Add(Assignments.Machine);
+        this.instances.Gateways[(instance.Id, Assignments.Harness)] = new GatewayStatus("1.2.0", "cogito2", true, true);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy));
+
+        await this.Pumped(this.Provider().DeployAsync(work, CancellationToken.None));
+
+        await Assert.That(work.KeysAsked).IsEqualTo(0);
+        await Assert.That(this.Commands()).IsEquivalentTo(["status", "status"], CollectionOrdering.Matching);
+        await Assert.That(work.Reports.Single().Phase).IsEqualTo(WorkPhases.Started);
+    }
+
+    // Scenario: A deploy on a machine with no server fails, and nothing is made
+    [Test]
+    public async Task ADeployOnAMachineWithNoServerFailsAndMakesNothing()
+    {
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody)), CancellationToken.None));
+
+        await Assert.That(failed!.Message).IsEqualTo($"There is no server for machine {Assignments.Machine}: the platform provisions it first.");
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.RunAsync));
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.EnsureNetworkAsync));
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.CreateSecretAsync));
+        await Assert.That(this.cloud.Instances).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(WorkAssignment.Update)]
+    [Arguments(WorkAssignment.Restart)]
+    [Arguments(WorkAssignment.Start)]
+    [Arguments(WorkAssignment.Stop)]
+    public async Task EveryOtherHarnessActionOnAMachineWithNoServerFails(string action)
+    {
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Act(action));
+
+        await Assert.That(failed!.Message).IsEqualTo($"There is no server for machine {Assignments.Machine}: the platform provisions it first.");
+    }
+
+    // Scenario: A harness action on a stopped machine fails, remove included, and starts nothing
+    [Test]
+    [Arguments(WorkAssignment.Deploy)]
+    [Arguments(WorkAssignment.Update)]
+    [Arguments(WorkAssignment.Restart)]
+    [Arguments(WorkAssignment.Start)]
+    [Arguments(WorkAssignment.Stop)]
+    [Arguments(WorkAssignment.Remove)]
+    public async Task AHarnessActionOnAStoppedInstanceFails(string action)
+    {
+        this.cloud.Add(Assignments.Machine, InstanceState.Stopped);
+        this.cloud.Secrets[Secret] = ("the-held-key", new Dictionary<string, string>(), SecretState.Present);
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Act(action));
+
+        await Assert.That(failed!.Message).IsEqualTo($"{Name} is stopped: the platform starts it first.");
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.StartAsync));
+        await Assert.That(this.cloud.Sent).IsEmpty();
+        await Assert.That(this.cloud.Secrets[Secret].State).IsEqualTo(SecretState.Present);
+    }
+
     // Scenario: A supervisor-custody deploy makes the key and seals it to the instance
     [Test]
     public async Task ASupervisorCustodyDeployMakesTheKeyAndSealsItToTheInstance()
     {
-        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, size: "arm", custody: WorkAssignment.SupervisorCustody));
+        var instance = this.cloud.Add(Assignments.Machine);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody));
 
         await this.Pumped(this.Provider().DeployAsync(work, CancellationToken.None));
 
-        var secret = this.cloud.Secrets[$"harness-{Assignments.Harness}"];
+        var secret = this.cloud.Secrets[Secret];
         await Assert.That(Convert.FromBase64String(secret.Value).Length).IsEqualTo(32);
         await Assert.That(secret.Tags).IsEquivalentTo(new Dictionary<string, string> { ["cogito-harness"] = Assignments.Harness, ["cogito-group"] = FakeAwsCloud.Group });
-        await Assert.That(this.cloud.Calls.IndexOf(nameof(IAwsCloud.CreateSecretAsync))).IsLessThan(this.cloud.Calls.IndexOf(nameof(IAwsCloud.RunAsync)));
 
-        var id = this.cloud.Instances.Values.Single().Id;
         var install = FakeInstances.ArgumentsOf(this.cloud.Sent.Single(sent => FakeInstances.ArgumentsOf(sent.Commands)?[0] == "install").Commands)!;
         await Assert.That(install).Contains("--key-sealed");
         await Assert.That(install).Contains("--store-key-sealed");
         await Assert.That(install.Any(argument => argument.Contains("harness-", StringComparison.Ordinal) || argument.Contains("secretsmanager", StringComparison.Ordinal))).IsFalse();
-        await Assert.That(this.instances.StoreKeys[id]).IsEqualTo(secret.Value);
-        await Assert.That(this.instances.ConnectionKeys[id]).IsEqualTo(FakeWork.Key);
+        await Assert.That(this.instances.StoreKeys[(instance.Id, Assignments.Harness)]).IsEqualTo(secret.Value);
+        await Assert.That(this.instances.ConnectionKeys[(instance.Id, Assignments.Harness)]).IsEqualTo(FakeWork.Key);
         await Assert.That(this.cloud.Sent.Any(sent => sent.Commands.Contains(secret.Value, StringComparison.Ordinal))).IsFalse();
         await Assert.That(this.logger.Lines.Any(line => line.Contains(secret.Value, StringComparison.Ordinal))).IsFalse();
-        await Assert.That(this.logger.Lines).Contains($"Information: Made harness {Assignments.Harness}'s store key, harness-{Assignments.Harness}, in Secrets Manager in eu-west-1.");
+        await Assert.That(this.logger.Lines).Contains($"Information: Made harness {Assignments.Harness}'s store key, {Secret}, in Secrets Manager in eu-west-1.");
     }
 
-    // Scenario: An instance made again is given the same key
+    // Feature 0061: two harnesses on one machine each have their own key, sealed to their own install, and neither's
+    // deploy touches the other's gateway
     [Test]
-    public async Task AnInstanceMadeAgainIsGivenTheSameKey()
+    public async Task TwoHarnessesOnOneInstanceEachHaveTheirOwnKeyAndGateway()
     {
-        this.cloud.Secrets[$"harness-{Assignments.Harness}"] = ("the-held-key", new Dictionary<string, string>(), SecretState.Present);
+        var instance = this.cloud.Add(Assignments.Machine);
+        var provider = this.Provider();
+
+        await this.Pumped(provider.DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody)), CancellationToken.None));
+        var before = this.instances.Targets.Count;
+        await this.Pumped(provider.DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, harness: Assignments.Other, custody: WorkAssignment.SupervisorCustody)), CancellationToken.None));
+
+        await Assert.That(this.cloud.Run).IsEmpty();
+        await Assert.That(this.instances.Targets.Skip(before).All(target => target.Harness == Assignments.Other)).IsTrue();
+        await Assert.That(this.instances.StoreKeys[(instance.Id, Assignments.Harness)]).IsEqualTo(this.cloud.Secrets[Secret].Value);
+        await Assert.That(this.instances.StoreKeys[(instance.Id, Assignments.Other)]).IsEqualTo(this.cloud.Secrets[$"harness-{Assignments.Other}"].Value);
+        await Assert.That(this.instances.StoreKeys[(instance.Id, Assignments.Harness)]).IsNotEqualTo(this.instances.StoreKeys[(instance.Id, Assignments.Other)]);
+        await Assert.That(this.instances.Gateway(instance.Id, Assignments.Harness).Active).IsTrue();
+    }
+
+    // Scenario: A harness deployed again on a new machine is given the same key
+    [Test]
+    public async Task AKeptKeyIsGivenToTheInstallAsItIs()
+    {
+        var instance = this.cloud.Add(Assignments.Machine);
+        this.cloud.Secrets[Secret] = ("the-held-key", new Dictionary<string, string>(), SecretState.Present);
 
         await this.Pumped(this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody)), CancellationToken.None));
 
-        await Assert.That(this.cloud.Secrets[$"harness-{Assignments.Harness}"].Value).IsEqualTo("the-held-key");
-        await Assert.That(this.instances.StoreKeys[this.cloud.Instances.Values.Single().Id]).IsEqualTo("the-held-key");
+        await Assert.That(this.cloud.Secrets[Secret].Value).IsEqualTo("the-held-key");
+        await Assert.That(this.instances.StoreKeys[(instance.Id, Assignments.Harness)]).IsEqualTo("the-held-key");
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.CreateSecretAsync));
     }
 
     [Test]
     public async Task AKeyScheduledForDeletionIsRestoredNotMadeAgain()
     {
-        this.cloud.Secrets[$"harness-{Assignments.Harness}"] = ("the-held-key", new Dictionary<string, string>(), SecretState.ScheduledForDeletion);
+        this.cloud.Add(Assignments.Machine);
+        this.cloud.Secrets[Secret] = ("the-held-key", new Dictionary<string, string>(), SecretState.ScheduledForDeletion);
 
         await this.Pumped(this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody)), CancellationToken.None));
 
-        await Assert.That(this.cloud.Secrets[$"harness-{Assignments.Harness}"].State).IsEqualTo(SecretState.Present);
+        await Assert.That(this.cloud.Secrets[Secret].State).IsEqualTo(SecretState.Present);
         await Assert.That(this.instances.StoreKeys.Values.Single()).IsEqualTo("the-held-key");
     }
 
     [Test]
     public async Task AHeldKeyIsNotReadWhenNothingIsInstalled()
     {
-        var instance = this.cloud.Add(Assignments.Harness);
-        this.cloud.Secrets[$"harness-{Assignments.Harness}"] = ("the-held-key", new Dictionary<string, string>(), SecretState.Present);
-        this.instances.Gateways[instance.Id] = new GatewayStatus("1.2.0", "systemd", true, true);
+        var instance = this.cloud.Add(Assignments.Machine);
+        this.cloud.Secrets[Secret] = ("the-held-key", new Dictionary<string, string>(), SecretState.Present);
+        this.instances.Gateways[(instance.Id, Assignments.Harness)] = new GatewayStatus("1.2.0", "systemd", true, true);
 
         await this.Pumped(this.Provider().DeployAsync(new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody)), CancellationToken.None));
 
@@ -323,69 +498,82 @@ public sealed class AwsProviderTests
         await Assert.That(this.instances.Targets.Select(target => target.Target)).DoesNotContain("install-key");
     }
 
+    // ADR-0075: a harness stopped leaves its machine's instance running
     [Test]
-    public async Task ADeployLeftStoppedStopsTheInstanceAfterSetup()
+    public async Task StoppingAHarnessStopsItsGatewayAndLeavesTheInstanceRunning()
     {
-        var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, run: "stopped"));
-
-        await this.Pumped(this.Provider().DeployAsync(work, CancellationToken.None));
-
-        await Assert.That(this.cloud.Instances.Values.Single().State).IsEqualTo(InstanceState.Stopped);
-        await Assert.That(this.cloud.Calls[^1]).IsEqualTo(nameof(IAwsCloud.StopAsync));
-    }
-
-    // Scenario: Stopping a harness stops its instance
-    [Test]
-    public async Task StoppingAHarnessStopsItsGatewayThenItsInstance()
-    {
-        var instance = this.cloud.Add(Assignments.Harness);
-        this.instances.Gateways[instance.Id] = new GatewayStatus("1.2.0", "cogito2", true, true);
+        var instance = this.cloud.Add(Assignments.Machine);
+        this.instances.Gateways[(instance.Id, Assignments.Harness)] = new GatewayStatus("1.2.0", "cogito2", true, true);
+        this.instances.Gateways[(instance.Id, Assignments.Other)] = new GatewayStatus("1.2.0", "cogito2", true, true);
         var work = new FakeWork(Assignments.Of(WorkAssignment.Stop, run: "stopped"));
 
         await this.Pumped(this.Provider().StopAsync(work, CancellationToken.None));
 
         await Assert.That(this.instances.Targets.Select(target => target.Target)).IsEquivalentTo(["status", "stop"], CollectionOrdering.Matching);
-        await Assert.That(this.cloud.Instances[instance.Id].State).IsEqualTo(InstanceState.Stopped);
+        await Assert.That(this.instances.Gateway(instance.Id, Assignments.Harness).Active).IsFalse();
+        await Assert.That(this.instances.Gateway(instance.Id, Assignments.Other).Active).IsTrue();
+        await Assert.That(this.cloud.Instances[instance.Id].State).IsEqualTo(InstanceState.Running);
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.StopAsync));
         await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Stopped);
-        await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Information: Stopped {Name} ({instance.Id})", StringComparison.Ordinal))).IsTrue();
     }
 
-    // Scenario: Stopping a harness already stopped changes nothing
     [Test]
-    public async Task StoppingAHarnessAlreadyStoppedSendsNothing()
+    public async Task StartingAHarnessStartsItsGatewayAlone()
     {
-        var instance = this.cloud.Add(Assignments.Harness, InstanceState.Stopped);
-        var work = new FakeWork(Assignments.Of(WorkAssignment.Stop, run: "stopped"));
-
-        await this.Pumped(this.Provider().StopAsync(work, CancellationToken.None));
-
-        await Assert.That(this.cloud.Sent).IsEmpty();
-        await Assert.That(work.Reports.Single().Phase).IsEqualTo(WorkPhases.Stopped);
-        await Assert.That(work.Reports.Single().Reference).IsEqualTo($"{Name} (eu-west-1, t4g.medium, {instance.Id}, TPM)");
-    }
-
-    // Scenario: Starting a harness starts its instance first
-    [Test]
-    public async Task StartingAHarnessStartsItsInstanceFirst()
-    {
-        var instance = this.cloud.Add(Assignments.Harness, InstanceState.Stopped);
-        this.instances.Gateways[instance.Id] = new GatewayStatus("1.2.0", "cogito2", true, false);
+        var instance = this.cloud.Add(Assignments.Machine);
+        this.instances.Gateways[(instance.Id, Assignments.Harness)] = new GatewayStatus("1.2.0", "cogito2", true, false);
         var work = new FakeWork(Assignments.Of(WorkAssignment.Start));
 
         await this.Pumped(this.Provider().StartAsync(work, CancellationToken.None));
 
-        await Assert.That(this.cloud.Calls.IndexOf(nameof(IAwsCloud.StartAsync))).IsLessThan(this.cloud.Calls.IndexOf(nameof(IAwsCloud.AgentOnlineAsync)));
-        await Assert.That(this.cloud.Calls.IndexOf(nameof(IAwsCloud.AgentOnlineAsync))).IsLessThan(this.cloud.Calls.IndexOf(nameof(IAwsCloud.SendAsync)));
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.StartAsync));
         await Assert.That(this.instances.Targets.Select(target => target.Target)).Contains("start");
         await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
     }
 
+    // Scenario: Removing one harness purges its gateway, deletes its key and keeps the instance
     [Test]
-    public async Task AnActionOtherThanDeployWithNoInstanceFails()
+    public async Task RemovingAHarnessPurgesItsGatewayDeletesItsKeyAndKeepsTheInstance()
     {
-        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().RestartAsync(new FakeWork(Assignments.Of(WorkAssignment.Restart)), CancellationToken.None));
+        var instance = this.cloud.Add(Assignments.Machine);
+        this.instances.Gateways[(instance.Id, Assignments.Harness)] = new GatewayStatus("1.2.0", "systemd", true, true);
+        this.instances.Gateways[(instance.Id, Assignments.Other)] = new GatewayStatus("1.2.0", "systemd", true, true);
+        this.cloud.Secrets[Secret] = ("the-held-key", new Dictionary<string, string>(), SecretState.Present);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Remove, keepData: false));
 
-        await Assert.That(failed!.Message).IsEqualTo($"There is no instance for harness {Assignments.Harness}: deploy it first.");
+        await this.Pumped(this.Provider().RemoveAsync(work, CancellationToken.None));
+
+        await Assert.That(this.instances.Targets.Select(target => target.Target)).IsEquivalentTo(["status", "purge"], CollectionOrdering.Matching);
+        await Assert.That(this.instances.Gateways.Keys).IsEquivalentTo([(instance.Id, Assignments.Other)]);
+        await Assert.That(this.cloud.Instances.ContainsKey(instance.Id)).IsTrue();
+        await Assert.That(this.cloud.Terminated).IsEmpty();
+        await Assert.That(this.cloud.Secrets[Secret].State).IsEqualTo(SecretState.ScheduledForDeletion);
+        await Assert.That(work.Reports[^1]).IsEqualTo((WorkPhases.Gone, $"Harness {Assignments.Harness}'s gateway is removed from {Name}, and its store key, {Secret}, is scheduled for deletion.", (string?)null));
+    }
+
+    // Scenario: A remove on a machine deprovisioned first deletes the key and is gone
+    [Test]
+    public async Task RemovingAHarnessOfAMachineWithNoServerDeletesItsKeyAndIsGone()
+    {
+        this.cloud.Secrets[Secret] = ("the-held-key", new Dictionary<string, string>(), SecretState.Present);
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Remove));
+
+        await this.Provider().RemoveAsync(work, CancellationToken.None);
+
+        await Assert.That(work.Reports.Single()).IsEqualTo(
+            (WorkPhases.Gone, $"There is no server for machine {Assignments.Machine}, and its store key, {Secret}, is scheduled for deletion.", (string?)null));
+        await Assert.That(this.cloud.Secrets[Secret].State).IsEqualTo(SecretState.ScheduledForDeletion);
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.TerminateAsync));
+    }
+
+    [Test]
+    public async Task RemovingAHarnessWithNothingLeftIsDone()
+    {
+        var work = new FakeWork(Assignments.Of(WorkAssignment.Remove));
+
+        await this.Provider().RemoveAsync(work, CancellationToken.None);
+
+        await Assert.That(work.Reports.Single()).IsEqualTo((WorkPhases.Gone, $"There is no server for machine {Assignments.Machine}.", (string?)null));
     }
 
     // Feature 0036 R7. Scenario: A removal told to keep the key keeps it, whatever keep_data says
@@ -394,16 +582,17 @@ public sealed class AwsProviderTests
     [Arguments(false)]
     public async Task ARemovalToldToKeepTheKeyKeepsIt(bool keepData)
     {
-        this.cloud.Add(Assignments.Harness);
-        this.cloud.Secrets[Name] = ("the-held-key", new Dictionary<string, string>(), SecretState.Present);
+        var instance = this.cloud.Add(Assignments.Machine);
+        this.instances.Gateways[(instance.Id, Assignments.Harness)] = new GatewayStatus("1.2.0", "systemd", true, true);
+        this.cloud.Secrets[Secret] = ("the-held-key", new Dictionary<string, string>(), SecretState.Present);
         var work = new FakeWork(Assignments.Of(WorkAssignment.Remove, keepData: keepData, custody: WorkAssignment.SupervisorCustody, keepKey: true));
 
         await this.Pumped(this.Provider().RemoveAsync(work, CancellationToken.None));
 
-        await Assert.That(this.cloud.Instances).IsEmpty();
-        await Assert.That(this.cloud.Secrets[Name].State).IsEqualTo(SecretState.Present);
+        await Assert.That(this.instances.Targets.Select(target => target.Target)).Contains(keepData ? "uninstall" : "purge");
+        await Assert.That(this.cloud.Secrets[Secret].State).IsEqualTo(SecretState.Present);
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.DeleteSecretAsync));
-        await Assert.That(work.Reports[^1].Message).EndsWith($", and its store key, {Name}, is kept.");
+        await Assert.That(work.Reports[^1].Message).EndsWith($", and its store key, {Secret}, is kept.");
     }
 
     // Feature 0036 R7. Scenario: Removing a restored harness deletes the key it read
@@ -416,7 +605,7 @@ public sealed class AwsProviderTests
         await this.Pumped(this.Provider().RemoveAsync(work, CancellationToken.None));
 
         await Assert.That(this.cloud.Secrets[ArchivedSecret].State).IsEqualTo(SecretState.ScheduledForDeletion);
-        await Assert.That(this.cloud.Secrets.ContainsKey(Name)).IsFalse();
+        await Assert.That(this.cloud.Secrets.ContainsKey(Secret)).IsFalse();
         await Assert.That(work.Reports.Single().Message).EndsWith($", and its store key, {ArchivedSecret}, is scheduled for deletion.");
     }
 
@@ -424,6 +613,7 @@ public sealed class AwsProviderTests
     [Test]
     public async Task ARestoreReadsTheKeyItNamesAndMakesNone()
     {
+        var instance = this.cloud.Add(Assignments.Machine);
         this.cloud.Secrets[ArchivedSecret] = ("the-archived-key", new Dictionary<string, string>(), SecretState.Present);
         var work = new FakeWork(Assignments.Of(WorkAssignment.Deploy, custody: WorkAssignment.SupervisorCustody, keyOf: Archived));
 
@@ -432,17 +622,18 @@ public sealed class AwsProviderTests
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.CreateSecretAsync));
         await Assert.That(this.cloud.Secrets.Keys).IsEquivalentTo([ArchivedSecret]);
         await Assert.That(this.cloud.SecretsRead).IsEquivalentTo([ArchivedSecret]);
-        await Assert.That(this.instances.StoreKeys[this.cloud.Instances.Values.Single().Id]).IsEqualTo("the-archived-key");
+        await Assert.That(this.instances.StoreKeys[(instance.Id, Assignments.Harness)]).IsEqualTo("the-archived-key");
         await Assert.That(work.Reports.Any(report => report.Phase == WorkPhases.Provisioning
             && report.Message == $"Using harness {Assignments.Harness}'s store key, {ArchivedSecret}, in Secrets Manager in eu-west-1; none is made.")).IsTrue();
     }
 
-    // Feature 0036 R5. Scenarios: A restore whose key is absent, or deleted, fails before an instance is made
+    // Feature 0036 R5. Scenarios: A restore whose key is absent, or deleted, fails before anything is installed
     [Test]
     [Arguments(false, "is not in Secrets Manager in eu-west-1: copy it there under that name")]
     [Arguments(true, "is deleted from Secrets Manager in eu-west-1: recover it to restore from it")]
-    public async Task ARestoreWhoseKeyIsNotThereFailsBeforeAnInstanceIsMade(bool deleted, string why)
+    public async Task ARestoreWhoseKeyIsNotThereFailsBeforeAnythingIsInstalled(bool deleted, string why)
     {
+        this.cloud.Add(Assignments.Machine);
         if (deleted)
         {
             this.cloud.Secrets[ArchivedSecret] = ("the-archived-key", new Dictionary<string, string>(), SecretState.ScheduledForDeletion);
@@ -454,40 +645,100 @@ public sealed class AwsProviderTests
         await Assert.That(failed!.Message).IsEqualTo($"Harness {Assignments.Harness}'s store key, {ArchivedSecret}, {why}, and the platform's next attempt deploys.");
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.RestoreSecretAsync));
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.CreateSecretAsync));
-        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.RunAsync));
-        await Assert.That(this.cloud.Instances).IsEmpty();
+        await Assert.That(this.instances.Targets.Select(target => target.Target)).IsEquivalentTo(["status"]);
     }
 
-    // Scenario: Removing a harness terminates its instance and deletes its key
+    // Scenario: A machine the platform stops is stopped, and one stopped already is done
     [Test]
-    public async Task RemovingAHarnessTerminatesItsInstanceAndDeletesItsKey()
+    public async Task StoppingAMachineStopsItsInstance()
     {
-        var instance = this.cloud.Add(Assignments.Harness);
+        var instance = this.cloud.Add(Assignments.Machine);
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Stop));
+
+        await this.Pumped(this.Provider().StopAsync(work, CancellationToken.None));
+
+        await Assert.That(this.cloud.Instances[instance.Id].State).IsEqualTo(InstanceState.Stopped);
+        await Assert.That(work.Reports.Single()).IsEqualTo((MachinePhases.Stopping, $"Stopping {Name} ({instance.Id})."));
+        await Assert.That(this.cloud.Sent).IsEmpty();
+        await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Information: Stopped {Name} ({instance.Id}) for machine {Assignments.Machine}", StringComparison.Ordinal))).IsTrue();
+    }
+
+    [Test]
+    public async Task StoppingAMachineStoppedAlreadyIsDone()
+    {
+        var instance = this.cloud.Add(Assignments.Machine, InstanceState.Stopped);
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Stop));
+
+        await this.Provider().StopAsync(work, CancellationToken.None);
+
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.StopAsync));
+        await Assert.That(work.Reports.Single()).IsEqualTo((MachinePhases.Stopping, $"{Name} ({instance.Id}) is stopped already."));
+    }
+
+    [Test]
+    public async Task StartingAMachineStartsItsInstanceAndWaitsForItsAgent()
+    {
+        var instance = this.cloud.Add(Assignments.Machine, InstanceState.Stopped);
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Start));
+
+        await this.Pumped(this.Provider().StartAsync(work, CancellationToken.None));
+
+        await Assert.That(this.cloud.Instances[instance.Id].State).IsEqualTo(InstanceState.Running);
+        await Assert.That(this.cloud.Calls.IndexOf(nameof(IAwsCloud.StartAsync))).IsLessThan(this.cloud.Calls.LastIndexOf(nameof(IAwsCloud.AgentOnlineAsync)));
+        await Assert.That(work.Reports.Single().Phase).IsEqualTo(MachinePhases.Starting);
+        await Assert.That(this.cloud.Sent).IsEmpty();
+    }
+
+    [Test]
+    public async Task StartingAMachineRunningAlreadyIsDone()
+    {
+        this.cloud.Add(Assignments.Machine);
+
+        await this.Pumped(this.Provider().StartAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Start)), CancellationToken.None));
+
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.StartAsync));
+    }
+
+    [Test]
+    [Arguments(MachineAssignment.Start)]
+    [Arguments(MachineAssignment.Stop)]
+    [Arguments(MachineAssignment.Maintain)]
+    [Arguments(MachineAssignment.Update)]
+    [Arguments(MachineAssignment.Reboot)]
+    public async Task MachineWorkOnAMachineWithNoServerFails(string action)
+    {
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Work(action));
+
+        await Assert.That(failed!.Message).IsEqualTo($"There is no server for machine {Assignments.Machine}: the platform provisions it first.");
+    }
+
+    // Scenario: Deprovisioning a machine terminates its instance, whatever it holds; one with none is done
+    [Test]
+    public async Task DeprovisioningAMachineTerminatesItsInstanceKeepingTheNetworkAndImage()
+    {
+        var instance = this.cloud.Add(Assignments.Machine);
+        this.instances.Gateways[(instance.Id, Assignments.Harness)] = new GatewayStatus("1.2.0", "systemd", true, true);
         this.cloud.Networks.Add("eu-west-1");
         var image = this.cloud.AddImage("eu-west-1", ImageName, "ami-d13", "snap-1", ImageState.Available);
-        this.cloud.Secrets[$"harness-{Assignments.Harness}"] = ("the-held-key", new Dictionary<string, string>(), SecretState.Present);
-        var work = new FakeWork(Assignments.Of(WorkAssignment.Remove, keepData: true));
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Deprovision));
 
-        await this.Pumped(this.Provider().RemoveAsync(work, CancellationToken.None));
+        await this.Pumped(this.Provider().DeprovisionAsync(work, CancellationToken.None));
 
-        await Assert.That(work.Reports.Select(report => report.Phase)).IsEquivalentTo([WorkPhases.Removing, WorkPhases.Gone], CollectionOrdering.Matching);
         await Assert.That(this.cloud.Instances).IsEmpty();
-        await Assert.That(this.cloud.Secrets[$"harness-{Assignments.Harness}"].State).IsEqualTo(SecretState.ScheduledForDeletion);
-        await Assert.That(work.Reports[^1].Message).EndsWith($", and its store key, harness-{Assignments.Harness}, is scheduled for deletion.");
+        await Assert.That(work.Reports.Single().Phase).IsEqualTo(MachinePhases.Removing);
         await Assert.That(this.cloud.Networks).IsEquivalentTo(["eu-west-1"]);
         await Assert.That(this.cloud.Images.ContainsKey(image.ImageId)).IsTrue();
-        await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Information: Terminated {Name} ({instance.Id})", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Information: Terminated {Name} ({instance.Id}) for machine {Assignments.Machine}", StringComparison.Ordinal))).IsTrue();
     }
 
-    // Scenario: Removing a harness with nothing left is done
     [Test]
-    public async Task RemovingAHarnessWithNothingLeftIsDone()
+    public async Task DeprovisioningAMachineWithNoInstanceIsDone()
     {
-        var work = new FakeWork(Assignments.Of(WorkAssignment.Remove));
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Deprovision));
 
-        await this.Provider().RemoveAsync(work, CancellationToken.None);
+        await this.Provider().DeprovisionAsync(work, CancellationToken.None);
 
-        await Assert.That(work.Reports.Single().Phase).IsEqualTo(WorkPhases.Gone);
+        await Assert.That(work.Reports.Single()).IsEqualTo((MachinePhases.Removing, $"There is no {Name} in group {FakeAwsCloud.Group}: it is terminated already."));
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.TerminateAsync));
     }
 
@@ -495,7 +746,7 @@ public sealed class AwsProviderTests
     [Test]
     public async Task ARebootRestartsTheInstanceThroughEc2AndAwaitsItsAgent()
     {
-        var instance = this.cloud.Add(Assignments.Harness);
+        var instance = this.cloud.Add(Assignments.Machine);
         var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Reboot));
 
         await this.Pumped(this.Provider().RebootAsync(work, CancellationToken.None));
@@ -509,63 +760,69 @@ public sealed class AwsProviderTests
     [Test]
     public async Task AnAgentNotBackAfterARebootIsLogged()
     {
-        this.cloud.Add(Assignments.Harness);
+        this.cloud.Add(Assignments.Machine);
         this.cloud.AgentOnlineAfterReboot = false;
 
         await this.Pumped(this.Provider().RebootAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Reboot)), CancellationToken.None));
 
-        await Assert.That(this.logger.Lines.Any(line => line.StartsWith("Warning:", StringComparison.Ordinal) && line.Contains("its machine is read at its next read", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(this.logger.Lines.Any(line => line.StartsWith("Warning:", StringComparison.Ordinal)
+            && line.Contains($"machine {Assignments.Machine} is read at its next read", StringComparison.Ordinal))).IsTrue();
     }
 
     [Test]
-    public async Task MachineWorkConfiguresThroughSetup()
+    public async Task MaintenanceConfiguresThroughSetup()
     {
-        this.cloud.Add(Assignments.Harness);
+        this.cloud.Add(Assignments.Machine);
 
-        await this.Pumped(this.Provider().ConfigureAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Configure)), CancellationToken.None));
+        await this.Pumped(this.Provider().MaintainAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Maintain)), CancellationToken.None));
 
         await Assert.That(this.instances.Targets.Select(target => target.Target)).IsEquivalentTo(["machine-configure"]);
     }
 
     [Test]
-    public async Task MachineWorkOnAStoppedHarnesssInstanceFails()
+    [Arguments(MachineAssignment.Maintain)]
+    [Arguments(MachineAssignment.Update)]
+    [Arguments(MachineAssignment.Reboot)]
+    public async Task UpkeepOfAStoppedMachineFailsAndStartsNothing(string action)
     {
-        this.cloud.Add(Assignments.Harness, InstanceState.Stopped);
+        this.cloud.Add(Assignments.Machine, InstanceState.Stopped);
 
-        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().UpdateAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Update)), CancellationToken.None));
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Work(action));
 
-        await Assert.That(failed!.Message).Contains("is stopped: its harness is stopped");
+        await Assert.That(failed!.Message).IsEqualTo($"{Name} is stopped: the platform starts it first.");
+        await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.StartAsync));
         await Assert.That(this.cloud.Sent).IsEmpty();
     }
 
-    // R16: the group's instances tagged as a harness's and named for it, in every region of the catalogue.
+    // R16, ADR-0076: a held machine's instance is read when it runs, in the region its location names, and not when it
+    // is stopped or not there
     [Test]
-    public async Task TheMachinesAreTheGroupsHarnessInstances()
+    public async Task ARunningMachineIsReadAndAStoppedOrMissingOneIsNot()
     {
-        var other = Guid.NewGuid().ToString("N");
-        this.cloud.Add(Assignments.Harness);
-        this.cloud.Add(other, InstanceState.Stopped);
-        this.cloud.Add(Guid.NewGuid().ToString("N"), group: "another");
-        this.cloud.Add(Guid.NewGuid().ToString("N"), tag: "not-a-harness");
+        var stopped = Guid.NewGuid().ToString("N");
+        this.cloud.Add(Assignments.Machine);
+        this.cloud.Add(stopped, InstanceState.Stopped);
+        var provider = this.Provider();
+        var location = Assignments.Location("eu-west-1");
 
-        var machines = await this.Provider().MachinesAsync(CancellationToken.None);
+        var running = await provider.StatusAsync(new Machine(Assignments.Machine, location), CancellationToken.None);
+        var notRunning = await provider.StatusAsync(new Machine(stopped, location), CancellationToken.None);
+        var missing = await provider.StatusAsync(new Machine(Guid.NewGuid().ToString("N"), location), CancellationToken.None);
 
-        await Assert.That(machines).IsEquivalentTo([Machine.OfHarness(Assignments.Harness), Machine.OfHarness(other)]);
+        await Assert.That(running).IsEqualTo(this.instances.Machine);
+        await Assert.That(notRunning).IsNull();
+        await Assert.That(missing).IsNull();
+        await Assert.That(this.instances.Targets.Select(target => target.Target)).IsEquivalentTo(["machine-status"]);
     }
 
     [Test]
-    public async Task ARunningMachineIsReadAndAStoppedOneIsNot()
+    public async Task AMachineAtALocationNoEnvironmentNamesIsLookedForInEveryRegion()
     {
-        var other = Guid.NewGuid().ToString("N");
-        this.cloud.Add(Assignments.Harness);
-        this.cloud.Add(other, InstanceState.Stopped);
-        var provider = this.Provider();
+        this.cloud.Add(Assignments.Machine);
 
-        var running = await provider.StatusAsync(Machine.OfHarness(Assignments.Harness), CancellationToken.None);
-        var stopped = await provider.StatusAsync(Machine.OfHarness(other), CancellationToken.None);
+        var status = await this.Provider().StatusAsync(new Machine(Assignments.Machine, Assignments.Location("eu-central-1")), CancellationToken.None);
 
-        await Assert.That(running).IsEqualTo(this.instances.Machine);
-        await Assert.That(stopped).IsNull();
+        await Assert.That(status).IsEqualTo(this.instances.Machine);
     }
 
     // Advances the fake time while the action waits on it (an image, an agent), until it ends.
@@ -586,17 +843,37 @@ public sealed class AwsProviderTests
             : sent.Commands.EndsWith(VmBundles.Script, StringComparison.Ordinal) ? (sent.Commands.Contains("BUNDLE_ACTION='fetch'", StringComparison.Ordinal) ? "fetch" : "delete")
             : FakeInstances.ArgumentsOf(sent.Commands)?[0] ?? sent.Commands);
 
-    private Task Act(string action, IWorkReporter work)
+    // A harness action on Assignments' machine, as the platform gives it.
+    private Task Act(string action)
     {
         var provider = this.Provider();
+        var work = new FakeWork(Assignments.Of(action));
         return action switch
         {
             WorkAssignment.Deploy => provider.DeployAsync(work, CancellationToken.None),
             WorkAssignment.Update => provider.UpdateAsync(work, CancellationToken.None),
             WorkAssignment.Restart => provider.RestartAsync(work, CancellationToken.None),
-            WorkAssignment.Stop => provider.StopAsync(work, CancellationToken.None),
             WorkAssignment.Start => provider.StartAsync(work, CancellationToken.None),
-            _ => provider.RemoveAsync(work, CancellationToken.None),
+            WorkAssignment.Stop => provider.StopAsync(work, CancellationToken.None),
+            WorkAssignment.Remove => provider.RemoveAsync(work, CancellationToken.None),
+            _ => throw new ArgumentOutOfRangeException(nameof(action), action, null),
+        };
+    }
+
+    // A piece of machine work on Assignments' machine, as the platform gives it.
+    private Task Work(string action)
+    {
+        var provider = this.Provider();
+        return action switch
+        {
+            MachineAssignment.Provision => provider.ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(action)), CancellationToken.None),
+            MachineAssignment.Start => provider.StartAsync(new FakeMachineWork(FakeMachineWork.Of(action)), CancellationToken.None),
+            MachineAssignment.Stop => provider.StopAsync(new FakeMachineWork(FakeMachineWork.Of(action)), CancellationToken.None),
+            MachineAssignment.Deprovision => provider.DeprovisionAsync(new FakeMachineWork(FakeMachineWork.Of(action)), CancellationToken.None),
+            MachineAssignment.Maintain => provider.MaintainAsync(new FakeMachineWork(FakeMachineWork.Of(action)), CancellationToken.None),
+            MachineAssignment.Update => provider.UpdateAsync(new FakeMachineWork(FakeMachineWork.Of(action)), CancellationToken.None),
+            MachineAssignment.Reboot => provider.RebootAsync(new FakeMachineWork(FakeMachineWork.Of(action)), CancellationToken.None),
+            _ => throw new ArgumentOutOfRangeException(nameof(action), action, null),
         };
     }
 

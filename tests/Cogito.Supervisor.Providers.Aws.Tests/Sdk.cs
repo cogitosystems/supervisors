@@ -3,16 +3,19 @@ using Microsoft.Extensions.Logging;
 namespace Cogito.Supervisor.Providers.Aws.Tests;
 
 // A reporter that records what the provider reports, and gives a key when asked.
-internal sealed class FakeWork(WorkAssignment assignment) : IWorkReporter
+internal sealed class FakeWork(WorkAssignment assignment, string? environment = "eu-west-1") : IWorkReporter
 {
     public const string Key = "the-connection-key";
 
     public WorkAssignment Assignment => assignment;
 
-    // the environment the assignment's location names, as the supervisor resolves it before its provider acts (ADR-0064):
-    // these tests name an environment by its region, of those the provider's tests declare
-    public ConfiguredEnvironment? Environment { get; set; } =
-        assignment.Location is { } region ? AwsProviderTests.Catalogue.Environments.FirstOrDefault(declared => declared.Region == region) : null;
+    // the machine the assignment names, held at its environment's location, as the supervisor resolves it before its
+    // provider acts (ADR-0076)
+    public Machine Machine { get; } = new(assignment.Machine, Assignments.Location(environment ?? "eu-west-1"));
+
+    // the environment the machine's location names (ADR-0064): these tests name an environment by its region, of those the
+    // provider's tests declare
+    public ConfiguredEnvironment? Environment { get; set; } = Assignments.Environment(environment);
 
     public List<(string Phase, string? Message, string? Reference)> Reports { get; } = [];
 
@@ -35,16 +38,29 @@ internal sealed class FakeWork(WorkAssignment assignment) : IWorkReporter
     }
 }
 
-// A reporter that records the phases a provider reports of a piece of machine work (feature 0029).
-internal sealed class FakeMachineWork(MachineAssignment assignment) : IMachineWorkReporter
+// A reporter that records the phases a provider reports of a piece of machine work (feature 0029, feature 0061).
+internal sealed class FakeMachineWork(MachineAssignment assignment, string? environment = "eu-west-1") : IMachineWorkReporter
 {
     public MachineAssignment Assignment => assignment;
 
+    public Machine Machine { get; } = new(assignment.Machine, Assignments.Location(environment ?? "eu-west-1"));
+
+    public ConfiguredEnvironment? Environment { get; set; } = Assignments.Environment(environment);
+
     public List<(string Phase, string? Message)> Reports { get; } = [];
 
-    // A machine's work, as the platform gives it: by default, the harness's of Assignments.
-    public static MachineAssignment Of(string action, string? harness = "", string? environment = null, string? maintenance = "managed") =>
-        new(environment, harness == string.Empty ? Assignments.Harness : harness, 1, DateTimeOffset.UtcNow.AddMinutes(5), action, maintenance);
+    // A machine's work, as the platform gives it: by default, on Assignments' machine; a provision carries its size and
+    // the version's bundles (ADR-0077).
+    public static MachineAssignment Of(string action, string? machine = null, string? maintenance = "managed", string? size = "arm", string? version = "1.2.0") =>
+        new(
+            machine ?? Assignments.Machine,
+            1,
+            DateTimeOffset.UtcNow.AddMinutes(5),
+            action,
+            maintenance,
+            action == MachineAssignment.Provision ? size : null,
+            action == MachineAssignment.Provision ? version : null,
+            action == MachineAssignment.Provision && version is not null ? Assignments.Bundles(version) : null);
 
     public Task ReportAsync(string phase, string? message = null, CancellationToken cancellationToken = default)
     {
@@ -86,31 +102,46 @@ internal sealed class ListLogger : ILogger, ILoggerFactory
     }
 }
 
-// The assignments the tests are given, and the bundles of their releases.
+// The assignments the tests are given, the machine they name, and the bundles of their releases.
 internal static class Assignments
 {
+    public static readonly string Machine = Guid.NewGuid().ToString("N");
+
     public static readonly string Harness = Guid.NewGuid().ToString("N");
 
-    public static string Instance => $"harness-{Harness}";
+    // A second harness of the account, on the same machine (feature 0061).
+    public static readonly string Other = Guid.NewGuid().ToString("N");
+
+    public static string Instance => $"machine-{Machine}";
+
+    // An environment's location as the provider says it: the fake's account, its group and the region (ADR-0065).
+    public static string Location(string region) => Locations.OfScope("aws", "123456789012", FakeAwsCloud.Group, region);
+
+    // The environment of the region, of those the provider's tests declare; none for one they don't.
+    public static ConfiguredEnvironment? Environment(string? region) =>
+        region is null ? null : AwsProviderTests.Catalogue.Environments.FirstOrDefault(declared => declared.Region == region);
 
     public static string Sha256(string version, string rid) =>
         Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{version}-{rid}")));
 
     public static string Address(string version, string rid) => $"https://releases.example/echo/{version}/echo-{version}-{rid}.tar.gz";
 
+    public static IReadOnlyList<WorkBundle> Bundles(string version) =>
+        [new WorkBundle("linux-x64", Address(version, "linux-x64"), Sha256(version, "linux-x64")), new WorkBundle("linux-arm64", Address(version, "linux-arm64"), Sha256(version, "linux-arm64"))];
+
     public static WorkAssignment Of(
         string action,
         string? version = "1.2.0",
         string run = "running",
         bool keepData = true,
-        string? environment = "eu-west-1",
-        string? size = "small",
         string? harness = null,
         string? custody = null,
         bool keepKey = false,
-        string? keyOf = null) =>
+        string? keyOf = null,
+        string? machine = null) =>
         new(
             harness ?? Harness,
+            machine ?? Machine,
             1,
             DateTimeOffset.UtcNow.AddMinutes(5),
             action,
@@ -118,9 +149,7 @@ internal static class Assignments
             version,
             new WorkTarget(1, run),
             "echo",
-            version is null ? null : [new WorkBundle("linux-x64", Address(version, "linux-x64"), Sha256(version, "linux-x64")), new WorkBundle("linux-arm64", Address(version, "linux-arm64"), Sha256(version, "linux-arm64"))],
-            environment,
-            size,
+            version is null ? null : Bundles(version),
             custody,
             keepKey,
             keyOf);

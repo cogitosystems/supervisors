@@ -14,7 +14,7 @@ internal sealed class FakeAwsCloud : IAwsCloud
 
     private int ids;
 
-    public ConcurrentDictionary<string, HarnessInstance> Instances { get; } = new();
+    public ConcurrentDictionary<string, MachineInstance> Instances { get; } = new();
 
     public ConcurrentDictionary<string, IReadOnlyList<AwsType>> Types { get; } = new();
 
@@ -31,6 +31,8 @@ internal sealed class FakeAwsCloud : IAwsCloud
     public List<InstanceRequest> Run { get; } = [];
 
     public List<string> Rebooted { get; } = [];
+
+    public List<string> Terminated { get; } = [];
 
     public ConcurrentDictionary<string, int> TypesAsked { get; } = new();
 
@@ -99,18 +101,10 @@ internal sealed class FakeAwsCloud : IAwsCloud
 
     public Task<bool> IsRegionAsync(string region, CancellationToken ct) => this.Call(nameof(this.IsRegionAsync), ct, () => this.Regions.Contains(region));
 
-    public Task<HarnessInstance?> FindAsync(string region, string harness, CancellationToken ct) =>
+    public Task<MachineInstance?> FindAsync(string region, string machine, CancellationToken ct) =>
         this.Call(nameof(this.FindAsync), ct, () =>
-            this.Instances.Values.Where(instance => instance.Region == region && instance.State != InstanceState.Other).FirstOrDefault(instance => instance.Group == Group && instance.Harness == harness)
-            ?? this.Instances.Values.FirstOrDefault(instance => instance.Region == region && instance.State != InstanceState.Other && instance.Name == $"harness-{harness}"));
-
-    public Task<IReadOnlyList<HarnessInstance>> ListAsync(IReadOnlyList<string> regions, CancellationToken ct) =>
-        this.Call(nameof(this.ListAsync), ct, () => (IReadOnlyList<HarnessInstance>)
-        [
-            .. this.Instances.Values
-                .Where(instance => regions.Contains(instance.Region) && instance.Group == Group && instance.Harness is not null && instance.State != InstanceState.Other)
-                .OrderBy(instance => instance.Id, StringComparer.Ordinal),
-        ]);
+            this.Instances.Values.Where(instance => instance.Region == region && instance.State != InstanceState.Other).FirstOrDefault(instance => instance.Group == Group && instance.Machine == machine)
+            ?? this.Instances.Values.FirstOrDefault(instance => instance.Region == region && instance.State != InstanceState.Other && instance.Name == $"machine-{machine}"));
 
     public Task<HarnessNetwork> EnsureNetworkAsync(string region, CancellationToken ct) =>
         this.Call(nameof(this.EnsureNetworkAsync), ct, () =>
@@ -124,7 +118,7 @@ internal sealed class FakeAwsCloud : IAwsCloud
             return new HarnessNetwork($"subnet-{region}", $"sg-{region}", made);
         });
 
-    public Task<HarnessInstance> RunAsync(InstanceRequest request, CancellationToken ct) =>
+    public Task<MachineInstance> RunAsync(InstanceRequest request, CancellationToken ct) =>
         this.Call(nameof(this.RunAsync), ct, () =>
         {
             if (this.RunFailure is { } failure)
@@ -133,17 +127,17 @@ internal sealed class FakeAwsCloud : IAwsCloud
             }
 
             this.Run.Add(request);
-            var instance = new HarnessInstance(
-                $"i-{Interlocked.Increment(ref this.ids):D4}", request.Region, $"harness-{request.Harness}", Group, request.Harness, request.Type, request.Architecture, request.ImageId, InstanceState.Pending);
+            var instance = new MachineInstance(
+                $"i-{Interlocked.Increment(ref this.ids):D4}", request.Region, $"machine-{request.Machine}", Group, request.Machine, request.Type, request.Architecture, request.ImageId, InstanceState.Pending);
             this.Instances[instance.Id] = instance;
             return instance;
         });
 
-    public Task StartAsync(HarnessInstance instance, CancellationToken ct) => this.Call(nameof(this.StartAsync), ct, () => this.State(instance, InstanceState.Running));
+    public Task StartAsync(MachineInstance instance, CancellationToken ct) => this.Call(nameof(this.StartAsync), ct, () => this.State(instance, InstanceState.Running));
 
-    public Task StopAsync(HarnessInstance instance, CancellationToken ct) => this.Call(nameof(this.StopAsync), ct, () => this.State(instance, InstanceState.Stopped));
+    public Task StopAsync(MachineInstance instance, CancellationToken ct) => this.Call(nameof(this.StopAsync), ct, () => this.State(instance, InstanceState.Stopped));
 
-    public Task RebootAsync(HarnessInstance instance, CancellationToken ct) =>
+    public Task RebootAsync(MachineInstance instance, CancellationToken ct) =>
         this.Call(nameof(this.RebootAsync), ct, () =>
         {
             this.Rebooted.Add(instance.Id);
@@ -151,9 +145,14 @@ internal sealed class FakeAwsCloud : IAwsCloud
             return 0;
         });
 
-    public Task TerminateAsync(HarnessInstance instance, CancellationToken ct) => this.Call(nameof(this.TerminateAsync), ct, () => this.Instances.TryRemove(instance.Id, out _));
+    public Task TerminateAsync(MachineInstance instance, CancellationToken ct) =>
+        this.Call(nameof(this.TerminateAsync), ct, () =>
+        {
+            this.Terminated.Add(instance.Id);
+            return this.Instances.TryRemove(instance.Id, out _);
+        });
 
-    public Task<bool> AgentOnlineAsync(HarnessInstance instance, DateTimeOffset? since, CancellationToken ct) =>
+    public Task<bool> AgentOnlineAsync(MachineInstance instance, DateTimeOffset? since, CancellationToken ct) =>
         this.Call(nameof(this.AgentOnlineAsync), ct, () =>
         {
             if (this.AgentOnline && this.Instances.TryGetValue(instance.Id, out var held) && held.State == InstanceState.Pending)
@@ -164,7 +163,7 @@ internal sealed class FakeAwsCloud : IAwsCloud
             return this.AgentOnline;
         });
 
-    public Task<RunResult> SendAsync(HarnessInstance instance, string commands, TimeSpan timeout, CancellationToken ct) =>
+    public Task<RunResult> SendAsync(MachineInstance instance, string commands, TimeSpan timeout, CancellationToken ct) =>
         this.Call(nameof(this.SendAsync), ct, () =>
         {
             var sent = new SentCommand(instance.Id, commands, timeout);
@@ -252,9 +251,9 @@ internal sealed class FakeAwsCloud : IAwsCloud
             return true;
         });
 
-    // An instance of a harness in a region, tagged as the group's and the harness's unless told otherwise.
-    public HarnessInstance Add(
-        string harness,
+    // A machine's instance in a region, named machine-<id> and tagged as the group's and the machine's unless told otherwise.
+    public MachineInstance Add(
+        string machine,
         InstanceState state = InstanceState.Running,
         string? group = Group,
         string? tag = "",
@@ -263,8 +262,8 @@ internal sealed class FakeAwsCloud : IAwsCloud
         string architecture = "arm64",
         string image = "ami-d13")
     {
-        var instance = new HarnessInstance(
-            $"i-{Interlocked.Increment(ref this.ids):D4}", region, $"harness-{harness}", group, tag == string.Empty ? harness : tag, type, architecture, image, state);
+        var instance = new MachineInstance(
+            $"i-{Interlocked.Increment(ref this.ids):D4}", region, $"machine-{machine}", group, tag == string.Empty ? machine : tag, type, architecture, image, state);
         this.Instances[instance.Id] = instance;
         return instance;
     }
@@ -276,7 +275,7 @@ internal sealed class FakeAwsCloud : IAwsCloud
         return image;
     }
 
-    private int State(HarnessInstance instance, InstanceState state)
+    private int State(MachineInstance instance, InstanceState state)
     {
         this.Instances[instance.Id] = this.Instances[instance.Id] with { State = state };
         return 0;

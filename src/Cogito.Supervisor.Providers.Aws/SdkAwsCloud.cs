@@ -110,28 +110,16 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
         return (regions.Regions ?? []).Any(enabled => enabled.RegionName == region);
     }
 
-    // R4: by the group's and the harness's tags, else by the name alone, for the provider to refuse.
-    public async Task<HarnessInstance?> FindAsync(string region, string harness, CancellationToken ct)
+    // Feature 0061 R11: by the group's and the machine's tags, else by the name alone, for the provider to refuse.
+    public async Task<MachineInstance?> FindAsync(string region, string machine, CancellationToken ct)
     {
-        var tagged = await this.InstancesAsync(region, [Tagged(AwsProvider.GroupTag, options.Group), Tagged(AwsProvider.HarnessTag, harness)], ct);
+        var tagged = await this.InstancesAsync(region, [Tagged(AwsProvider.GroupTag, options.Group), Tagged(AwsProvider.MachineTag, machine)], ct);
         if (tagged.FirstOrDefault() is { } found)
         {
             return found;
         }
 
-        return (await this.InstancesAsync(region, [Tagged("Name", AwsProvider.NameOf(harness))], ct)).FirstOrDefault();
-    }
-
-    public async Task<IReadOnlyList<HarnessInstance>> ListAsync(IReadOnlyList<string> regions, CancellationToken ct)
-    {
-        var instances = new List<HarnessInstance>();
-        foreach (var region in regions)
-        {
-            instances.AddRange(await this.InstancesAsync(
-                region, [Tagged(AwsProvider.GroupTag, options.Group), new Ec2Filter { Name = "tag-key", Values = [AwsProvider.HarnessTag] }], ct));
-        }
-
-        return instances;
+        return (await this.InstancesAsync(region, [Tagged("Name", AwsProvider.NameOf(machine))], ct)).FirstOrDefault();
     }
 
     // R6: each part found by its tags, and made or completed when missing; never deleted.
@@ -218,17 +206,18 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
         });
 
     // R5: one instance, its root volume gp3, encrypted, deleted with it; IMDSv2 alone, one hop; no key pair; a public IPv4.
-    public Task<HarnessInstance> RunAsync(InstanceRequest request, CancellationToken ct) =>
-        AskAsync($"run harness {request.Harness}'s instance in {request.Region}", async () =>
+    // Named machine-<id> and tagged cogito-machine=<id> (feature 0061 R11), its volume and interface too.
+    public Task<MachineInstance> RunAsync(InstanceRequest request, CancellationToken ct) =>
+        AskAsync($"run machine {request.Machine}'s instance in {request.Region}", async () =>
         {
             var client = this.Ec2(request.Region);
             var image = (await client.DescribeImagesAsync(new DescribeImagesRequest { ImageIds = [request.ImageId] }, ct)).Images?.FirstOrDefault()
                 ?? throw new WorkFailedException($"The image {request.ImageId} is not in {request.Region}: nothing was run.");
             var tags = new List<Ec2Tag>
             {
-                new() { Key = "Name", Value = AwsProvider.NameOf(request.Harness) },
+                new() { Key = "Name", Value = AwsProvider.NameOf(request.Machine) },
                 new() { Key = AwsProvider.GroupTag, Value = options.Group },
-                new() { Key = AwsProvider.HarnessTag, Value = request.Harness },
+                new() { Key = AwsProvider.MachineTag, Value = request.Machine },
                 new() { Key = AwsProvider.EnvironmentTag, Value = request.Region },
             };
 
@@ -278,7 +267,7 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
         });
 
     // R13: stopping waited out, then started, then running waited for.
-    public Task StartAsync(HarnessInstance instance, CancellationToken ct) =>
+    public Task StartAsync(MachineInstance instance, CancellationToken ct) =>
         AskAsync($"start {AwsProvider.NameOf(instance)} ({instance.Id})", async () =>
         {
             await this.WaitAsync(instance, state => state != InstanceState.Stopping && state != InstanceState.Pending, ct);
@@ -287,7 +276,7 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
             return 0;
         });
 
-    public Task StopAsync(HarnessInstance instance, CancellationToken ct) =>
+    public Task StopAsync(MachineInstance instance, CancellationToken ct) =>
         AskAsync($"stop {AwsProvider.NameOf(instance)} ({instance.Id})", async () =>
         {
             await this.Ec2(instance.Region).StopInstancesAsync(new StopInstancesRequest { InstanceIds = [instance.Id] }, ct);
@@ -295,11 +284,11 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
             return 0;
         });
 
-    public Task RebootAsync(HarnessInstance instance, CancellationToken ct) =>
+    public Task RebootAsync(MachineInstance instance, CancellationToken ct) =>
         AskAsync($"reboot {AwsProvider.NameOf(instance)} ({instance.Id})", async () =>
             await this.Ec2(instance.Region).RebootInstancesAsync(new RebootInstancesRequest { InstanceIds = [instance.Id] }, ct));
 
-    public Task TerminateAsync(HarnessInstance instance, CancellationToken ct) =>
+    public Task TerminateAsync(MachineInstance instance, CancellationToken ct) =>
         AskAsync($"terminate {AwsProvider.NameOf(instance)} ({instance.Id})", async () =>
         {
             try
@@ -315,7 +304,7 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
             return 0;
         });
 
-    public Task<bool> AgentOnlineAsync(HarnessInstance instance, DateTimeOffset? since, CancellationToken ct) =>
+    public Task<bool> AgentOnlineAsync(MachineInstance instance, DateTimeOffset? since, CancellationToken ct) =>
         AskAsync($"ask whether {AwsProvider.NameOf(instance)}'s SSM Agent is online", async () =>
         {
             var information = await this.Ssm(instance.Region).DescribeInstanceInformationAsync(
@@ -327,7 +316,7 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
 
     // R7: AWS-RunShellScript, one line per element of commands, its execution timed out by SSM; then the invocation asked
     // every 2 seconds until it ends.
-    public Task<RunResult> SendAsync(HarnessInstance instance, string commands, TimeSpan timeout, CancellationToken ct) =>
+    public Task<RunResult> SendAsync(MachineInstance instance, string commands, TimeSpan timeout, CancellationToken ct) =>
         AskAsync($"run a command on {AwsProvider.NameOf(instance)} ({instance.Id})", async () =>
         {
             var client = this.Ssm(instance.Region);
@@ -648,10 +637,10 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
         this.ssm.GetOrAdd(region, name => new AmazonSimpleSystemsManagementClient(RegionEndpoint.GetBySystemName(name)));
 
     // The region's instances matching filters, not terminated.
-    private Task<IReadOnlyList<HarnessInstance>> InstancesAsync(string region, IReadOnlyList<Ec2Filter> filters, CancellationToken ct) =>
+    private Task<IReadOnlyList<MachineInstance>> InstancesAsync(string region, IReadOnlyList<Ec2Filter> filters, CancellationToken ct) =>
         AskAsync($"list instances in {region}", async () =>
         {
-            var instances = new List<HarnessInstance>();
+            var instances = new List<MachineInstance>();
             string? next = null;
             do
             {
@@ -662,7 +651,7 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
             }
             while (!string.IsNullOrEmpty(next));
 
-            return (IReadOnlyList<HarnessInstance>)instances;
+            return (IReadOnlyList<MachineInstance>)instances;
         });
 
     // The group's images in the region matching filters, with the source each was made from.
@@ -684,7 +673,7 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
         });
 
     // Waits, up to StateTimeout, for the instance's state to be one wanted; Other is terminated, or gone.
-    private async Task WaitAsync(HarnessInstance instance, Func<InstanceState, bool> wanted, CancellationToken ct)
+    private async Task WaitAsync(MachineInstance instance, Func<InstanceState, bool> wanted, CancellationToken ct)
     {
         var deadline = DateTimeOffset.UtcNow + StateTimeout;
         while (true)
@@ -707,13 +696,13 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
         }
     }
 
-    private static HarnessInstance InstanceOf(string region, Instance instance) =>
+    private static MachineInstance InstanceOf(string region, Instance instance) =>
         new(
             instance.InstanceId,
             region,
             TagOf(instance.Tags, "Name"),
             TagOf(instance.Tags, AwsProvider.GroupTag),
-            TagOf(instance.Tags, AwsProvider.HarnessTag),
+            TagOf(instance.Tags, AwsProvider.MachineTag),
             instance.InstanceType.Value,
             instance.Architecture == ArchitectureValues.Arm64 ? "arm64" : "x64",
             instance.ImageId,

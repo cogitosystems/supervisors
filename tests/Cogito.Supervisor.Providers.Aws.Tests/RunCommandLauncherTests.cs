@@ -13,7 +13,7 @@ public sealed class RunCommandLauncherTests
     [Test]
     public async Task ACallSendsSetupWithItsArgumentsAndNoInput()
     {
-        var instance = this.cloud.Add(Assignments.Harness);
+        var instance = this.cloud.Add(Assignments.Machine);
         this.cloud.Runner = _ => new RunResult(0, "{\"installed\":null}", false);
         var launcher = new RunCommandLauncher(this.cloud, instance, this.logger);
 
@@ -29,12 +29,12 @@ public sealed class RunCommandLauncherTests
 
     [Test]
     public async Task ItCarriesNoSecretInput() =>
-        await Assert.That(((ILauncher)new RunCommandLauncher(this.cloud, this.cloud.Add(Assignments.Harness), this.logger)).CarriesSecretInput).IsFalse();
+        await Assert.That(((ILauncher)new RunCommandLauncher(this.cloud, this.cloud.Add(Assignments.Machine), this.logger)).CarriesSecretInput).IsFalse();
 
     [Test]
     public async Task StandardInputIsRefusedBeforeAnythingIsSent()
     {
-        var launcher = new RunCommandLauncher(this.cloud, this.cloud.Add(Assignments.Harness), this.logger);
+        var launcher = new RunCommandLauncher(this.cloud, this.cloud.Add(Assignments.Machine), this.logger);
 
         var refused = await Assert.ThrowsAsync<WorkFailedException>(() =>
             launcher.RunAsync(["install", "--key", "-", "--harness", Assignments.Harness], FakeWork.Key, SetupActions.ChangeTimeout, CancellationToken.None));
@@ -52,7 +52,7 @@ public sealed class RunCommandLauncherTests
     [Arguments("pad=")]
     public async Task AnArgumentTheShellWouldNotReadAsItIsIsRefused(string argument)
     {
-        var launcher = new RunCommandLauncher(this.cloud, this.cloud.Add(Assignments.Harness), this.logger);
+        var launcher = new RunCommandLauncher(this.cloud, this.cloud.Add(Assignments.Machine), this.logger);
 
         var refused = await Assert.ThrowsAsync<WorkFailedException>(() => launcher.RunAsync(["install", "--bundle", argument], null, SetupActions.ChangeTimeout, CancellationToken.None));
 
@@ -64,7 +64,7 @@ public sealed class RunCommandLauncherTests
     [Test]
     public async Task ASealedValueIsPassed()
     {
-        var launcher = new RunCommandLauncher(this.cloud, this.cloud.Add(Assignments.Harness), this.logger);
+        var launcher = new RunCommandLauncher(this.cloud, this.cloud.Add(Assignments.Machine), this.logger);
 
         await launcher.RunAsync(["install", "--key-sealed", "BHk-_0aZ09"], null, SetupActions.ChangeTimeout, CancellationToken.None);
 
@@ -75,7 +75,7 @@ public sealed class RunCommandLauncherTests
     public async Task ACommandThatTimesOutFailsTheAction()
     {
         this.cloud.Runner = _ => new RunResult(-1, string.Empty, true);
-        var launcher = new RunCommandLauncher(this.cloud, this.cloud.Add(Assignments.Harness), this.logger);
+        var launcher = new RunCommandLauncher(this.cloud, this.cloud.Add(Assignments.Machine), this.logger);
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() => launcher.RunAsync(["status"], null, SetupActions.ReadTimeout, CancellationToken.None));
 

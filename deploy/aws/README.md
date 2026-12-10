@@ -44,20 +44,28 @@ In the region you deploy it to:
   task before starting the new one: two would be the same supervisor twice;
 - a second task definition, `cogito-<stack>-check`, which runs the supervisor's checks ([below](#its-checks)).
 
-The supervisor makes everything else itself, as it deploys harnesses, each tagged `cogito-group=<Group>`: a network
+The supervisor makes everything else itself, as the platform tells it, each tagged `cogito-group=<Group>`: a network
 per region (`cogito-<Group>-<region>`, kept); where Debian's image has no NitroTPM, the group's image per region and
-architecture (`cogito-<Group>-debian-13-<arch>-<source AMI>`, kept while current or used); and per harness an instance
-`harness-<id>`, with its volume and interface, terminated with it, and its key `harness-<id>` if it has one. Its secrets
-are `<StoreName>-supervisor-private-key`, `-supervisor-platform-url`, `-supervisor-node-id` and
-`-supervisor-enrollment-token`.
+architecture (`cogito-<Group>-debian-13-<arch>-<source AMI>`, kept while current or used); per machine the platform
+names an instance `machine-<id>`, tagged `cogito-machine=<id>`, with its volume and interface (feature 0061, ADR-0075);
+and per harness its key `harness-<id>`, tagged `cogito-harness=<id>`, if it has one. The platform runs each machine's
+life: it provisions the instance before the machine's first harness is deployed, stops it (an EC2 stop) and starts it,
+and deprovisions it, terminating it with its volume and interface, once its last harness is removed. Several harnesses
+of one account share their machine's instance, each its own gateway and key; deploying, stopping or removing a harness
+acts on its gateway alone, and never runs, stops or terminates an instance. The supervisor acts only on an instance
+tagged with its group and the machine's id. An instance `harness-<id>` made before protocol `1.12` is not adopted: its
+harness is deployed again, and you terminate it. Its secrets are `<StoreName>-supervisor-private-key`,
+`-supervisor-platform-url`, `-supervisor-node-id` and `-supervisor-enrollment-token`.
 
-An instance whose type has NitroTPM 2.0 seals the harness's store key to its TPM; one without is a weak host, said so in
-the work's reference (`no TPM`), the log and `aws-sizes`.
+An instance whose type has NitroTPM 2.0 seals each of its harnesses' store keys to its TPM; one without is a weak host,
+said so in the log and `aws-sizes`. The instance's role reads no secret: the supervisor reads a harness's key and seals
+it to the instance at each install of that harness (ADR-0056). Each gateway on an instance runs as its own user, so no
+harness reads another's key (launcher contract `2.0`).
 
 What it costs, roughly: the task (about $9 a month) and its public address ($3.65), the log, and Secrets Manager at
-$0.40 a month a secret: four for the supervisor, one per harness that keeps its key there. Each harness is its instance,
-a 64 GiB gp3 volume and a public IPv4; while it is disabled, only the volume. Each of the group's images is a snapshot,
-under $0.50 a month. There is no NAT gateway, load balancer or EFS.
+$0.40 a month a secret: four for the supervisor, one per harness that keeps its key there. Each machine is its instance,
+a 64 GiB gp3 volume and a public IPv4; while the platform has it stopped, only the volume. Each of the group's images is
+a snapshot, under $0.50 a month. There is no NAT gateway, load balancer or EFS.
 
 ## Before
 
@@ -76,7 +84,7 @@ under $0.50 a month. There is no NAT gateway, load balancer or EFS.
 
 4. **vCPU quota for the instances you'll run.** A region's on-demand instances of the standard families (A, C, D, H,
    I, M, R, T, Z) share one quota of vCPUs, `Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances`
-   (`L-1216C47A`). A new account's is often 5: two 2-vCPU harnesses. Ask for more per region, usually granted at once:
+   (`L-1216C47A`). A new account's is often 5: two 2-vCPU machines. Ask for more per region, usually granted at once:
 
    ```bash
    aws service-quotas request-service-quota-increase --service-code ec2 --quota-code L-1216C47A --desired-value 16 --region <region>
@@ -90,7 +98,7 @@ under $0.50 a month. There is no NAT gateway, load balancer or EFS.
    | Setting | What |
    |---|---|
    | `Aws:Group` | The group: the same as `Group` below. |
-   | `Catalogue:Environments` | Each a region (`Region`, as `eu-west-1`) and the instance types it offers, each by your name (`Key`) and AWS's (`Type`, as `t4g.medium`); one is the `Default`. Every environment lists at least one size (ADR-0034). AWS says what each type is: its vCPUs, memory and architecture, x64 or Arm64. A harness's region needn't be the supervisor's. |
+   | `Catalogue:Environments` | Each a region (`Region`, as `eu-west-1`) and the instance types it offers, each by your name (`Key`) and AWS's (`Type`, as `t4g.medium`); one is the `Default`. Every environment lists at least one size (ADR-0034). AWS says what each type is: its vCPUs, memory and architecture, x64 or Arm64. A machine's region needn't be the supervisor's. |
 
    Then put them in a parameter, in the region you'll deploy to (a String, up to 4 KB). `AWS_CLI_FILE_ENCODING` makes
    the CLI read the file as UTF-8: without it, on Windows, a name such as `Zürich` arrives as `ZÃ¼rich` (in
@@ -183,8 +191,8 @@ minute as it started; or `4`, an environment of another kind than its own.
 
 ## Removing it
 
-1. Remove its harnesses in the web app (each removal terminates its instance and schedules its key's deletion), then
-   delete the supervisor there.
+1. Remove its harnesses in the web app (each removal schedules its key's deletion, and the platform deprovisions each
+   machine once its last harness is gone, terminating its instance), then delete the supervisor there.
 2. Delete the stack:
 
    ```bash

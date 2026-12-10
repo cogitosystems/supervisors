@@ -4,7 +4,7 @@ namespace Cogito.Supervisor.Providers.Aws;
 
 // The store keys of harnesses whose owners chose their supervisor's custody (R14, ADR-0047 step 1, ADR-0053): each the
 // secret harness-<id> in the store's region, made by the supervisor with no resource policy, read by it alone, and
-// sealed to the harness's instance at each install (ADR-0056). No instance's role may read it. A key name is the harness,
+// sealed to its machine's instance at each install (ADR-0056). No instance's role may read it. A key name is the harness,
 // or the harness whose key a restored one reads (feature 0036, ADR-0059): 32 hexadecimal digits either way.
 internal sealed class SecretsManagerHarnessKeys(IAwsCloud cloud, AwsOptions options, string region)
 {

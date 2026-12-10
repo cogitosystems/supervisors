@@ -2,7 +2,7 @@ using Cogito.Supervisor.Connection;
 
 namespace Cogito.Supervisor.Providers.Aws;
 
-// aws's step before the bundle's in a harness instance's user data (R8, ADR-0057): Debian's AMIs carry no SSM Agent, so
+// aws's step before the bundle's in a machine's instance's user data (R8, ADR-0057): Debian's AMIs carry no SSM Agent, so
 // the agent's package for the region and architecture is fetched from AWS's regional bucket with retries, its signature
 // checked with gpgv against AWS's signing key, carried here, and only then installed with dpkg -i, enabled and started.
 // Debian 13 doesn't carry gpgv (its apt checks with sqv), and sqv's policy refuses AWS's key, whose self-signature is
