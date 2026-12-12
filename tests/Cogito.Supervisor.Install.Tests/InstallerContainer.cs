@@ -27,10 +27,12 @@ public static class InstallerContainer
 {
     private const string Image = "cogito-supervisor-install-tests";
 
+    // #63: a mirror that stalls times out within 30 seconds, so that apt's retries try again, rather than waiting until the
+    // build's limit
     private const string Dockerfile = """
         FROM ubuntu:24.04
-        RUN apt-get -o Acquire::Retries=5 update \
-         && apt-get -o Acquire::Retries=5 install -y --no-install-recommends curl openssl ca-certificates \
+        RUN apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update \
+         && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends curl openssl ca-certificates \
          && rm -rf /var/lib/apt/lists/* \
          && mkdir -p /run/systemd/system
         """;
@@ -53,6 +55,9 @@ public static class InstallerContainer
         """;
 
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(3);
+
+    // #63: each attempt at building the image, which downloads
+    private static readonly TimeSpan BuildLimit = TimeSpan.FromMinutes(5);
 
     private static readonly Lazy<Task> Built = new(BuildAsync);
 
@@ -117,27 +122,36 @@ public static class InstallerContainer
     }
 
     // built once a run, from ubuntu:24.04 for this machine (--pull, or a builder may take another platform's image the
-    // machine holds), and tried three times, since it downloads
+    // machine holds), and tried three times, since it downloads: an attempt that outlives BuildLimit is one that failed (#63)
     private static async Task BuildAsync()
     {
         var failures = new StringBuilder();
         for (var attempt = 1; attempt <= 3; attempt++)
         {
-            var (exitCode, output, error) = await DockerAsync(["build", "--pull", "--platform", Platform, "--tag", Image, "-"], Dockerfile.ReplaceLineEndings("\n"));
-            if (exitCode == 0)
+            try
             {
-                return;
+                var (exitCode, output, error) = await DockerAsync(["build", "--pull", "--platform", Platform, "--tag", Image, "-"], Dockerfile.ReplaceLineEndings("\n"), BuildLimit);
+                if (exitCode == 0)
+                {
+                    return;
+                }
+
+                failures.Append(CultureInfo.InvariantCulture, $"Attempt {attempt}, exit code {exitCode}:\n{output}{error}\n");
+            }
+            catch (TimeoutException timedOut)
+            {
+                failures.Append(CultureInfo.InvariantCulture, $"Attempt {attempt}: {timedOut.Message}\n");
             }
 
-            failures.Append(CultureInfo.InvariantCulture, $"Attempt {attempt}, exit code {exitCode}:\n{output}{error}\n");
             await Task.Delay(TimeSpan.FromSeconds(5 * attempt));
         }
 
         throw new InvalidOperationException($"The installer's image didn't build:\n{failures}");
     }
 
-    private static async Task<(int ExitCode, string Output, string Error)> DockerAsync(IEnumerable<string> arguments, string? input = null)
+    private static async Task<(int ExitCode, string Output, string Error)> DockerAsync(IEnumerable<string> arguments, string? input = null, TimeSpan? limitedTo = null)
     {
+        var within = limitedTo ?? Limit;
         var start = new ProcessStartInfo("docker")
         {
             UseShellExecute = false,
@@ -171,15 +185,18 @@ public static class InstallerContainer
 
             process.StandardInput.Close();
 
-            using var limit = new CancellationTokenSource(Limit);
+            using var limit = new CancellationTokenSource(within);
             try
             {
                 await process.WaitForExitAsync(limit.Token);
             }
             catch (OperationCanceledException)
             {
+                // what it printed before it was cut off says which step stalled (#63)
                 process.Kill(entireProcessTree: true);
-                throw new TimeoutException($"docker {string.Join(' ', start.ArgumentList)} didn't finish within {Limit.TotalMinutes} minutes.");
+                await process.WaitForExitAsync();
+                throw new TimeoutException(
+                    $"docker {string.Join(' ', start.ArgumentList)} didn't finish within {within.TotalMinutes} minutes:\n{await output}{await error}");
             }
 
             return (process.ExitCode, await output, await error);

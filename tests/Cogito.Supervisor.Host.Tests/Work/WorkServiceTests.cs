@@ -567,7 +567,10 @@ public sealed class WorkServiceTests : IAsyncDisposable
         await Assert.That(provider.Work.Select(work => work.Epoch)).IsEquivalentTo([3, 4], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
-    // Harness and machine work are keyed apart: a harness's and its machine's are both carried out.
+    // Harness and machine work are keyed apart: a harness's and its machine's are both carried out. Each is asserted by
+    // what was carried out, not how often (#63): the second assignment's event reads the work again, and a read made just
+    // before the other's done report still lists it, so the other is taken again once it has ended, as any work still
+    // listed is, which is safe to repeat.
     [Test]
     public async Task HarnessAndMachineWorkAreKeyedApart()
     {
@@ -582,8 +585,8 @@ public sealed class WorkServiceTests : IAsyncDisposable
 
         await this.EndOfAsync(harness);
         await this.EndOfMachineAsync(DefaultMachine);
-        await Assert.That(provider.Actions).IsEquivalentTo([(WorkAssignment.Deploy, harness)]);
-        await Assert.That(provider.Work.Single().Action).IsEqualTo(MachineAssignment.Maintain);
+        await Assert.That(provider.Actions.Distinct()).IsEquivalentTo([(WorkAssignment.Deploy, harness)]);
+        await Assert.That(provider.Work.Select(work => (work.Action, work.Machine)).Distinct()).IsEquivalentTo([(MachineAssignment.Maintain, DefaultMachine)]);
     }
 
     /// <summary>The report that ended the machine's work at <paramref name="epoch"/>, or at any.</summary>
