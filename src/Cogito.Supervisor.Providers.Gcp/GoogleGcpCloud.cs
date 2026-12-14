@@ -113,10 +113,11 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
             return (IReadOnlyList<GcpZone>)[.. found.OrderBy(zone => zone.Name, StringComparer.Ordinal)];
         });
 
-    // R3: each type offered in an UP zone of the region and not deprecated, x86 or Arm.
+    // R3: each type offered in an UP zone of the region and not deprecated, x86 or Arm. Each zone is listed on its own,
+    // together: every zone's types at once are tens of thousands, longer to read than a preflight check's 10 s (#65).
     public async Task<IReadOnlyList<GcpType>> TypesAsync(string region, CancellationToken ct)
     {
-        var up = (await this.ZonesAsync(region, ct)).Where(zone => zone.Up).Select(zone => zone.Name).ToHashSet(StringComparer.Ordinal);
+        var up = (await this.ZonesAsync(region, ct)).Where(zone => zone.Up).Select(zone => zone.Name).ToList();
         if (up.Count == 0)
         {
             return [];
@@ -124,17 +125,22 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
 
         return await Guard($"listing {region}'s machine types", async () =>
         {
-            var offered = new Dictionary<string, (MachineType Type, SortedSet<string> Zones)>(StringComparer.Ordinal);
-            var request = new AggregatedListMachineTypesRequest { Project = this.Project };
-            await foreach (var (scope, list) in this.machineTypes.Value.AggregatedListAsync(request).WithCancellation(ct))
+            var zones = await Task.WhenAll(up.Select(async zone =>
             {
-                var zone = LastPart(scope);
-                if (!up.Contains(zone))
+                var types = new List<MachineType>();
+                var request = new ListMachineTypesRequest { Project = this.Project, Zone = zone };
+                await foreach (var type in this.machineTypes.Value.ListAsync(request).WithCancellation(ct))
                 {
-                    continue;
+                    types.Add(type);
                 }
 
-                foreach (var type in list.MachineTypes.Where(type => type.Deprecated is null || string.IsNullOrEmpty(type.Deprecated.State)))
+                return (Zone: zone, Types: types);
+            }));
+
+            var offered = new Dictionary<string, (MachineType Type, SortedSet<string> Zones)>(StringComparer.Ordinal);
+            foreach (var (zone, types) in zones)
+            {
+                foreach (var type in types.Where(type => type.Deprecated is null || string.IsNullOrEmpty(type.Deprecated.State)))
                 {
                     if (!offered.TryGetValue(type.Name, out var held))
                     {

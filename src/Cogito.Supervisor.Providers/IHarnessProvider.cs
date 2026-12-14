@@ -12,6 +12,12 @@ public interface IHarnessProvider
     /// <summary>The provider's kind, reported at enrolment, which its environment adopts (ADR-0254).</summary>
     string Kind { get; }
 
+    /// <summary>
+    /// Whether its harnesses' data is kept on the supervisor's own volume, which the shared <c>disk</c> check then holds
+    /// to its thresholds. A cloud provider's is on its machines, so the check only reports what is free (#65).
+    /// </summary>
+    bool KeepsHarnessDataOnItsVolume => true;
+
     Task DeployAsync(IWorkReporter work, CancellationToken cancellationToken);
 
     Task UpdateAsync(IWorkReporter work, CancellationToken cancellationToken);

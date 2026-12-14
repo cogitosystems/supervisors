@@ -62,6 +62,9 @@ internal sealed class AwsProvider(
 
     public string Kind => AwsRegistration.Name;
 
+    // its harnesses' data is on their machines (#65)
+    public bool KeepsHarnessDataOnItsVolume => false;
+
     // A machine's instance (ADR-0075): machine-<id>.
     public static string NameOf(string machine) => $"machine-{machine}";
 

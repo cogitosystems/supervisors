@@ -65,6 +65,17 @@ public sealed class PreflightTests : IDisposable
     }
 
     [Test]
+    public async Task DiskPassesWhenHarnessesDataIsNotOnItsVolume()
+    {
+        this.machine.Free = 512L * 1024 * 1024;
+
+        var disk = (await this.RunAsync(new FakeProvider { KeepsHarnessDataOnItsVolume = false })).Single(check => check.Name == "disk");
+
+        await Assert.That(disk.Status).IsEqualTo(PreflightStatus.Passed);
+        await Assert.That(disk.Message).Contains("0.5 GiB free");
+    }
+
+    [Test]
     public async Task ThePlatformUnreachableFails()
     {
         this.platform.Unreachable = 1;
@@ -221,6 +232,8 @@ public sealed class PreflightTests : IDisposable
         public string TypeName { get; set; } = "Default";
 
         public string Kind => "fake";
+
+        public bool KeepsHarnessDataOnItsVolume { get; init; } = true;
 
         public Task DeployAsync(IWorkReporter work, CancellationToken cancellationToken) => Task.CompletedTask;
 
