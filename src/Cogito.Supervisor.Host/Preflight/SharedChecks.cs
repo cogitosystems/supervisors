@@ -83,13 +83,20 @@ public static class SharedChecks
             : PreflightCheck.Passed(SecretStore, "The secret store opens; it holds no identity key yet, and one is made when the supervisor first connects.");
     }
 
-    /// <summary>The free space on the data folder's volume: 5 GiB or more passes, under 1 GiB fails.</summary>
-    public static PreflightCheck FreeSpace(IPreflightMachine machine, string dataDirectory)
+    /// <summary>
+    /// The free space on the data folder's volume: 5 GiB or more passes, under 1 GiB fails. When harnesses' data is not
+    /// kept there (<paramref name="harnessData"/> false: a cloud provider's), it passes, saying what is free.
+    /// </summary>
+    public static PreflightCheck FreeSpace(IPreflightMachine machine, string dataDirectory, bool harnessData = true)
     {
         ArgumentNullException.ThrowIfNull(machine);
 
         var free = machine.FreeBytes(dataDirectory);
         var found = string.Create(CultureInfo.InvariantCulture, $"{free / (1024.0 * 1024 * 1024):0.0} GiB free on the volume of {dataDirectory}");
+        if (!harnessData)
+        {
+            return PreflightCheck.Passed(Disk, $"{found}; its harnesses' data is kept on their machines.");
+        }
 
         return free switch
         {

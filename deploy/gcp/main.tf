@@ -75,7 +75,8 @@ resource "google_service_account_iam_member" "supervisor_uses_itself" {
 resource "google_compute_network" "cogito" {
   name                    = local.network
   auto_create_subnetworks = true
-  description             = "cogito: the machines' VMs and their supervisor (ADR-0070)"
+  # Changing the description replaces the network (and with it the router), which its firewall rule refuses: keep it.
+  description             = "cogito: the harnesses' VMs and their supervisor (ADR-0070)"
   depends_on              = [google_project_service.apis]
 }
 
@@ -98,7 +99,8 @@ resource "google_compute_router" "cogito" {
   name        = "${local.network}-${var.region}"
   region      = var.region
   network     = google_compute_network.cogito.id
-  description = "cogito: the outbound route of the region's machines' VMs and supervisor (ADR-0070)"
+  # Changing the description replaces the router and its NAT: keep it.
+  description = "cogito: the outbound route of the region's harness VMs and supervisor (ADR-0070)"
 }
 
 resource "google_compute_router_nat" "cogito" {

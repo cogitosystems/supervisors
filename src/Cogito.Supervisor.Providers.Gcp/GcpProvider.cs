@@ -69,6 +69,9 @@ internal sealed class GcpProvider(
 
     public string Kind => GcpRegistration.Name;
 
+    // its harnesses' data is on their machines (#65)
+    public bool KeepsHarnessDataOnItsVolume => false;
+
     // A machine's VM (ADR-0075): machine-<id>.
     public static string NameOf(string machine) => $"machine-{machine}";
 

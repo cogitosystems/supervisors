@@ -38,7 +38,7 @@ public sealed class SupervisorPreflight(
         {
             await this.BoundAsync(SharedChecks.Platform, token => SharedChecks.PlatformAsync(http, platform(), token), cancellationToken),
             await this.BoundAsync(SharedChecks.SecretStore, _ => Task.Run(() => SharedChecks.SecretStoreHolds(identity, identityExpected), CancellationToken.None), cancellationToken),
-            await this.BoundAsync(SharedChecks.Disk, _ => Task.Run(() => SharedChecks.FreeSpace(machine, dataDirectory), CancellationToken.None), cancellationToken),
+            await this.BoundAsync(SharedChecks.Disk, _ => Task.Run(() => SharedChecks.FreeSpace(machine, dataDirectory, provider.KeepsHarnessDataOnItsVolume), CancellationToken.None), cancellationToken),
             await this.BoundAsync(SharedChecks.DataFolder, _ => Task.Run(() => SharedChecks.DataFolderWritable(machine, dataDirectory), CancellationToken.None), cancellationToken),
         };
 
