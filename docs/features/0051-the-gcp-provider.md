@@ -782,3 +782,11 @@ Where the template departs from R20:
   (owner, 2026-12-09), as on `aws` and `azure` (feature 0010, session 3): it enrols once and is spent once the
   supervisor has connected (ADR-0023).
 - **`store_name` can't be `cogito` or `cogito-supervisor`**, whose entries the template's own secrets would be.
+
+**What a failed VM wrote is read before it fails (#44, 2026-12-14).** When a VM can't be logged in to, the provider
+reads its first serial port's output (`instances.getSerialPortOutput`, the last 1 MB, of which the last 64 KB is kept;
+`gcp-permissions` checks `compute.instances.getSerialPortOutput`, which `roles/compute.instanceAdmin.v1` includes). When
+a bootstrap fails or runs out of time, it runs `tail -n 200 /var/log/cloud-init-output.log` over SSH before the VM is
+deleted. Either is logged in full at Warning, with cloud-init's status, and the failure ends with as many of its last
+lines as fit within 500 characters (`MachineOutput`, shared with `aws` and `azure`). A read that fails is logged, and
+the failure is as before.

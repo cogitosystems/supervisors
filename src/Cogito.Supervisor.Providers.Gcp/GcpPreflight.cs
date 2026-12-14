@@ -17,9 +17,9 @@ internal sealed class GcpPreflight(IGcpCloud cloud, GcpOptions options, Catalogu
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
     // What the provider does in its project (Design, ADR-0069): make, power, read and delete its VMs and their disks in
-    // the VPC cogito's subnets, read their host keys, make its regions' routers and NAT, list zones and types, log in to
-    // its VMs as root through OS Login, read the project's number, and keep its store and its harnesses' keys. Debian's
-    // image is public, so using it needs nothing of the project.
+    // the VPC cogito's subnets, read their host keys and serial ports (#44), make its regions' routers and NAT, list zones
+    // and types, log in to its VMs as root through OS Login, read the project's number, and keep its store and its
+    // harnesses' keys. Debian's image is public, so using it needs nothing of the project.
     public static readonly IReadOnlyList<string> Needed =
     [
         "compute.instances.create",
@@ -32,6 +32,7 @@ internal sealed class GcpPreflight(IGcpCloud cloud, GcpOptions options, Catalogu
         "compute.instances.setLabels",
         "compute.instances.setTags",
         "compute.instances.getGuestAttributes",
+        "compute.instances.getSerialPortOutput",
         "compute.instances.osAdminLogin",
         "compute.disks.create",
         "compute.subnetworks.use",

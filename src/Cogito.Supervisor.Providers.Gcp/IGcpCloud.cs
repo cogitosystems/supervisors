@@ -50,6 +50,10 @@ internal interface IGcpCloud
     // its type before it; null: none published yet.
     Task<string?> HostKeyAsync(MachineVm vm, CancellationToken ct);
 
+    // The end of its first serial port's output (#44): what the boot and cloud-init wrote, read when it can't be logged in
+    // to, as nothing can be run on it; empty: none yet.
+    Task<string> SerialPortOutputAsync(MachineVm vm, CancellationToken ct);
+
     // R10: registers the public key (OpenSSH's one line) to the service account's login profile for its lifetime, and
     // answers its POSIX user name.
     Task<string> RegisterLoginKeyAsync(string publicKey, TimeSpan lifetime, CancellationToken ct);

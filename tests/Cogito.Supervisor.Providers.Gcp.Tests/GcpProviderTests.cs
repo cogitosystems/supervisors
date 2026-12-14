@@ -300,6 +300,57 @@ public sealed class GcpProviderTests
         await Assert.That(this.cloud.Vms).IsEmpty();
     }
 
+    // #44: before a failed bootstrap's VM is deleted, the end of cloud-init's log is read; the log keeps all of it with
+    // cloud-init's status, and the failure ends with its last lines
+    [Test]
+    public async Task AVmMadeNowWhoseBootstrapFailedHasItsCloudInitLogReadFirst()
+    {
+        this.ssh.Bootstrap = 1;
+        this.ssh.CloudInitLog = "Fetching the bundle.\ncurl: (6) Could not resolve host: github.com\n";
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(
+            () => this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
+
+        await Assert.That(failed!.Message).IsEqualTo(
+            $"{Name}'s bootstrap failed (status: error), so it was deleted: the next attempt makes it again. It ended: Fetching the bundle. | curl: (6) Could not resolve host: github.com");
+        await Assert.That(this.ssh.Sessions.Select(session => session.Command)).Contains(MachineOutput.BootstrapLogScript);
+        await Assert.That(this.cloud.Vms).IsEmpty();
+        await Assert.That(this.logger.Lines.Any(line =>
+            line.StartsWith($"Warning: {Name}'s bootstrap did not succeed. cloud-init status said:\nstatus: error\n", StringComparison.Ordinal)
+            && line.EndsWith("curl: (6) Could not resolve host: github.com", StringComparison.Ordinal))).IsTrue();
+    }
+
+    // #44: a VM that can't be logged in to has its serial port read before it is deleted
+    [Test]
+    public async Task AVmThatCantBeLoggedInToHasItsSerialPortReadBeforeItIsDeleted()
+    {
+        this.ssh.Unreachable.Add(Name);
+        this.cloud.SerialPort = "google_guest_agent: Error creating user: useradd failed.\r\nsshd: fatal: no hostkeys available.\r\n";
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(
+            () => this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
+
+        await Assert.That(failed!.Message).EndsWith(
+            "so it was deleted: the next attempt makes it again. It ended: google_guest_agent: Error creating user: useradd failed. | sshd: fatal: no hostkeys available.");
+        await Assert.That(this.cloud.SerialPortsRead).IsEquivalentTo([Name]);
+        await Assert.That(this.logger.Lines.Any(line => line.Contains("The end of its serial port's output:\ngoogle_guest_agent", StringComparison.Ordinal))).IsTrue();
+    }
+
+    // #44: a serial port Google Cloud won't give is logged, and the failure is as before
+    [Test]
+    public async Task ASerialPortThatCannotBeReadLeavesTheFailureAsItIs()
+    {
+        this.ssh.Unreachable.Add(Name);
+        this.cloud.SerialPortFailure = new WorkFailedException("Google Cloud refused reading machine's serial port: PermissionDenied (denied).");
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(
+            () => this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
+
+        await Assert.That(failed!.Message).IsEqualTo($"{Name} could not be logged in to within 10 minutes of its making, so it was deleted: the next attempt makes it again.");
+        await Assert.That(this.cloud.Vms).IsEmpty();
+        await Assert.That(this.logger.Lines.Any(line => line.Contains("serial port could not be read: Google Cloud refused", StringComparison.Ordinal))).IsTrue();
+    }
+
     // Scenario: A region's first provision makes its router and NAT
     [Test]
     public async Task ARegionsFirstProvisionMakesItsRouterAndNatThenTheVm()

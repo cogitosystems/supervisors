@@ -31,6 +31,9 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
     // R5: the boot disk's size; the catalogue reports it.
     public const int DiskGib = 64;
 
+    // #44: how much of the end of a serial port's output is kept: the console's last lines, where cloud-init wrote.
+    private const int SerialPortTail = 64 * 1024;
+
     // ADR-0072: what Compute Engine says when a zone has no capacity for a type now.
     private static readonly string[] CapacityCodes = ["ZONE_RESOURCE_POOL_EXHAUSTED", "ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS"];
 
@@ -346,6 +349,16 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
             }
 
             return 0;
+        });
+
+    // #44: Compute Engine keeps the last 1 MB; its last SerialPortTail characters are kept.
+    public Task<string> SerialPortOutputAsync(MachineVm vm, CancellationToken ct) =>
+        Guard($"reading {vm.Name}'s serial port", async () =>
+        {
+            var output = await this.instances.Value.GetSerialPortOutputAsync(
+                new GetSerialPortOutputInstanceRequest { Project = this.Project, Zone = vm.Zone, Instance = vm.Name, Port = 1 }, ct);
+            var contents = output.Contents ?? string.Empty;
+            return contents.Length > SerialPortTail ? contents[^SerialPortTail..] : contents;
         });
 
     public Task<string?> HostKeyAsync(MachineVm vm, CancellationToken ct) =>

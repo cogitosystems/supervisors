@@ -186,7 +186,7 @@ internal sealed class GcpProvider(
                 vm = await this.RunningAsync(vm, ct);
                 if (await this.LoginAsync(vm, null, ct) is null)
                 {
-                    throw new WorkFailedException($"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.");
+                    throw await this.NoLoginAsync(vm, $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.", ct);
                 }
             },
             cancellationToken);
@@ -432,7 +432,7 @@ internal sealed class GcpProvider(
 
         if (await this.LoginAsync(vm, null, cancellationToken) is null)
         {
-            throw new WorkFailedException($"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.");
+            throw await this.NoLoginAsync(vm, $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.", cancellationToken);
         }
 
         return vm;
@@ -537,26 +537,31 @@ internal sealed class GcpProvider(
     // R9: a login, then cloud-init done. A VM made now that is never reachable, or whose bootstrap failed, is deleted, so
     // the next attempt makes it again; the platform provisions a machine before any harness is deployed on it. A VM found
     // there already may hold harnesses, so it is kept, and the work fails. A host key other than the one published fails
-    // at once.
+    // at once. Before either fails, what the VM wrote is read and logged in full, and its last lines end the failure
+    // (#44): its serial port's output when it can't be logged in to, else cloud-init's status and the end of its log.
     private async Task ReadyAsync(MachineVm vm, bool made, CancellationToken cancellationToken)
     {
         if (await this.LoginAsync(vm, null, cancellationToken) is null)
         {
             if (!made)
             {
-                throw new WorkFailedException($"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.");
+                throw await this.NoLoginAsync(vm, $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.", cancellationToken);
             }
 
+            var unreachable = await this.NoLoginAsync(
+                vm,
+                $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes of its making, so it was deleted: the next attempt makes it again.",
+                cancellationToken);
             logger.LogWarning("{Vm} for machine {Machine} could not be logged in to within {Minutes} minutes of its making: deleting it.", vm.Name, vm.Machine, LoginTimeout.TotalMinutes);
             await this.DeleteAsync(vm, cancellationToken);
-            throw new WorkFailedException(
-                $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes of its making, so it was deleted: the next attempt makes it again.");
+            throw unreachable;
         }
 
         var bootstrap = await ssh.RunAsync(vm, "the bootstrap's wait", ReadyScript, null, BootstrapTimeout, cancellationToken);
         if (bootstrap.TimedOut)
         {
-            throw new WorkFailedException($"{vm.Name}'s bootstrap did not finish within {BootstrapTimeout.TotalMinutes:0} minutes.");
+            var log = await this.BootstrapLogAsync(vm, bootstrap, cancellationToken);
+            throw new WorkFailedException(MachineOutput.EndingWith($"{vm.Name}'s bootstrap did not finish within {BootstrapTimeout.TotalMinutes:0} minutes.", log));
         }
 
         if (bootstrap.ExitCode is 0 or 2)
@@ -565,16 +570,59 @@ internal sealed class GcpProvider(
         }
 
         var said = bootstrap.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "it said nothing";
+        var written = await this.BootstrapLogAsync(vm, bootstrap, cancellationToken);
         if (!made)
         {
             logger.LogWarning("{Vm}'s bootstrap failed ({Said}): it was there already, and may hold machine {Machine}'s harnesses, so it is kept.", vm.Name, said, vm.Machine);
-            throw new WorkFailedException(
-                $"{vm.Name}'s bootstrap failed ({said}); it was there already, and is kept: the platform deprovisions the machine and provisions it again.");
+            throw new WorkFailedException(MachineOutput.EndingWith(
+                $"{vm.Name}'s bootstrap failed ({said}); it was there already, and is kept: the platform deprovisions the machine and provisions it again.", written));
         }
 
         logger.LogWarning("{Vm}'s bootstrap failed ({Said}): deleting it, made now for machine {Machine}.", vm.Name, said, vm.Machine);
         await this.DeleteAsync(vm, cancellationToken);
-        throw new WorkFailedException($"{vm.Name}'s bootstrap failed ({said}), so it was deleted: the next attempt makes it again.");
+        throw new WorkFailedException(MachineOutput.EndingWith($"{vm.Name}'s bootstrap failed ({said}), so it was deleted: the next attempt makes it again.", written));
+    }
+
+    // #44: a VM that can't be logged in to, as the failure saying so, ended by the last lines of its serial port's output,
+    // all of which is logged; output that can't be read is logged and leaves the failure as it is.
+    private async Task<WorkFailedException> NoLoginAsync(MachineVm vm, string failure, CancellationToken cancellationToken)
+    {
+        string output;
+        try
+        {
+            output = await cloud.SerialPortOutputAsync(vm, cancellationToken);
+        }
+        catch (WorkFailedException failed)
+        {
+            logger.LogWarning("{Vm}'s serial port could not be read: {Reason}", vm.Name, failed.Message);
+            return new WorkFailedException(failure);
+        }
+
+        logger.LogWarning("{Vm} can't be logged in to. The end of its serial port's output:\n{Output}", vm.Name, MachineOutput.Written(output));
+        return new WorkFailedException(MachineOutput.EndingWith(failure, output));
+    }
+
+    // #44: a bootstrap that failed or ran out of time: cloud-init's status, said already, and the end of its log, read
+    // now over SSH, both logged; the end of the log is returned, empty when it couldn't be read.
+    private async Task<string> BootstrapLogAsync(MachineVm vm, SshResult bootstrap, CancellationToken cancellationToken)
+    {
+        var log = string.Empty;
+        try
+        {
+            var read = await ssh.RunAsync(vm, "cloud-init's log", MachineOutput.BootstrapLogScript, null, SetupActions.ReadTimeout, cancellationToken);
+            log = read.TimedOut ? string.Empty : read.Output;
+        }
+        catch (WorkFailedException failed)
+        {
+            logger.LogWarning("{Vm}'s cloud-init log could not be read: {Reason}", vm.Name, failed.Message);
+        }
+
+        logger.LogWarning(
+            "{Vm}'s bootstrap did not succeed. cloud-init status said:\n{Status}\nThe end of /var/log/cloud-init-output.log:\n{Log}",
+            vm.Name,
+            MachineOutput.Written(bootstrap.Output),
+            MachineOutput.Written(log));
+        return log;
     }
 
     // R9, R16: the VM's boot id once a login works (in a boot other than notBoot, when given) within its time, tried every
@@ -613,7 +661,7 @@ internal sealed class GcpProvider(
     // The VM's boot now, which a reboot must change.
     private async Task<string> BootAsync(MachineVm vm, CancellationToken cancellationToken) =>
         await this.LoginAsync(vm, null, cancellationToken)
-            ?? throw new WorkFailedException($"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.");
+            ?? throw await this.NoLoginAsync(vm, $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.", cancellationToken);
 
     private async Task DeleteAsync(MachineVm vm, CancellationToken cancellationToken)
     {

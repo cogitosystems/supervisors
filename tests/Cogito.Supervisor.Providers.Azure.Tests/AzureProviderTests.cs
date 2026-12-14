@@ -324,4 +324,51 @@ public sealed partial class AzureProviderTests
         await Assert.That(failed!.Message).Contains("did not report ready within 10 minutes");
         await Assert.That(this.cloud.Runs).IsEmpty();
     }
+
+    // #44: before a failed bootstrap's VM is deleted, the end of cloud-init's log is read; the log keeps all of it with
+    // cloud-init's status, and the failure ends with its last lines
+    [Test]
+    public async Task ABootstrapThatFailedReadsCloudInitsLogBeforeDeleting()
+    {
+        this.vms.Bootstrap = 1;
+        this.vms.CloudInitLog = "Fetching the bundle.\nbootstrap: the bundle's SHA-256 is not the one asked for.\n";
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None));
+
+        await Assert.That(failed!.Message).IsEqualTo(
+            $"{Vm}'s bootstrap failed (status: error), so it was deleted: the next attempt makes it again. It ended: Fetching the bundle. | bootstrap: the bundle's SHA-256 is not the one asked for.");
+        await Assert.That(this.cloud.Calls.IndexOf(nameof(IAzureCloud.DeleteAsync))).IsGreaterThan(this.cloud.Calls.LastIndexOf(nameof(IAzureCloud.RunAsync)));
+        await Assert.That(this.logger.Lines.Any(line =>
+            line.StartsWith($"Warning: {Vm}'s bootstrap did not succeed. cloud-init status said:\nstatus: error\n", StringComparison.Ordinal)
+            && line.EndsWith("bootstrap: the bundle's SHA-256 is not the one asked for.", StringComparison.Ordinal))).IsTrue();
+    }
+
+    // #44: an agent never ready: the end of its serial log is read, logged and ends the failure
+    [Test]
+    public async Task AnAgentNeverReadyReadsTheSerialLog()
+    {
+        this.cloud.AgentReady = false;
+        this.cloud.SerialLog = "[  OK  ] Started cloud-final.service.\r\nwalinuxagent: Provisioning failed.\r\n";
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
+
+        await Assert.That(failed!.Message).EndsWith("within 10 minutes. It ended: [  OK  ] Started cloud-final.service. | walinuxagent: Provisioning failed.");
+        await Assert.That(this.logger.Lines.Any(line => line.Contains("The end of its serial log:\n[  OK  ] Started cloud-final.service.", StringComparison.Ordinal))).IsTrue();
+    }
+
+    // #44: a serial log Azure won't give (a VM made before boot diagnostics) is logged, and the failure is as before
+    [Test]
+    public async Task ASerialLogThatCannotBeReadLeavesTheFailureAsItIs()
+    {
+        this.cloud.AgentReady = false;
+        this.cloud.SerialLogFailure = new WorkFailedException("Azure refused to read machine's serial log: BootDiagnosticsNotEnabled: Boot diagnostics is not enabled.");
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
+
+        await Assert.That(failed!.Message).EndsWith("did not report ready within 10 minutes.");
+        await Assert.That(this.logger.Lines.Any(line => line.Contains("serial log could not be read: Azure refused", StringComparison.Ordinal))).IsTrue();
+    }
 }

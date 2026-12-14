@@ -66,7 +66,7 @@ internal sealed partial class FakeInstances
             return new RunResult(this.Bootstrap, this.Bootstrap == 0 ? "status: done" : "status: error", false);
         }
 
-        if (sent.Commands == AwsProvider.BootstrapLogScript)
+        if (sent.Commands == MachineOutput.BootstrapLogScript)
         {
             return new RunResult(0, this.CloudInitLog, false);
         }

@@ -55,6 +55,14 @@ internal sealed class FakeGcpCloud : IGcpCloud
 
     public Func<string, string>? HostKeyOf { get; set; }
 
+    // What a VM's serial port holds; and what reading it throws, as Google Cloud refusing it.
+    public string SerialPort { get; set; } = string.Empty;
+
+    public Exception? SerialPortFailure { get; set; }
+
+    // The VMs whose serial port was read, in order, beside Events.
+    public List<string> SerialPortsRead { get; } = [];
+
     public int TypeReads { get; private set; }
 
     public Task<string> ServiceAccountAsync(CancellationToken ct) => Task.FromResult(Account);
@@ -143,6 +151,12 @@ internal sealed class FakeGcpCloud : IGcpCloud
     }
 
     public Task<string?> HostKeyAsync(MachineVm vm, CancellationToken ct) => Task.FromResult(this.HostKeys.GetValueOrDefault(vm.Name));
+
+    public Task<string> SerialPortOutputAsync(MachineVm vm, CancellationToken ct)
+    {
+        this.SerialPortsRead.Add(vm.Name);
+        return this.SerialPortFailure is { } failure ? Task.FromException<string>(failure) : Task.FromResult(this.SerialPort);
+    }
 
     public Task<string> RegisterLoginKeyAsync(string publicKey, TimeSpan lifetime, CancellationToken ct)
     {

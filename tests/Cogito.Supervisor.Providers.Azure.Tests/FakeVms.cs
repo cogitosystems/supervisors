@@ -26,6 +26,9 @@ internal sealed class FakeVms
     // cloud-init's exit code: 0 done, 1 an error.
     public int Bootstrap { get; set; }
 
+    // The end of /var/log/cloud-init-output.log.
+    public string CloudInitLog { get; set; } = string.Empty;
+
     // Whether the bootstrap placed the launcher.
     public bool LauncherPlaced { get; set; } = true;
 
@@ -70,6 +73,11 @@ internal sealed class FakeVms
         if (run.Script == AzureProvider.ReadyScript)
         {
             return new RunResult(this.Bootstrap, this.Bootstrap == 0 ? "status: done" : "status: error", false);
+        }
+
+        if (run.Script == MachineOutput.BootstrapLogScript)
+        {
+            return new RunResult(0, this.CloudInitLog, false);
         }
 
         if (run.Script == VmBundles.Script)

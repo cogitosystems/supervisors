@@ -40,6 +40,9 @@ internal sealed partial class FakeSsh : ISshClient
     // cloud-init's exit code: 0 done, 1 an error.
     public int Bootstrap { get; set; }
 
+    // The end of /var/log/cloud-init-output.log.
+    public string CloudInitLog { get; set; } = string.Empty;
+
     public IReadOnlyList<string> Versions { get; set; } = ["1.2.0", "1.3.0"];
 
     public MachineStatus? Machine { get; set; } = new("debian 13", 4, 1, false, null, null, "security");
@@ -102,6 +105,11 @@ internal sealed partial class FakeSsh : ISshClient
         if (command == GcpProvider.ReadyScript)
         {
             return new SshResult(this.Bootstrap, this.Bootstrap == 0 ? "status: done" : "status: error", false);
+        }
+
+        if (command == MachineOutput.BootstrapLogScript)
+        {
+            return new SshResult(0, this.CloudInitLog, false);
         }
 
         if (command == GcpScripts.Command && input is not null && input.Contains(VmBundles.Script, StringComparison.Ordinal))

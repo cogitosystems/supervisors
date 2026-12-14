@@ -919,6 +919,15 @@ Where session 1 departs from *Design*:
   opener. A credential that fails, or a vault that can't be reached, also exits `2`.
 - Setting `Log=console` writes the file sink's line template to standard output, without colours.
 
+**What a failed VM wrote is read before it fails (#44, 2026-12-14).** Every VM is made with boot diagnostics enabled
+and no storage account given, so its serial log is kept in storage Azure manages, which Azure says is not currently
+billed. When a VM's agent is never ready, the provider reads the last 64 KB of that log, through the SAS URI
+`retrieveBootDiagnosticsData` gives for 5 minutes (`azure-permissions` checks the action; Contributor includes it). When
+a bootstrap fails or runs out of time, it runs `tail -n 200 /var/log/cloud-init-output.log` through Run Command before
+the VM is deleted. Either is logged in full at Warning, with cloud-init's status, and the failure ends with as many of
+its last lines as fit within 500 characters (`MachineOutput`, shared with `aws` and `gcp`). A read that fails (a VM made
+before boot diagnostics were enabled has no serial log) is logged, and the failure is as before.
+
 **What Procedure A must check in `ArmAzureCloud`**, which is built but has never run:
 
 - Run commands run as root with `RunAsUser` unset.

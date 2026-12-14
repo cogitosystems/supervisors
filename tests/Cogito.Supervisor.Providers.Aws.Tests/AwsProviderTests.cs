@@ -342,7 +342,7 @@ public sealed class AwsProviderTests
         await Assert.That(failed!.Message).EndsWith(
             "so it was terminated: the next attempt makes it again. It ended: Fetching the bundle. | tar: gateway/lib/libicu.so: Cannot write: No space left on device | bootstrap: unpacking the bundle failed.");
         await Assert.That(this.cloud.Calls.IndexOf(nameof(IAwsCloud.TerminateAsync))).IsGreaterThan(this.cloud.Calls.LastIndexOf(nameof(IAwsCloud.SendAsync)));
-        await Assert.That(this.cloud.Sent.Select(sent => sent.Commands)).Contains(AwsProvider.BootstrapLogScript);
+        await Assert.That(this.cloud.Sent.Select(sent => sent.Commands)).Contains(MachineOutput.BootstrapLogScript);
         await Assert.That(this.logger.Lines.Any(line =>
             line.StartsWith("Warning: ", StringComparison.Ordinal)
             && line.Contains("cloud-init status said:\nstatus: error\n", StringComparison.Ordinal)
@@ -377,24 +377,6 @@ public sealed class AwsProviderTests
         await Assert.That(failed!.Message).EndsWith("so it was terminated: the next attempt makes it again.");
         await Assert.That(this.cloud.Instances).IsEmpty();
         await Assert.That(this.logger.Lines.Any(line => line.Contains("console output could not be read: AWS refused", StringComparison.Ordinal))).IsTrue();
-    }
-
-    // #44: a failure keeps within 500 characters: the last lines that fit, the last cut from its start if it alone doesn't
-    [Test]
-    public async Task AFailureEndsWithTheLastLinesThatFit()
-    {
-        var failure = new string('f', 400);
-
-        var fitted = AwsProvider.EndingWith(failure, string.Join('\n', Enumerable.Range(1, 50).Select(line => $"line {line:00}")));
-        var cut = AwsProvider.EndingWith(failure, "first\n" + new string('x', 200) + "END");
-
-        await Assert.That(fitted.Length).IsLessThanOrEqualTo(AwsProvider.MaxFailureMessage);
-        await Assert.That(fitted).EndsWith("line 49 | line 50");
-        await Assert.That(fitted).DoesNotContain("line 01");
-        await Assert.That(cut.Length).IsEqualTo(AwsProvider.MaxFailureMessage);
-        await Assert.That(cut).EndsWith("xxEND");
-        await Assert.That(cut).Contains(" It ended: …x");
-        await Assert.That(AwsProvider.EndingWith(failure, " \n ")).IsEqualTo(failure);
     }
 
     // Scenario: AWS has no capacity for the type
