@@ -98,3 +98,4 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0084](0084-vulnerabilities-are-reported-privately-through-github.md) | Vulnerabilities are reported privately through GitHub; secret scanning, push protection and Dependabot are on | Accepted | #13 |
 | [0085](0085-a-redeploy-takes-no-connection-key-and-azure-reads-its-settings-back.md) | A redeploy takes no connection key, and Azure reads its settings back from the running app | Accepted | #72 |
 | [0086](0086-a-template-change-applies-as-an-upgrade-and-a-build-target-checks-it.md) | A template change applies as an upgrade, and a build target checks that no resource goes | Accepted | #72 |
+| [0087](0087-a-deploy-reports-each-wait-it-begins-with-its-limit-in-the-message.md) | A deploy reports each wait it begins, with its limit, in the report's message | Accepted | #73 |
