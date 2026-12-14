@@ -21,7 +21,7 @@ order they're refined in.
 | [0009](0009-the-azure-provider.md) | The azure provider | Ready | [#9](https://github.com/cogitosystems/supervisors/issues/9) |
 | [0010](0010-the-aws-provider.md) | The aws provider (keys sealed to the machine, launcher contract 2.4 rewritten; Debian 13 with a TPM; the store seam; `azure` to the same state) | Ready | [#10](https://github.com/cogitosystems/supervisors/issues/10) |
 | [0012](0012-official-supervisors-are-released-by-the-releases-repository.md) | Official supervisors are released by the releases repository (with #14's label) | Complete | [#12](https://github.com/cogitosystems/supervisors/issues/12), [#14](https://github.com/cogitosystems/supervisors/issues/14) |
-| [0013](0013-the-supervisors-repository-is-made-public.md) | The supervisors repository is made public | Ready | [#13](https://github.com/cogitosystems/supervisors/issues/13) |
+| [0013](0013-the-supervisors-repository-is-made-public.md) | The supervisors repository is made public | In Progress | [#13](https://github.com/cogitosystems/supervisors/issues/13) |
 | [0016](0016-a-catalogue-refused-for-its-kind-is-not-retried.md) | A catalogue refused for its kind's behaviour is not retried | Complete | [#16](https://github.com/cogitosystems/supervisors/issues/16) |
 | [0017](0017-a-fork-extends-the-supervisors-without-editing-their-files.md) | A fork extends the supervisors without editing their files | In Progress | [#17](https://github.com/cogitosystems/supervisors/issues/17) |
 | [0018](0018-a-provider-is-given-the-catalogue.md) | A provider is given the catalogue the supervisor declares | In Progress | [#18](https://github.com/cogitosystems/supervisors/issues/18) |

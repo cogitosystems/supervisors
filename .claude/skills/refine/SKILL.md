@@ -47,6 +47,5 @@ Surface the split, promote one piece, open `provisional` issues for the rest, li
 - Commit, don't hedge: genuine unknowns become open questions with the DoR item Deferred.
 - Codebase truth beats the issue.
 - Nothing written here may be unpublishable, and no private code is copied in unless an ADR records the owner making
-  it public (ADR-0004). A private package dependency is allowed
-  only while the repository is private, and only with the issue that removes it named.
+  it public (ADR-0004). No private package or feed is added: the repository restores from nuget.org alone.
 - In a fork, its `.claude/rules/` override these where they differ (ADR-0026).
