@@ -372,13 +372,13 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
             PosixUser(await this.osLogin.Value.ImportSshPublicKeyAsync(user, key, this.Project, ct)).Username);
     }
 
-    public async Task<string> LoginUserAsync(CancellationToken ct)
+    public async Task<string?> LoginUserAsync(CancellationToken ct)
     {
         var user = UserName.FromUser(await this.ServiceAccountAsync(ct));
         return await Guard("reading the supervisor's OS Login profile", async () =>
         {
             var profile = await this.osLogin.Value.GetLoginProfileAsync(new GetLoginProfileRequest { UserName = user, ProjectId = this.Project }, ct);
-            return PosixUser(new ImportSshPublicKeyResponse { LoginProfile = profile }).Username;
+            return (profile.PosixAccounts.FirstOrDefault(account => account.Primary) ?? profile.PosixAccounts.FirstOrDefault())?.Username;
         });
     }
 

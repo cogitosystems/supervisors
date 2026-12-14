@@ -150,7 +150,10 @@ internal sealed class FakeGcpCloud : IGcpCloud
         return Task.FromResult(User);
     }
 
-    public Task<string> LoginUserAsync(CancellationToken ct) => Task.FromResult(User);
+    // null: OS Login has made no POSIX account for it yet
+    public string? LoginUser { get; set; } = User;
+
+    public Task<string?> LoginUserAsync(CancellationToken ct) => Task.FromResult(this.LoginUser);
 
     public Task<IReadOnlyList<string>> MissingPermissionsAsync(IReadOnlyList<string> permissions, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<string>>([.. permissions.Where(this.Missing.Contains)]);
