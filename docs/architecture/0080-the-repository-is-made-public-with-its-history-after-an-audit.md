@@ -24,7 +24,8 @@ it by name and by commit.
   the documents for anything unpublishable (feature 0013 R1).
 - **If the audit finds something**, the switch waits. A secret found is revoked first, whatever else happens. What to
   do about the history is then decided for that finding, in an ADR that supersedes this one.
-- **Forking is enabled** when it goes public, because the supervisors are extended by forking (ADR-0006).
+- **Forking is enabled** when it goes public, because the supervisors are extended by forking (ADR-0006). A public
+  repository can always be forked: the switch to public is what enables it, and GitHub refuses the setting for one.
 
 ## Consequences
 

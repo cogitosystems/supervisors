@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | In Progress |
+| Status | Complete |
 | Issue  | #13   |
 | ADRs   | ADR-0080, ADR-0081, ADR-0082, ADR-0083, ADR-0084 |
 
@@ -125,7 +125,7 @@ works; it is no longer needed for this repository).
   *Ground it* step were done during refinement. Records of their time (`drafts/0011-epic-grounding.md`, earlier specs
   and ADRs) are left as they are.
 - **R6 — The repository is switched and set** (ADR-0080, ADR-0083, ADR-0084), after R1 to R5 are on `main`:
-  visibility public; forking allowed; wiki and projects off; the `default` ruleset enforced with pull requests and the
+  visibility public; forking allowed (which a public repository always is); wiki and projects off; the `default` ruleset enforced with pull requests and the
   `x64` and `arm64` checks required; a `releases` ruleset on `*.*.*` tags; private vulnerability reporting, secret
   scanning, push protection, Dependabot alerts and security updates on.
 
@@ -240,7 +240,8 @@ for R2 to R5: what was checked, and what (if anything) was found.
 **Settings** (R6), with `gh`, in this order, after the files are merged:
 
 1. `gh repo edit cogitosystems/supervisors --visibility public --accept-visibility-change-consequences`
-2. `gh repo edit cogitosystems/supervisors --allow-forking --enable-wiki=false --enable-projects=false`
+2. `gh repo edit cogitosystems/supervisors --enable-wiki=false --enable-projects=false` (not `--allow-forking`: GitHub
+   refuses it for a public repository, which can always be forked; the switch to public turned `allow_forking` on)
 3. `gh api -X PUT repos/cogitosystems/supervisors/rulesets/29098526`: enforcement `active`, rules `deletion`,
    `non_fast_forward`, `pull_request` (0 approvals) and `required_status_checks` (`x64`, `arm64`)
 4. `gh api -X POST repos/cogitosystems/supervisors/rulesets`: `releases`, target `tag`, include `refs/tags/*.*.*`,
@@ -288,9 +289,27 @@ Nothing here is behaviour a suite can test; each scenario is checked by hand aft
 
 | Task | Owner | Status |
 |------|-------|--------|
-| The audit (R1) | Maintainer, with Claude | To do |
-| Switch visibility and settings (R6) | Maintainer (repository admin) | To do |
-| Manual checks after the switch | Maintainer | To do |
+| The audit (R1) | Maintainer, with Claude | Done 2026-12-14: clean (#69) |
+| Switch visibility and settings (R6) | Maintainer (repository admin) | Done 2026-12-14: verified through the API |
+| Manual checks after the switch | Maintainer | Partly: see *Verification* |
+
+## Verification (2026-12-14)
+
+Read back through the API after the switch:
+
+- `visibility: public`, `allow_forking: true`, `has_wiki: false`, `has_projects: false`; the repository, its `main`
+  and its licence (`MIT`) read without credentials.
+- Ruleset `default`: `active` on `~DEFAULT_BRANCH`, no bypass actors, rules `deletion`, `non_fast_forward`,
+  `pull_request` (0 approvals) and `required_status_checks` (`x64`, `arm64`). GitHub added
+  `require_extra_approval_for_unattributed_changes: true` to the pull request rule, which with no approval required
+  changes nothing.
+- Ruleset `releases`: `active` on `refs/tags/*.*.*`, no bypass actors, rules `deletion` and `update`.
+- Secret scanning, push protection, Dependabot alerts and security updates, and private vulnerability reporting: on.
+- `main`'s CI on the merge of #69: green.
+
+Not run: a fork's pull request, a refused direct push to `main`, a refused tag move, push protection blocking a test
+token, a clean build in a container without credentials, and the private fork's `git fetch upstream`. The settings
+that make them hold are verified above; each can be run when next convenient.
 
 ## Open Questions
 
