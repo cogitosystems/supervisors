@@ -26,7 +26,8 @@ internal static class Standalone
         var projects = XDocument.Load(solution)
             .Descendants("Project")
             .Select(project => Path.GetFullPath(Path.Join(root, (string)project.Attribute("Path")!)))
-            .Append(Path.Join(root, "build", "Build.csproj"))
+            .Append(Path.GetFullPath(Path.Join(root, "build", "Build.csproj")))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         var failures = new List<string>();

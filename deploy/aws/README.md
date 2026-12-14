@@ -182,6 +182,16 @@ aws cloudformation deploy --stack-name eu-1 --template-file deploy/aws/superviso
 aws ecs update-service --cluster <Cluster> --service <Service> --force-new-deployment
 ```
 
+## Upgrading
+
+An upgrade applies the new tag's template over what the last one made. A change to this template keeps every
+resource's logical id and `Type` (ADR-0086), so nothing the supervisor keeps is made again. A change that can't is
+listed here, under `### <version>`, naming the resource in backticks as the build's `templates` check prints it
+(`<logical id> <Type>`), with the step you take before or after upgrading to that version. The check fails a change
+that loses a resource not named here.
+
+There are none yet.
+
 ## When it's refused
 
 As any container variant ([the container README](../container/README.md#when-its-refused)): refused, it stays up and

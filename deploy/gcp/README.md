@@ -92,6 +92,23 @@ gcloud infra-manager deployments apply projects/<project>/locations/<region>/dep
 Plain Terraform runs the same files (`terraform apply -var project=…`), keeping its state where you keep it. Within a
 few minutes the web app shows the supervisor present, and its catalogue the regions and sizes the settings list.
 
+### A new version
+
+From this repository's source at the version's tag (a clone at the tag, as `--local-source deploy/gcp`), apply again
+without the connection key:
+
+```bash
+gcloud infra-manager deployments apply projects/<project>/locations/<region>/deployments/cogito-supervisor \
+  --service-account projects/<project>/serviceAccounts/infra-manager@<project>.iam.gserviceaccount.com \
+  --local-source deploy/gcp \
+  --input-values project=<project>,region=<region>,supervisor_version=<version>
+```
+
+with `supervisor_name=<name>` too if the first deploy gave it. `connection_key` is empty and not read: the store holds
+the connection (ADR-0085), and the worker pool's new revision comes back as the same supervisor. The settings become
+the tag's `appsettings.json`: a `gcp` supervisor offers the standard regions and sizes its release lists (cogito2
+ADR-0596).
+
 ## Its checks
 
 `gcp-identity`, `gcp-permissions` (the service account's permissions on the project, naming any it lacks),
@@ -108,6 +125,16 @@ for secret in supervisor-private-key supervisor-platform-url supervisor-node-id 
   gcloud secrets delete supervisor-$secret --project <project> --quiet
 done
 ```
+
+## Upgrading
+
+An upgrade applies the new tag's template over what the last one made. A change to this template keeps every
+resource's address (ADR-0086), with a `moved` block for one renamed, so nothing the supervisor keeps is made again. A
+change that can't is listed here, under `### <version>`, naming the resource in backticks as the build's `templates`
+check prints it (`<type>.<name>`), with the step you take before or after upgrading to that version. The check fails
+a change that loses a resource not named here or moved.
+
+There are none yet.
 
 ## Removing it
 

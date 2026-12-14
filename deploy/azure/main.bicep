@@ -1,11 +1,15 @@
 // One azure supervisor (feature 0009 R18, ADR-0033), deployed to a resource group of its own:
 //
 //   az deployment group create -g <supervisor's group> -f deploy/azure/main.bicep \
-//     -p harnessGroup=<group the harnesses go in> version=<version> connectionKey=<connection key>
+//     -p name=<name> harnessGroup=<group the harnesses go in> version=<version> connectionKey=<connection key> \
+//        settings=@deploy/azure/appsettings.json
+//
+// A new version is the same command with name, harnessGroup and version alone: the app keeps the settings it runs
+// with, which kept-settings.bicep reads back from it, and its vault keeps its connection (ADR-0085).
 //
 // It makes a user-assigned identity, Contributor for it on harnessGroup alone (ADR-0031), a Key Vault of its own that is
 // its store (ADR-0035), and a Container Apps environment with an app of exactly one replica running the azure image as
-// that identity. Its settings are appsettings.json beside this file, mounted at /settings (ADR-0033); its log is the
+// that identity. Its settings are those given (appsettings.json), mounted at /settings (ADR-0033); its log is the
 // app's console (ADR-0037). README.md says what to do before and after.
 
 @description('The existing resource group, in this subscription, the supervisor makes its harnesses\' VMs in (Azure:ResourceGroup in the settings).')
@@ -14,12 +18,12 @@ param harnessGroup string
 @description('The supervisor\'s version: the tag of ghcr.io/cogitosystems/supervisor-azure to run.')
 param version string
 
-@description('The connection key the web app showed when the supervisor was added. Read only while the vault holds no connection (ADR-0023).')
+@description('The connection key the web app showed when the supervisor was added: needed only for its first deploy, or a new key. Read only while the vault holds no connection (ADR-0023).')
 @secure()
-param connectionKey string
+param connectionKey string = ''
 
-@description('The supervisor\'s settings: Azure:Subscription, Azure:ResourceGroup and the environments it declares.')
-param settings string = loadTextContent('appsettings.json')
+@description('The supervisor\'s settings, as -p settings=@deploy/azure/appsettings.json: Azure:Subscription, Azure:ResourceGroup and the environments it declares. Empty: the app keeps those it runs with (ADR-0085), so a first deploy gives them.')
+param settings object = {}
 
 @description('The supervisor\'s name: its resources\' and, as StoreName, what its entries in the vault begin with. Unique among the supervisors sharing the vault: 2 to 20 lower-case letters, digits and single hyphens, not harness.')
 @minLength(2)
@@ -44,6 +48,15 @@ var makesVault = empty(vault)
 var vaultName = makesVault ? 'sv-${uniqueString(resourceGroup().id, name)}' : last(split(vault, '/'))
 var vaultGroup = makesVault ? resourceGroup().name : split(vault, '/')[4]
 var vaultUri = 'https://${vaultName}${az.environment().suffixes.keyvaultDns}/'
+
+// the settings given or, given none, those the app runs with (ADR-0085)
+module kept 'kept-settings.bicep' = if (empty(settings)) {
+  name: '${name}-kept-settings'
+  params: {
+    name: name
+  }
+}
+
 
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: name
@@ -125,7 +138,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
           // not a secret: a secret is how Container Apps mounts a file
           name: 'settings'
           #disable-next-line use-secure-value-for-secure-inputs
-          value: settings
+          value: kept.?outputs.settings ?? string(settings)
         }
       ]
     }

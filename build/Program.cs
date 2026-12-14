@@ -80,6 +80,11 @@ Target(
     "Fails on a reference or import out of the repository, or a package from a source other than nuget.org.",
     () => Standalone.CheckAsync(root, solution));
 
-Target("default", dependsOn: ["standalone", "test", "archive"]);
+Target(
+    "templates",
+    "Fails if a template under deploy/ has lost a resource the previous release's made, unless a moved block or its README's Upgrading section accounts for it (ADR-0086).",
+    () => Templates.CheckAsync(root));
+
+Target("default", dependsOn: ["standalone", "templates", "test", "archive"]);
 
 await RunTargetsAndExitAsync(args, ex => ex is SimpleExec.ExitCodeException or BuildException);

@@ -216,12 +216,13 @@ module kept 'kept-settings.bicep' = if (empty(settings)) {
   params: { name: name }
 }
 
-var settingsJson = empty(settings) ? kept!.outputs.settings : string(settings)
-// app: secrets: [{ name: 'settings', value: settingsJson }]
+// app: secrets: [{ name: 'settings', value: kept.?outputs.settings ?? string(settings) }]
 ```
 
-Whether ARM evaluates the conditional module's output only when it is deployed is checked with `bicep build` and a
-`what-if` both ways in session; if not, `kept.?outputs.settings ?? string(settings)`.
+Settled in session: a secure output can't pass through a variable, or through `kept!` (Bicep's BCP426), so the
+secret's value is the safe-access form, inline. Bicep compiles it to `coalesce(tryGet(if(empty(parameters('settings')),
+listOutputsWithSecureValues('kept', …), null()), 'settings'), string(parameters('settings')))`: ARM reads the module's
+outputs only in the branch where it is deployed.
 
 **`build/Templates.cs`** (namespace `Build`)
 
@@ -282,9 +283,11 @@ One session, in order:
    version in `Directory.Packages.props`); `build/Templates.cs` with `TerraformResources`, `ArmResources`,
    `CloudFormationResources`, `Upgrading`, `PreviousRelease`, `Missing`, `CheckAsync`; `build/Program.cs` target and
    `default`.
-5. **Tests.** `tests/Cogito.Supervisor.Build.Tests` (xunit as the others, referencing `build/Build.csproj`, in
+5. **Tests.** `tests/Cogito.Supervisor.Build.Tests` (TUnit as the others, referencing `build/Build.csproj`, in
    `Supervisors.slnx`): readers over fixture texts and the real templates; `Missing` over the R6 scenarios;
-   `Upgrading` parsing; `PreviousRelease` in a temporary git repository with tags.
+   `Upgrading` parsing; `PreviousRelease` in a temporary git repository with tags. `build/Build.csproj` joins
+   `Supervisors.slnx` too, so that the solution's Release build doesn't rebuild the running build program's Debug
+   output through the tests' reference.
 6. **Run** `./build.sh templates` against 0.2.9 (passes), and once with a scratch rename (fails), then revert.
 7. **Manual procedure A** (below) in an Azure subscription; **Procedure G** in a Google Cloud project if one is to
    hand, else recorded as pending with feature 0051's Procedure G.
@@ -310,17 +313,24 @@ the app. Record the results in the spec.
 **Procedure G (Google Cloud).** In a test project deployed with a key, `deployments apply` at this branch without
 `connection_key`; check the worker pool's new revision has `Connection__InitialKey` empty and the supervisor reconnects.
 
+**Results, 2026-12-14 (implementation session).** Steps 1 to 6 done: `bicep build` of `main.bicep` is clean; the
+build tests pass (23); `./build.sh templates` passes against 0.2.9 (39 resources), and with
+`google_compute_network.cogito` renamed `vpc` fails with `deploy/gcp: google_compute_network.cogito, in 0.2.9, is gone:
+add a moved block, or name it under Upgrading in deploy/gcp/README.md`; `standalone`, `build` and every test pass.
+Pending: `terraform validate` (no Terraform on the session's machine; CI doesn't run it), Procedure A and Procedure G.
+
 ## Non-Development Tasks
 
 | Task | Owner | Status |
 |------|-------|--------|
 | Release notes of the release carrying this: Azure's first deploy now gives `settings=@…`; upgrades need no key | Cameron | Pending |
 | Tell cogito2 #324 the release that carries it, to set the readiness constants | Cameron | Pending |
+| Procedure A in an Azure subscription, Procedure G in a Google Cloud project, results recorded above | Cameron | Pending |
 
 ## Open Questions
 
-- Does ARM evaluate the conditional `kept` module's output only when it's deployed? Checked in session (see
-  *Design*); the fallback is the safe-access form.
+- ~~Does ARM evaluate the conditional `kept` module's output only when it's deployed?~~ Settled in session: the
+  safe-access form, which Bicep guards with `if()` (see *Design*). Procedure A confirms it in Azure.
 
 ## Decisions
 

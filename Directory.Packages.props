@@ -49,6 +49,8 @@
     <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
   </ItemGroup>
   <ItemGroup Label="Build and packaging">
+    <!-- the build program's Bicep CLI, for this machine's runtime identifier (ADR-0086) -->
+    <PackageVersion Include="Azure.Bicep.CommandLine.$(NETCoreSdkPortableRuntimeIdentifier)" Version="0.49.2" />
     <PackageVersion Include="Bullseye" Version="6.3.0" />
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.403" />
     <PackageVersion Include="MinVer" Version="8.0.0" />
