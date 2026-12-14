@@ -104,7 +104,7 @@ public sealed class RegistrationTests : IDisposable
 
         await Assert.That(exitCode).IsEqualTo(CheckCommand.Passed);
         var catalogue = registration.Contexts.Single().Catalogue;
-        await Assert.That(catalogue.Environments.Select(environment => environment.Region)).IsEquivalentTo(["fsn1", "nbg1"]);
+        await Assert.That(catalogue.Environments.Select(environment => environment.Region)).IsEquivalentTo(new string?[] { "fsn1", "nbg1" });
         await Assert.That(catalogue.Environments[0].Sizes).IsEquivalentTo(new[] { new ConfiguredSize("standard", null, null, "small", false) });
         await Assert.That(catalogue.Environments[1].Sizes).IsEmpty();
     }

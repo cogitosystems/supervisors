@@ -88,7 +88,7 @@ public sealed class WorkServiceTests : IAsyncDisposable
         if (declared)
         {
             await Assert.That(end.GetProperty("outcome").GetString()).IsEqualTo("done");
-            await Assert.That(provider.Environments).IsEquivalentTo([westeurope]);
+            await Assert.That(provider.Environments).IsEquivalentTo(new ConfiguredEnvironment?[] { westeurope });
         }
         else
         {
