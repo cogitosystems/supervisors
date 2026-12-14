@@ -52,7 +52,7 @@ public sealed class CatalogueTests
                 ("Catalogue:Environments:1:Region", "nbg1")),
             machineBound: false);
 
-        await Assert.That(options.Environments.Select(environment => environment.Region)).IsEquivalentTo(["fsn1", "nbg1"]);
+        await Assert.That(options.Environments.Select(environment => environment.Region)).IsEquivalentTo(new string?[] { "fsn1", "nbg1" });
         var fsn1 = options.Environments[0];
         await Assert.That(fsn1.DisplayName).IsEqualTo("Falkenstein");
         await Assert.That(fsn1.Tier).IsEqualTo("standard");

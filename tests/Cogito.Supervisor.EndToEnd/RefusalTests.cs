@@ -59,10 +59,15 @@ public sealed class RefusalTests : EndToEndTest
         var refused = DateTimeOffset.UtcNow;
         await this.EventuallyAsync(() => this.Logged().Contains(detail, StringComparison.Ordinal), "the refusal's detail logged");
 
-        // it keeps beating, and neither sends the catalogue nor says why again
+        // it keeps beating, and neither sends the catalogue nor says why again. The heartbeat enrols it while the
+        // catalogue service starts, so a catalogue sent before the enrolment was taken is answered a plain 409 and sent
+        // again: only those sent once it was enrolled reach the refusal.
         await this.BeatsAsync(refused + Heartbeat * 3);
         await Assert.That(run.HasExited).IsFalse().Because(run.Said());
-        await Assert.That(this.SupervisorSent("catalogue").Count).IsEqualTo(1).Because(run.Said());
+        var enrolled = this.SupervisorSent("enroll").First(enrol => enrol.Taken).At;
+        var catalogues = this.SupervisorSent("catalogue");
+        await Assert.That(catalogues.Count(catalogue => catalogue.At > enrolled)).IsEqualTo(1)
+            .Because(string.Join('\n', catalogues) + '\n' + run.Said());
         var logged = this.Logged();
         await Assert.That(logged.Split('\n').Count(line => line.Contains(detail, StringComparison.Ordinal))).IsEqualTo(1).Because(logged);
         await Assert.That(logged).Contains($"[ERR] Supervisor {this.Platform.Supervisor.Id}'s catalogue was refused for its kind: {detail}");

@@ -924,7 +924,7 @@ public sealed class AwsProviderTests
         this.cloud.AuthenticationFailure = new InvalidOperationException("no credentials");
         var provider = this.Provider();
 
-        await Assert.That(() => provider.LocationAsync(Catalogue.Environments[0], CancellationToken.None)).Throws<InvalidOperationException>();
+        await Assert.That(async () => { await provider.LocationAsync(Catalogue.Environments[0], CancellationToken.None); }).Throws<InvalidOperationException>();
 
         this.cloud.AuthenticationFailure = null;
         await Assert.That(await provider.LocationAsync(Catalogue.Environments[0], CancellationToken.None)).IsEqualTo(Locations.OfScope("aws", "123456789012", FakeAwsCloud.Group, "eu-west-1"));
