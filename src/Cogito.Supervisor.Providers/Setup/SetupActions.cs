@@ -189,6 +189,11 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
     {
         var release = $"{work.Assignment.Runtime ?? "The release"} {version}";
         var result = await launcher.RunAsync(["install-key", HarnessOption, harness], null, ReadTimeout, cancellationToken);
+        if (!result.Succeeded)
+        {
+            this.LogFailed("install-key", harness, result);
+        }
+
         if (result.RefusedBySudo)
         {
             throw new WorkFailedException(sudoRefused);
@@ -334,6 +339,8 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
             return result;
         }
 
+        this.LogFailed(target, null, result);
+
         if (result.RefusedBySudo)
         {
             throw new WorkFailedException(sudoRefused);
@@ -368,6 +375,8 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
             return result;
         }
 
+        this.LogFailed(target, harness, result);
+
         if (result.RefusedBySudo)
         {
             throw new WorkFailedException(sudoRefused);
@@ -375,6 +384,22 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
 
         throw new WorkFailedException(
             $"Setup's {target} for harness {harness} exited with code {result.ExitCode}: {result.Lines.LastOrDefault() ?? "it said nothing"} ({Meaning(result.ExitCode)})");
+    }
+
+    // A target that failed, with all that Setup and sudo wrote (#44): the failure says its last line alone, and the cause
+    // is usually in the lines before it. Setup writes no secret: a key reaches it on standard input or sealed, never echoed.
+    private void LogFailed(string target, string? harness, LauncherResult result)
+    {
+        var output = result.Output.Trim() is { Length: > 0 } written ? written : "(nothing)";
+        if (harness is null)
+        {
+            logger.LogWarning("Setup's {Target} exited with code {ExitCode}. It wrote:\n{Output}", target, result.ExitCode, output);
+        }
+        else
+        {
+            logger.LogWarning(
+                "Setup's {Target} for harness {Harness} exited with code {ExitCode}. It wrote:\n{Output}", target, harness, result.ExitCode, output);
+        }
     }
 
     // What Setup's exit codes say: 2 a refusal, Setup's own or connect's, and 3 to 5 connect's.

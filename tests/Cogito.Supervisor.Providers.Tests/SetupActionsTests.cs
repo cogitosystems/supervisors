@@ -164,5 +164,46 @@ public sealed class SetupActionsTests
             .Throws<System.Security.Cryptography.CryptographicException>();
     }
 
+    // #44: a failure says Setup's last line; the log keeps all it wrote, where the cause usually is
+    [Test]
+    public async Task AFailedTargetLogsAllThatSetupWrote()
+    {
+        var launcher = new FakeLauncher(carriesSecretInput: true);
+        launcher.Answers["install"] = new LauncherResult(1, "Unpacking the bundle.\ntar: gateway/lib/libicu.so: No space left on device\nerror: install failed.\n");
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Actions(launcher).DeployAsync(new FakeWork(FakeWork.Deploy(Harness)), GatewayStatus.Nothing, CancellationToken.None));
+
+        await Assert.That(failed!.Message).Contains("exited with code 1: error: install failed.");
+        await Assert.That(failed.Message).DoesNotContain("No space left on device");
+        await Assert.That(this.logger.Lines).Contains(
+            $"Warning: Setup's install for harness {Harness} exited with code 1. It wrote:\nUnpacking the bundle.\ntar: gateway/lib/libicu.so: No space left on device\nerror: install failed.");
+    }
+
+    // #44: a machine target names no harness
+    [Test]
+    public async Task AFailedMachineTargetLogsAllThatSetupWrote()
+    {
+        var launcher = new FakeLauncher(carriesSecretInput: true);
+        launcher.Answers["machine-update"] = new LauncherResult(1, "E: Could not get lock /var/lib/dpkg/lock-frontend.\nerror: the update failed.");
+
+        await Assert.ThrowsAsync<WorkFailedException>(() => this.Actions(launcher).RunMachineAsync("machine-update", [], SetupActions.UpdateTimeout, CancellationToken.None));
+
+        await Assert.That(this.logger.Lines).Contains(
+            "Warning: Setup's machine-update exited with code 1. It wrote:\nE: Could not get lock /var/lib/dpkg/lock-frontend.\nerror: the update failed.");
+    }
+
+    // #44: a target that wrote nothing says so
+    [Test]
+    public async Task AFailedTargetThatWroteNothingSaysSo()
+    {
+        var launcher = new FakeLauncher(carriesSecretInput: true);
+        launcher.Answers["start"] = new LauncherResult(1, string.Empty);
+
+        await Assert.ThrowsAsync<WorkFailedException>(() => this.Actions(launcher).RunAsync(Harness, "start", [], null, SetupActions.ReadTimeout, CancellationToken.None));
+
+        await Assert.That(this.logger.Lines).Contains($"Warning: Setup's start for harness {Harness} exited with code 1. It wrote:\n(nothing)");
+    }
+
     private SetupActions Actions(FakeLauncher launcher) => new(launcher, this.bundles, this.logger, "sudo refused it");
 }
