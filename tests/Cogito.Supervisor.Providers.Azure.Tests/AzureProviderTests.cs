@@ -126,8 +126,15 @@ public sealed partial class AzureProviderTests
         await Assert.That(this.cloud.Calls.IndexOf(nameof(IAzureCloud.CreateAsync))).IsLessThan(this.cloud.Calls.IndexOf(nameof(IAzureCloud.AgentReadyAsync)));
         await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init"]);
         await Assert.That(work.Reports.Select(report => report.Phase).Distinct()).IsEquivalentTo([MachinePhases.Provisioning]);
-        await Assert.That(work.Reports[0].Message).IsEqualTo($"Making {Vm}, Standard_B2s in westeurope, with a vTPM.");
-        await Assert.That(work.Reports[^1].Message).IsEqualTo($"{Vm} is made and bootstrapped: Standard_B2s in westeurope.");
+        // feature 0073 R1, R2: each wait reported as it begins, with its limit
+        await Assert.That(work.Reports.Select(report => report.Message).ToList()).IsEquivalentTo(
+            [
+                (string?)$"Making {Vm}, Standard_B2s in westeurope, with a vTPM.",
+                $"{Vm} is made; waiting up to 10 minutes for its agent.",
+                $"{Vm}'s agent is ready; waiting up to 15 minutes for its bootstrap.",
+                $"{Vm} is made and bootstrapped: Standard_B2s in westeurope.",
+            ],
+            CollectionOrdering.Matching);
         await Assert.That(this.logger.Lines).Contains($"Information: Made {Vm} for machine {Assignments.Machine}: Standard_B2s in westeurope, with a vTPM.");
     }
 
@@ -222,7 +229,11 @@ public sealed partial class AzureProviderTests
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAzureCloud.StartAsync));
         await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init"]);
         await Assert.That(work.Reports.Select(report => report.Message)).IsEquivalentTo(
-            [(string?)$"{Vm} is there already; checking its bootstrap.", $"{Vm} is made and bootstrapped: Standard_B2s in westeurope."], CollectionOrdering.Matching);
+            [
+                (string?)$"{Vm} is there already; waiting up to 10 minutes for its agent, then checking its bootstrap.",
+                $"{Vm}'s agent is ready; waiting up to 15 minutes for its bootstrap.",
+                $"{Vm} is made and bootstrapped: Standard_B2s in westeurope.",
+            ], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -241,9 +252,12 @@ public sealed partial class AzureProviderTests
     public async Task ABootstrapThatFailedOnAVmTheProvisionMadeDeletesIt()
     {
         this.vms.Bootstrap = 1;
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision));
 
-        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
-            this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None));
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().ProvisionAsync(work, CancellationToken.None));
+
+        // feature 0073 R2: the last report before the failure names the wait it failed in
+        await Assert.That(work.Reports[^1].Message).IsEqualTo($"{Vm}'s agent is ready; waiting up to 15 minutes for its bootstrap.");
 
         await Assert.That(failed!.Message).IsEqualTo($"{Vm}'s bootstrap failed (status: error), so it was deleted: the next attempt makes it again.");
         await Assert.That(this.cloud.Vms).IsEmpty();

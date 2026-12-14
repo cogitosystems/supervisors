@@ -99,7 +99,7 @@ public sealed class AwsProviderTests
 
         // every line about the instance names the machine
         await Assert.That(this.logger.Lines.Where(line => line.Contains($"({id})", StringComparison.Ordinal)).All(line => line.Contains($"machine {Assignments.Machine}", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(this.logger.Lines.Count(line => line.Contains($"({id})", StringComparison.Ordinal))).IsEqualTo(4);
+        await Assert.That(this.logger.Lines.Count(line => line.Contains($"({id})", StringComparison.Ordinal))).IsEqualTo(5);
     }
 
     // Scenario: A provision runs the machine's instance with the provision's bundle
@@ -131,7 +131,16 @@ public sealed class AwsProviderTests
         await Assert.That(instance.State).IsEqualTo(InstanceState.Running);
         await Assert.That(this.Commands()).IsEquivalentTo(["cloud-init"]);
         await Assert.That(work.Reports.Select(report => report.Phase).Distinct()).IsEquivalentTo([MachinePhases.Provisioning]);
-        await Assert.That(work.Reports.Any(report => report.Message == $"{Name} ({instance.Id}) is made, with NitroTPM; waiting for its agent and bootstrap.")).IsTrue();
+        // feature 0073 R1-R3: each wait reported as it begins, with its limit
+        await Assert.That(work.Reports.Select(report => report.Message).ToList()).IsEquivalentTo(
+            [
+                (string?)$"Making {Name}, t4g.medium in eu-west-1.",
+                $"Waiting up to 20 minutes for group {FakeAwsCloud.Group}'s image {ImageName} in eu-west-1, copied from Debian 13's ami-d13, with NitroTPM.",
+                $"{Name} ({instance.Id}) is made, with NitroTPM; waiting up to 10 minutes for its agent.",
+                $"{Name}'s agent is online; waiting up to 15 minutes for its bootstrap.",
+                $"{Name} ({instance.Id}) is made and bootstrapped: t4g.medium in eu-west-1.",
+            ],
+            CollectionOrdering.Matching);
         await Assert.That(this.logger.Lines.Any(line => line.StartsWith(
             $"Information: Made {Name} ({instance.Id}) for machine {Assignments.Machine}: t4g.medium in eu-west-1", StringComparison.Ordinal))).IsTrue();
     }
@@ -276,13 +285,15 @@ public sealed class AwsProviderTests
     public async Task AnAgentNeverOnlineOnANewInstanceTerminatesItAfterTenMinutes()
     {
         this.cloud.AgentOnline = false;
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision));
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
-            this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
+            this.Pumped(this.Provider().ProvisionAsync(work, CancellationToken.None)));
 
         await Assert.That(failed!.Message).Contains("was not online within 10 minutes of its making, so it was terminated: the next attempt makes it again");
         await Assert.That(this.cloud.Instances).IsEmpty();
         await Assert.That(this.cloud.Sent).IsEmpty();
+        await Assert.That(work.Reports[^1].Message).EndsWith("waiting up to 10 minutes for its agent.");
     }
 
     [Test]

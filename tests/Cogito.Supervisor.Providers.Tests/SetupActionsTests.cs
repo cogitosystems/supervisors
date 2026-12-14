@@ -205,5 +205,31 @@ public sealed class SetupActionsTests
         await Assert.That(this.logger.Lines).Contains($"Warning: Setup's start for harness {Harness} exited with code 1. It wrote:\n(nothing)");
     }
 
+    // Feature 0073 R5: A deploy reports Setup's install with its limit
+    [Test]
+    public async Task ADeployReportsSetupsInstallWithItsLimit()
+    {
+        var work = new FakeWork(FakeWork.Deploy(Harness));
+
+        await this.Actions(new FakeLauncher(carriesSecretInput: true)).DeployAsync(work, GatewayStatus.Nothing, CancellationToken.None);
+
+        await Assert.That(work.Reports.Select(report => report.Message).ToList()).IsEquivalentTo(
+            [(string?)"Downloading 1.2.0.", "Installing 1.2.0; waiting up to 15 minutes for Setup.", "The gateway is started at version 1.2.0."],
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    // Feature 0073 R5: An upgrade reports Setup's upgrade with its limit
+    [Test]
+    public async Task AnUpgradeReportsSetupsUpgradeWithItsLimit()
+    {
+        var work = new FakeWork(FakeWork.Deploy(Harness));
+        var launcher = new FakeLauncher(carriesSecretInput: true);
+
+        await this.Actions(launcher).UpdateAsync(work, new GatewayStatus("1.1.0", "systemd", true, true), CancellationToken.None);
+
+        await Assert.That(launcher.Targets).Contains("upgrade");
+        await Assert.That(work.Reports.Select(report => report.Message)).Contains("Upgrading to 1.2.0; waiting up to 15 minutes for Setup.");
+    }
+
     private SetupActions Actions(FakeLauncher launcher) => new(launcher, this.bundles, this.logger, "sudo refused it");
 }

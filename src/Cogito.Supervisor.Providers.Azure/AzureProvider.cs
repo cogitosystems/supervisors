@@ -143,11 +143,11 @@ internal sealed class AzureProvider(
                 }
                 else
                 {
-                    await work.ReportAsync(MachinePhases.Provisioning, $"{vm.Name} is there already; checking its bootstrap.", ct);
+                    await work.ReportAsync(MachinePhases.Provisioning, $"{vm.Name} is there already; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent, then checking its bootstrap.", ct);
                     vm = await this.RunningAsync(vm, ct);
                 }
 
-                await this.ReadyAsync(vm, made, ct);
+                await this.ReadyAsync(work, vm, made, ct);
                 await work.ReportAsync(MachinePhases.Provisioning, $"{vm.Name} is made and bootstrapped: {vm.Size} in {vm.Region}.", ct);
             },
             cancellationToken);
@@ -160,7 +160,7 @@ internal sealed class AzureProvider(
             async ct =>
             {
                 var vm = await this.FindAsync(work.Machine.Id, ct) ?? throw NoServer(work.Machine.Id);
-                await work.ReportAsync(MachinePhases.Starting, $"Starting {vm.Name}.", ct);
+                await work.ReportAsync(MachinePhases.Starting, $"Starting {vm.Name}; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent.", ct);
                 vm = await this.RunningAsync(vm, ct);
                 if (!await this.AgentAsync(vm, ct))
                 {
@@ -223,7 +223,7 @@ internal sealed class AzureProvider(
             work,
             async (vm, ct) =>
             {
-                await work.ReportAsync(MachinePhases.Rebooting, $"Restarting {vm.Name} through Azure.", ct);
+                await work.ReportAsync(MachinePhases.Rebooting, $"Restarting {vm.Name} through Azure; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent.", ct);
                 await cloud.RestartAsync(vm.Name, ct);
                 logger.LogInformation("Restarted {Vm} for machine {Machine}: {Size} in {Region}.", vm.Name, work.Machine.Id, vm.Size, vm.Region);
                 if (!await this.AgentAsync(vm, ct))
@@ -460,7 +460,7 @@ internal sealed class AzureProvider(
             logger.LogWarning("{Vm} has no TPM: {Size} can't have Trusted Launch, so machine {Machine} is a weak host, whose disk alone opens its stores (ADR-0058).", name, type, machine);
         }
 
-        await work.ReportAsync(MachinePhases.Provisioning, $"{name} is made; waiting for its agent and bootstrap.", cancellationToken);
+        await work.ReportAsync(MachinePhases.Provisioning, $"{name} is made; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent.", cancellationToken);
         return vm;
     }
 
@@ -482,12 +482,16 @@ internal sealed class AzureProvider(
     // deprovisions the machine and provisions it again. Before either fails, what the VM wrote is read and logged in full,
     // and its last lines end the failure (#44): its serial log when its agent is never ready, else cloud-init's status
     // and the end of its log.
-    private async Task ReadyAsync(MachineVm vm, bool made, CancellationToken cancellationToken)
+    private async Task ReadyAsync(IMachineWorkReporter work, MachineVm vm, bool made, CancellationToken cancellationToken)
     {
         if (!await this.AgentAsync(vm, cancellationToken))
         {
             throw await this.AgentNotReadyAsync(vm, $"{vm.Name}'s VM agent did not report ready within {AgentTimeout.TotalMinutes:0} minutes.", cancellationToken);
         }
+
+        var ready = $"{vm.Name}'s agent is ready; waiting up to {BootstrapTimeout.TotalMinutes:0} minutes for its bootstrap.";
+        logger.LogInformation("{Vm}: {Message}", vm.Name, ready);
+        await work.ReportAsync(MachinePhases.Provisioning, ready, cancellationToken);
 
         var bootstrap = await cloud.RunAsync(vm.Name, ReadyScript, new Dictionary<string, string>(), new Dictionary<string, string>(), BootstrapTimeout, cancellationToken);
         if (bootstrap.TimedOut)

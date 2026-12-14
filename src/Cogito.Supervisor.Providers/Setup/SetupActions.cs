@@ -118,7 +118,7 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
 
         // the bundle first: a version this machine cannot have leaves whatever the harness has as it was
         var bundle = await this.FetchAsync(work, version, cancellationToken);
-        await work.ReportAsync(WorkPhases.Provisioning, $"Installing {version}.", cancellationToken: cancellationToken);
+        await work.ReportAsync(WorkPhases.Provisioning, $"Installing {version}; waiting up to {ChangeTimeout.TotalMinutes:0} minutes for Setup.", cancellationToken: cancellationToken);
 
         if (status.Connected && status.Installed is not null)
         {
@@ -234,7 +234,7 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
         if (status.Installed != version)
         {
             var bundle = await this.FetchAsync(work, version, cancellationToken);
-            await work.ReportAsync(WorkPhases.Provisioning, $"Upgrading to {version}.", cancellationToken: cancellationToken);
+            await work.ReportAsync(WorkPhases.Provisioning, $"Upgrading to {version}; waiting up to {ChangeTimeout.TotalMinutes:0} minutes for Setup.", cancellationToken: cancellationToken);
             await this.InstallAsync(harness, bundle, "upgrade", ["--bundle", bundle.Path], null, cancellationToken);
         }
 

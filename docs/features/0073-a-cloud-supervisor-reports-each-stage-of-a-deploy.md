@@ -2,7 +2,7 @@
 
 | Field  | Value    |
 |--------|----------|
-| Status | Ready    |
+| Status | Complete |
 | Issue  | #73      |
 | ADRs   | ADR-0087 |
 
@@ -88,8 +88,8 @@ compatibility surface (ADR-0087). No stored data, command line, exit code or pro
   *{name} is there already; waiting up to 10 minutes for its agent, then checking its bootstrap.* On `start` and
   `reboot`, into *Starting …* and *Rebooting …*.
 - **R2. The bootstrap wait.** On `provision`, once the agent or login is there, a report: *{name}'s agent is online;
-  waiting up to 15 minutes for its bootstrap.* (`gcp`: *{name} can be logged in to; waiting up to 15 minutes for its
-  bootstrap.*). Its end is the report already made: *… is made and bootstrapped: …*.
+  waiting up to 15 minutes for its bootstrap.* (`azure`: *{name}'s agent is ready; …*, as Azure says of its VM agent;
+  `gcp`: *{name} can be logged in to; waiting up to 15 minutes for its bootstrap.*). Its end is the report already made: *… is made and bootstrapped: …*.
 - **R3. `aws`'s image.** When the image is the group's copy and it is not yet available (made now, or being made by
   another deploy), a report before waiting: *Waiting up to 20 minutes for group {group}'s image {image name} in
   {region}, copied from Debian 13's {source}, with NitroTPM.* An image available at once, or Debian's own, reports
@@ -133,7 +133,7 @@ Feature: A cloud supervisor reports each stage of a deploy
   Scenario: An azure provision and a gcp provision report the same waits (R1, R2)
     Given an azure supervisor, and a gcp supervisor, each given a provision for a machine with no server
     When each makes its server and the server's agent or login and bootstrap succeed
-    Then azure's messages say "waiting up to 10 minutes for its agent" then "agent is online; waiting up to 15 minutes for its bootstrap"
+    Then azure's messages say "waiting up to 10 minutes for its agent" then "agent is ready; waiting up to 15 minutes for its bootstrap"
     And gcp's say "waiting up to 10 minutes for its login" then "can be logged in to; waiting up to 15 minutes for its bootstrap"
 
   Scenario: The agent never comes online (R1, sad)

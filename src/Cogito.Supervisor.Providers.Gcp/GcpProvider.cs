@@ -164,11 +164,11 @@ internal sealed class GcpProvider(
                 }
                 else
                 {
-                    await work.ReportAsync(MachinePhases.Provisioning, $"{vm.Name} is there already, in {vm.Zone}; checking its bootstrap.", ct);
+                    await work.ReportAsync(MachinePhases.Provisioning, $"{vm.Name} is there already, in {vm.Zone}; waiting up to {LoginTimeout.TotalMinutes:0} minutes for its login, then checking its bootstrap.", ct);
                     vm = await this.RunningAsync(vm, ct);
                 }
 
-                await this.ReadyAsync(vm, made, ct);
+                await this.ReadyAsync(work, vm, made, ct);
                 await work.ReportAsync(MachinePhases.Provisioning, $"{vm.Name} is made and bootstrapped: {vm.Type} in {vm.Zone}, {(vm.Tpm ? "with a vTPM" : "with no TPM")}.", ct);
             },
             cancellationToken);
@@ -182,7 +182,7 @@ internal sealed class GcpProvider(
             async (region, ct) =>
             {
                 var vm = await this.FindAsync(region, work.Machine.Id, ct) ?? throw NoServer(work.Machine.Id);
-                await work.ReportAsync(MachinePhases.Starting, vm.State is VmState.Running ? $"{vm.Name} is running already." : $"Starting {vm.Name} in {vm.Zone}.", ct);
+                await work.ReportAsync(MachinePhases.Starting, vm.State is VmState.Running ? $"{vm.Name} is running already; waiting up to {LoginTimeout.TotalMinutes:0} minutes for its login." : $"Starting {vm.Name} in {vm.Zone}; waiting up to {LoginTimeout.TotalMinutes:0} minutes for its login.", ct);
                 vm = await this.RunningAsync(vm, ct);
                 if (await this.LoginAsync(vm, null, ct) is null)
                 {
@@ -244,7 +244,7 @@ internal sealed class GcpProvider(
             work,
             async (vm, ct) =>
             {
-                await work.ReportAsync(MachinePhases.Rebooting, $"Rebooting {vm.Name} in {vm.Zone}.", ct);
+                await work.ReportAsync(MachinePhases.Rebooting, $"Rebooting {vm.Name} in {vm.Zone}; waiting up to {LoginTimeout.TotalMinutes:0} minutes for its login.", ct);
                 var before = await this.BootAsync(vm, ct);
                 try
                 {
@@ -501,7 +501,7 @@ internal sealed class GcpProvider(
             logger.LogInformation("Made the router and NAT cogito-{Region} for {Region}'s VMs.", region, region);
         }
 
-        var vm = await zones.CreateAsync(new VmRequest(machine, region, type.Type.Type, architecture, userData), type, cancellationToken);
+        var vm = await zones.CreateAsync(work, new VmRequest(machine, region, type.Type.Type, architecture, userData), type, cancellationToken);
         logger.LogInformation(
             "Made {Vm} for machine {Machine}: {Type} in {Zone}, {Tpm}.", name, machine, vm.Type, vm.Zone, vm.Tpm ? "with a vTPM" : "with no TPM");
         if (!vm.Tpm)
@@ -511,7 +511,7 @@ internal sealed class GcpProvider(
                 name, vm.Type, machine);
         }
 
-        await work.ReportAsync(MachinePhases.Provisioning, $"{name} is made in {vm.Zone}; waiting for its login and bootstrap.", cancellationToken);
+        await work.ReportAsync(MachinePhases.Provisioning, $"{name} is made in {vm.Zone}; waiting up to {LoginTimeout.TotalMinutes:0} minutes for its login.", cancellationToken);
         return vm;
     }
 
@@ -539,7 +539,7 @@ internal sealed class GcpProvider(
     // there already may hold harnesses, so it is kept, and the work fails. A host key other than the one published fails
     // at once. Before either fails, what the VM wrote is read and logged in full, and its last lines end the failure
     // (#44): its serial port's output when it can't be logged in to, else cloud-init's status and the end of its log.
-    private async Task ReadyAsync(MachineVm vm, bool made, CancellationToken cancellationToken)
+    private async Task ReadyAsync(IMachineWorkReporter work, MachineVm vm, bool made, CancellationToken cancellationToken)
     {
         if (await this.LoginAsync(vm, null, cancellationToken) is null)
         {
@@ -556,6 +556,10 @@ internal sealed class GcpProvider(
             await this.DeleteAsync(vm, cancellationToken);
             throw unreachable;
         }
+
+        var reached = $"{vm.Name} can be logged in to; waiting up to {BootstrapTimeout.TotalMinutes:0} minutes for its bootstrap.";
+        logger.LogInformation("{Vm}: {Message}", vm.Name, reached);
+        await work.ReportAsync(MachinePhases.Provisioning, reached, cancellationToken);
 
         var bootstrap = await ssh.RunAsync(vm, "the bootstrap's wait", ReadyScript, null, BootstrapTimeout, cancellationToken);
         if (bootstrap.TimedOut)

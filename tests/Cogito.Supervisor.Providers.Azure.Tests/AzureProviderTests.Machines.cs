@@ -18,7 +18,7 @@ public sealed partial class AzureProviderTests
 
         await Assert.That(this.cloud.Vms[Vm].Power).IsEqualTo(VmPower.Running);
         await Assert.That(this.cloud.Calls.IndexOf(nameof(IAzureCloud.StartAsync))).IsLessThan(this.cloud.Calls.LastIndexOf(nameof(IAzureCloud.AgentReadyAsync)));
-        await Assert.That(work.Reports).IsEquivalentTo([(MachinePhases.Starting, (string?)$"Starting {Vm}.")]);
+        await Assert.That(work.Reports).IsEquivalentTo([(MachinePhases.Starting, (string?)$"Starting {Vm}; waiting up to 10 minutes for its agent.")]);
         await Assert.That(this.cloud.Runs).IsEmpty();
         await Assert.That(this.logger.Lines).Contains($"Information: Started {Vm} for machine {Assignments.Machine}: Standard_B2s in westeurope.");
     }
@@ -167,7 +167,7 @@ public sealed partial class AzureProviderTests
 
         await this.Provider().RebootAsync(work, CancellationToken.None);
 
-        await Assert.That(work.Reports).IsEquivalentTo([(MachinePhases.Rebooting, (string?)$"Restarting {Vm} through Azure.")]);
+        await Assert.That(work.Reports).IsEquivalentTo([(MachinePhases.Rebooting, (string?)$"Restarting {Vm} through Azure; waiting up to 10 minutes for its agent.")]);
         await Assert.That(this.cloud.Restarted).IsEquivalentTo([Vm]);
         await Assert.That(this.cloud.Runs).IsEmpty();
         await Assert.That(this.cloud.Calls.LastIndexOf(nameof(IAzureCloud.AgentReadyAsync))).IsGreaterThan(this.cloud.Calls.IndexOf(nameof(IAzureCloud.RestartAsync)));

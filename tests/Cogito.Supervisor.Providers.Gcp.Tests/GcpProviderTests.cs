@@ -113,7 +113,15 @@ public sealed class GcpProviderTests
         await Assert.That(this.cloud.Secrets).IsEmpty();
         await Assert.That(this.ssh.Sessions.Select(session => session.Command)).Contains(GcpProvider.ReadyScript);
         await Assert.That(work.Reports.All(report => report.Phase == MachinePhases.Provisioning)).IsTrue();
-        await Assert.That(work.Reports[^1].Message).IsEqualTo($"{Name} is made and bootstrapped: e2-standard-2 in europe-west6-a, with a vTPM.");
+        // feature 0073 R1, R2: each wait reported as it begins, with its limit
+        await Assert.That(work.Reports.Select(report => report.Message).ToList()).IsEquivalentTo(
+            [
+                (string?)$"Making {Name}, e2-standard-2 in europe-west6.",
+                $"{Name} is made in europe-west6-a; waiting up to 10 minutes for its login.",
+                $"{Name} can be logged in to; waiting up to 15 minutes for its bootstrap.",
+                $"{Name} is made and bootstrapped: e2-standard-2 in europe-west6-a, with a vTPM.",
+            ],
+            CollectionOrdering.Matching);
         await Assert.That(this.ssh.Sessions.All(session => session.User == FakeGcpCloud.User)).IsTrue();
     }
 
@@ -133,8 +141,14 @@ public sealed class GcpProviderTests
     public async Task AProvisionWhoseFirstZoneHasNoCapacityIsMadeInTheRegionsNextZone()
     {
         this.cloud.OutOfCapacity.Add("europe-west6-a");
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision));
 
-        await this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None));
+        await this.Pumped(this.Provider().ProvisionAsync(work, CancellationToken.None));
+
+        // feature 0073 R4: the zone tried next, reported before the VM is made there
+        var messages = work.Reports.Select(report => report.Message).ToList();
+        await Assert.That(messages[1]).IsEqualTo("europe-west6-a has no capacity for e2-standard-2; trying europe-west6-b.");
+        await Assert.That(messages[2]).IsEqualTo($"{Name} is made in europe-west6-b; waiting up to 10 minutes for its login.");
 
         await Assert.That(this.cloud.Created.Single().Zone).IsEqualTo("europe-west6-b");
         await Assert.That(this.cloud.Vms[Name].Zone).IsEqualTo("europe-west6-b");
@@ -147,9 +161,17 @@ public sealed class GcpProviderTests
     public async Task ARegionOutOfCapacityIsNeverLeft()
     {
         this.cloud.OutOfCapacity.UnionWith(["europe-west6-a", "europe-west6-b", "europe-west6-c"]);
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision));
 
-        var failed = await Assert.ThrowsAsync<WorkFailedException>(
-            () => this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Pumped(this.Provider().ProvisionAsync(work, CancellationToken.None)));
+
+        // feature 0073 R4: each zone but the last reports trying the next
+        await Assert.That(work.Reports.Select(report => report.Message).Skip(1).ToList()).IsEquivalentTo(
+            [
+                (string?)"europe-west6-a has no capacity for e2-standard-2; trying europe-west6-b.",
+                "europe-west6-b has no capacity for e2-standard-2; trying europe-west6-c.",
+            ],
+            CollectionOrdering.Matching);
 
         await Assert.That(failed!.Message).Contains("europe-west6-a: The zone");
         await Assert.That(failed.Message).Contains("europe-west6-b: The zone");
@@ -217,7 +239,7 @@ public sealed class GcpProviderTests
         await Assert.That(this.cloud.Events).IsEmpty();
         await Assert.That(this.cloud.CreationsTried).IsEmpty();
         await Assert.That(this.ssh.Sessions.Select(session => session.Command)).Contains(GcpProvider.ReadyScript);
-        await Assert.That(work.Reports[0].Message).IsEqualTo($"{Name} is there already, in europe-west6-a; checking its bootstrap.");
+        await Assert.That(work.Reports[0].Message).IsEqualTo($"{Name} is there already, in europe-west6-a; waiting up to 10 minutes for its login, then checking its bootstrap.");
     }
 
     [Test]
@@ -673,7 +695,7 @@ public sealed class GcpProviderTests
         await this.Pumped(this.Provider().StartAsync(work, CancellationToken.None));
 
         await Assert.That(this.cloud.Events).IsEquivalentTo([$"start {Name}"]);
-        await Assert.That(work.Reports.Single()).IsEqualTo((MachinePhases.Starting, $"Starting {Name} in europe-west6-a."));
+        await Assert.That(work.Reports.Single()).IsEqualTo((MachinePhases.Starting, $"Starting {Name} in europe-west6-a; waiting up to 10 minutes for its login."));
         await Assert.That(this.ssh.Sessions.Select(session => session.Command)).IsEquivalentTo([GcpProvider.BootScript]);
     }
 

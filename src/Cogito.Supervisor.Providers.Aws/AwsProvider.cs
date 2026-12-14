@@ -161,11 +161,11 @@ internal sealed class AwsProvider(
                 }
                 else
                 {
-                    await work.ReportAsync(MachinePhases.Provisioning, $"{NameOf(instance)} ({instance.Id}) is there already; checking its bootstrap.", ct);
+                    await work.ReportAsync(MachinePhases.Provisioning, $"{NameOf(instance)} ({instance.Id}) is there already; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent, then checking its bootstrap.", ct);
                     instance = await this.RunningAsync(instance, ct);
                 }
 
-                await this.ReadyAsync(instance, made, ct);
+                await this.ReadyAsync(work, instance, made, ct);
                 await work.ReportAsync(
                     MachinePhases.Provisioning, $"{NameOf(instance)} ({instance.Id}) is made and bootstrapped: {instance.Type} in {instance.Region}.", ct);
             },
@@ -179,7 +179,7 @@ internal sealed class AwsProvider(
             async ct =>
             {
                 var instance = await this.LocateAsync(work.Machine.Id, work.Environment?.Region, ct) ?? throw NoServer(work.Machine.Id);
-                await work.ReportAsync(MachinePhases.Starting, $"Starting {NameOf(instance)} ({instance.Id}).", ct);
+                await work.ReportAsync(MachinePhases.Starting, $"Starting {NameOf(instance)} ({instance.Id}); waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent.", ct);
                 instance = await this.RunningAsync(instance, ct);
                 if (!await this.AgentAsync(instance, null, ct))
                 {
@@ -244,7 +244,7 @@ internal sealed class AwsProvider(
             work,
             async (instance, ct) =>
             {
-                await work.ReportAsync(MachinePhases.Rebooting, $"Rebooting {NameOf(instance)} ({instance.Id}) through EC2.", ct);
+                await work.ReportAsync(MachinePhases.Rebooting, $"Rebooting {NameOf(instance)} ({instance.Id}) through EC2; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent.", ct);
                 var since = this.time.GetUtcNow();
                 await cloud.RebootAsync(instance, ct);
                 logger.LogInformation(
@@ -511,7 +511,7 @@ internal sealed class AwsProvider(
                 options.Group, region, options.Group, region, network.SubnetId, network.SecurityGroupId);
         }
 
-        var image = await images.ForAsync(region, architecture, type, cancellationToken);
+        var image = await images.ForAsync(region, architecture, type, cancellationToken, work);
         var instance = await cloud.RunAsync(new InstanceRequest(machine, region, type.Type.Type, architecture, image.ImageId, userData, network), cancellationToken);
         var tpm = image.Tpm ? "with NitroTPM" : "with no TPM";
         logger.LogInformation(
@@ -524,7 +524,7 @@ internal sealed class AwsProvider(
                 name, instance.Id, type.Type.Type, machine);
         }
 
-        await work.ReportAsync(MachinePhases.Provisioning, $"{name} ({instance.Id}) is made, {tpm}; waiting for its agent and bootstrap.", cancellationToken);
+        await work.ReportAsync(MachinePhases.Provisioning, $"{name} ({instance.Id}) is made, {tpm}; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent.", cancellationToken);
         return instance;
     }
 
@@ -552,7 +552,7 @@ internal sealed class AwsProvider(
     // attempt runs it again; one found was there already and may hold the machine's harnesses, so it is left too. Before
     // either fails, what the machine wrote is read and logged in full, and its last lines end the failure (#44): its
     // console's output when its agent is not online, else cloud-init's status and the end of its log.
-    private async Task ReadyAsync(MachineInstance instance, bool made, CancellationToken cancellationToken)
+    private async Task ReadyAsync(IMachineWorkReporter work, MachineInstance instance, bool made, CancellationToken cancellationToken)
     {
         var name = NameOf(instance);
         if (!await this.AgentAsync(instance, null, cancellationToken))
@@ -571,6 +571,10 @@ internal sealed class AwsProvider(
             await this.TerminateAsync(instance, cancellationToken);
             throw offline;
         }
+
+        var online = $"{name}'s agent is online; waiting up to {BootstrapTimeout.TotalMinutes:0} minutes for its bootstrap.";
+        logger.LogInformation("{Instance} ({InstanceId}) for machine {Machine}: {Message}", name, instance.Id, instance.Machine, online);
+        await work.ReportAsync(MachinePhases.Provisioning, online, cancellationToken);
 
         var bootstrap = await cloud.SendAsync(instance, ReadyScript, BootstrapTimeout, cancellationToken);
         if (bootstrap.TimedOut)
