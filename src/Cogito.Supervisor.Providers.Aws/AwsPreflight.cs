@@ -54,6 +54,7 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
         new("ec2:StopInstances", Instance),
         new("ec2:RebootInstances", Instance),
         new("ec2:TerminateInstances", Instance),
+        new("ec2:GetConsoleOutput", Instance),
         new("ec2:CreateVpc", Vpc),
         new("ec2:CreateSubnet", Subnet),
         new("ec2:CreateInternetGateway", Gateway),

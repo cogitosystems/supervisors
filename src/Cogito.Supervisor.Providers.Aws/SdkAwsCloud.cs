@@ -288,6 +288,24 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
         AskAsync($"reboot {AwsProvider.NameOf(instance)} ({instance.Id})", async () =>
             await this.Ec2(instance.Region).RebootInstancesAsync(new RebootInstancesRequest { InstanceIds = [instance.Id] }, ct));
 
+    // The latest output, which only a Nitro instance offers: on any other, what EC2 kept at its last boot.
+    public Task<string> ConsoleOutputAsync(MachineInstance instance, CancellationToken ct) =>
+        AskAsync($"read {AwsProvider.NameOf(instance)}'s console output ({instance.Id})", async () =>
+        {
+            var ec2 = this.Ec2(instance.Region);
+            GetConsoleOutputResponse response;
+            try
+            {
+                response = await ec2.GetConsoleOutputAsync(new GetConsoleOutputRequest { InstanceId = instance.Id, Latest = true }, ct);
+            }
+            catch (AmazonEC2Exception exception) when (exception.ErrorCode == "UnsupportedOperation")
+            {
+                response = await ec2.GetConsoleOutputAsync(new GetConsoleOutputRequest { InstanceId = instance.Id }, ct);
+            }
+
+            return string.IsNullOrEmpty(response.Output) ? string.Empty : Encoding.UTF8.GetString(Convert.FromBase64String(response.Output));
+        });
+
     public Task TerminateAsync(MachineInstance instance, CancellationToken ct) =>
         AskAsync($"terminate {AwsProvider.NameOf(instance)} ({instance.Id})", async () =>
         {

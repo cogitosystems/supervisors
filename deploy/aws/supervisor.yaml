@@ -233,6 +233,8 @@ Resources:
               - ec2:StopInstances
               - ec2:RebootInstances
               - ec2:TerminateInstances
+              # #44: read when an instance's agent is not online, before it is terminated
+              - ec2:GetConsoleOutput
             Resource: !Sub "arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:instance/*"
             Condition:
               StringEquals: { "ec2:ResourceTag/cogito-group": !Ref Group }

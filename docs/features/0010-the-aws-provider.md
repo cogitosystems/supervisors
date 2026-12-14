@@ -1184,7 +1184,7 @@ As `azure`'s (feature 0009 Design), the instance in place of the VM:
 | `ec2:RunInstances` | subnet, security group | `ec2:ResourceTag/cogito-group` is the group |
 | `ec2:RunInstances` | image | — |
 | `ec2:CreateTags` | `*` | `ec2:CreateAction` is one of the creating actions below |
-| `ec2:StartInstances`, `StopInstances`, `RebootInstances`, `TerminateInstances` | instance | `ec2:ResourceTag/cogito-group` is the group |
+| `ec2:StartInstances`, `StopInstances`, `RebootInstances`, `TerminateInstances`, `GetConsoleOutput` | instance | `ec2:ResourceTag/cogito-group` is the group |
 | `ec2:CreateVpc`, `CreateSubnet`, `CreateInternetGateway`, `CreateRouteTable`, `CreateSecurityGroup` | their resources | `aws:RequestTag/cogito-group` is the group |
 | `ec2:AttachInternetGateway`, `CreateRoute`, `AssociateRouteTable`, `ModifySubnetAttribute` | their resources | `ec2:ResourceTag/cogito-group` is the group |
 | `ec2:CopyImage`, `RegisterImage` | image, snapshot | `aws:RequestTag/cogito-group` is the group (the source image: none) |
@@ -1531,6 +1531,14 @@ Where session 3 departs from *Design* and R22:
   mounts `/tmp` as tmpfs of half the memory (about 480 MB on a t3.micro), and the bundle is about 210 MB with 380 MB
   unpacked (`No space left on device`, reproduced in a container with that `/tmp`). The bootstrap's work folder is now
   under `/var/tmp`, on the disk, for every provider.
+- **What a failed machine wrote is read before it is terminated** (#44). Each failure above was found by reading
+  the machine by hand. Now, before R9 terminates an instance, or fails an action, because its agent is not online,
+  the provider reads its console output (`ec2:GetConsoleOutput`, the latest on a Nitro instance; the policy and
+  `aws-permissions` gain it); for a bootstrap that failed or ran out of time, it runs
+  `tail -n 200 /var/log/cloud-init-output.log` over SSM. Either is logged in full at Warning, with cloud-init's
+  status, and the failure ends with as many of its last lines as fit within 500 characters. A read that fails is
+  logged, and the failure is as before. Every provider's `SetupActions` logs all that Setup wrote when a target
+  fails, where the failure says its last line alone.
 
 - **Debian 13 has no `gpgv`, and `sqv` refuses AWS's key.** The first harness's cloud-init failed at once
   (`cloud-final.service` failed, from the console): Debian's package list for the AMI has `sqv` and no `gpgv`, as

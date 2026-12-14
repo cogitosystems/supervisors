@@ -43,6 +43,10 @@ internal interface IAwsCloud
     // Terminates it and waits for terminated (R9, R15); one already gone is not an error.
     Task TerminateAsync(MachineInstance instance, CancellationToken ct);
 
+    // Its console's output, the latest EC2 holds (#44): what the boot and cloud-init wrote, read when its agent is not
+    // online, as nothing can be run on it; empty: none yet.
+    Task<string> ConsoleOutputAsync(MachineInstance instance, CancellationToken ct);
+
     // Whether its SSM Agent is Online (R9), and, given since, has pinged SSM since then (R16, after a reboot).
     Task<bool> AgentOnlineAsync(MachineInstance instance, DateTimeOffset? since, CancellationToken ct);
 

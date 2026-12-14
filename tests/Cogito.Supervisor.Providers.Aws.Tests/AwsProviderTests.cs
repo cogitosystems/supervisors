@@ -328,6 +328,75 @@ public sealed class AwsProviderTests
         await Assert.That(this.cloud.Instances).IsNotEmpty();
     }
 
+    // #44: before a failed bootstrap's instance is terminated, the end of cloud-init's log is read; the log keeps all of
+    // it with cloud-init's status, and the failure ends with its last lines
+    [Test]
+    public async Task ABootstrapThatFailedReadsCloudInitsLogBeforeTerminating()
+    {
+        this.instances.Bootstrap = 1;
+        this.instances.CloudInitLog = "Fetching the bundle.\ntar: gateway/lib/libicu.so: Cannot write: No space left on device\nbootstrap: unpacking the bundle failed.\n";
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
+
+        await Assert.That(failed!.Message).EndsWith(
+            "so it was terminated: the next attempt makes it again. It ended: Fetching the bundle. | tar: gateway/lib/libicu.so: Cannot write: No space left on device | bootstrap: unpacking the bundle failed.");
+        await Assert.That(this.cloud.Calls.IndexOf(nameof(IAwsCloud.TerminateAsync))).IsGreaterThan(this.cloud.Calls.LastIndexOf(nameof(IAwsCloud.SendAsync)));
+        await Assert.That(this.cloud.Sent.Select(sent => sent.Commands)).Contains(AwsProvider.BootstrapLogScript);
+        await Assert.That(this.logger.Lines.Any(line =>
+            line.StartsWith("Warning: ", StringComparison.Ordinal)
+            && line.Contains("cloud-init status said:\nstatus: error\n", StringComparison.Ordinal)
+            && line.Contains("No space left on device\nbootstrap: unpacking the bundle failed.", StringComparison.Ordinal))).IsTrue();
+    }
+
+    // #44: an agent never online: the console's output is read before the instance is terminated
+    [Test]
+    public async Task AnAgentNeverOnlineReadsTheConsoleBeforeTerminating()
+    {
+        this.cloud.AgentOnline = false;
+        this.cloud.ConsoleOutput = "[  OK  ] Reached target cloud-init.target.\r\nE: gpgv: not found\r\n";
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
+
+        await Assert.That(failed!.Message).EndsWith("the next attempt makes it again. It ended: [  OK  ] Reached target cloud-init.target. | E: gpgv: not found");
+        await Assert.That(this.cloud.Calls.IndexOf(nameof(IAwsCloud.ConsoleOutputAsync))).IsLessThan(this.cloud.Calls.IndexOf(nameof(IAwsCloud.TerminateAsync)));
+        await Assert.That(this.logger.Lines.Any(line => line.Contains("Its console output:\n[  OK  ] Reached target cloud-init.target.", StringComparison.Ordinal))).IsTrue();
+    }
+
+    // #44: a console AWS won't give is logged, and the instance is terminated as before
+    [Test]
+    public async Task AConsoleThatCannotBeReadLeavesTheFailureAsItIs()
+    {
+        this.cloud.AgentOnline = false;
+        this.cloud.ConsoleFailure = new WorkFailedException("AWS refused to read the console output: UnauthorizedOperation: not allowed.");
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
+
+        await Assert.That(failed!.Message).EndsWith("so it was terminated: the next attempt makes it again.");
+        await Assert.That(this.cloud.Instances).IsEmpty();
+        await Assert.That(this.logger.Lines.Any(line => line.Contains("console output could not be read: AWS refused", StringComparison.Ordinal))).IsTrue();
+    }
+
+    // #44: a failure keeps within 500 characters: the last lines that fit, the last cut from its start if it alone doesn't
+    [Test]
+    public async Task AFailureEndsWithTheLastLinesThatFit()
+    {
+        var failure = new string('f', 400);
+
+        var fitted = AwsProvider.EndingWith(failure, string.Join('\n', Enumerable.Range(1, 50).Select(line => $"line {line:00}")));
+        var cut = AwsProvider.EndingWith(failure, "first\n" + new string('x', 200) + "END");
+
+        await Assert.That(fitted.Length).IsLessThanOrEqualTo(AwsProvider.MaxFailureMessage);
+        await Assert.That(fitted).EndsWith("line 49 | line 50");
+        await Assert.That(fitted).DoesNotContain("line 01");
+        await Assert.That(cut.Length).IsEqualTo(AwsProvider.MaxFailureMessage);
+        await Assert.That(cut).EndsWith("xxEND");
+        await Assert.That(cut).Contains(" It ended: …x");
+        await Assert.That(AwsProvider.EndingWith(failure, " \n ")).IsEqualTo(failure);
+    }
+
     // Scenario: AWS has no capacity for the type
     [Test]
     public async Task AwsWithNoCapacityFailsTheProvisionWithItsMessageLeavingOnlyTheNetworkAndImage()

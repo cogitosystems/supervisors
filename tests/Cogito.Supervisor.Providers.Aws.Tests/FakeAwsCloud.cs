@@ -53,6 +53,11 @@ internal sealed class FakeAwsCloud : IAwsCloud
 
     public bool? AgentOnlineAfterReboot { get; set; }
 
+    // What an instance's console holds; and what reading it throws, as AWS refusing it.
+    public string ConsoleOutput { get; set; } = string.Empty;
+
+    public Exception? ConsoleFailure { get; set; }
+
     // A call that never answers, by name, to test a check's limit.
     public string? Hang { get; set; }
 
@@ -151,6 +156,9 @@ internal sealed class FakeAwsCloud : IAwsCloud
             this.Terminated.Add(instance.Id);
             return this.Instances.TryRemove(instance.Id, out _);
         });
+
+    public Task<string> ConsoleOutputAsync(MachineInstance instance, CancellationToken ct) =>
+        this.Call(nameof(this.ConsoleOutputAsync), ct, () => this.ConsoleFailure is { } failure ? throw failure : this.ConsoleOutput);
 
     public Task<bool> AgentOnlineAsync(MachineInstance instance, DateTimeOffset? since, CancellationToken ct) =>
         this.Call(nameof(this.AgentOnlineAsync), ct, () =>

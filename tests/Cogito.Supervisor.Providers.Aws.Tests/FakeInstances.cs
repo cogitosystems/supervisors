@@ -29,6 +29,9 @@ internal sealed partial class FakeInstances
     // cloud-init's exit code: 0 done, 1 an error.
     public int Bootstrap { get; set; }
 
+    // The end of /var/log/cloud-init-output.log.
+    public string CloudInitLog { get; set; } = string.Empty;
+
     public bool LauncherPlaced { get; set; } = true;
 
     public IReadOnlyList<string> Versions { get; set; } = ["1.2.0", "1.3.0"];
@@ -61,6 +64,11 @@ internal sealed partial class FakeInstances
         if (sent.Commands == AwsProvider.ReadyScript)
         {
             return new RunResult(this.Bootstrap, this.Bootstrap == 0 ? "status: done" : "status: error", false);
+        }
+
+        if (sent.Commands == AwsProvider.BootstrapLogScript)
+        {
+            return new RunResult(0, this.CloudInitLog, false);
         }
 
         if (sent.Commands.EndsWith(VmBundles.Script, StringComparison.Ordinal))

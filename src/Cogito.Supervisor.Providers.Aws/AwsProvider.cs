@@ -51,6 +51,13 @@ internal sealed class AwsProvider(
     // 1 an error, 2 done with warnings).
     public const string ReadyScript = "cloud-init status --wait --long";
 
+    // #44: run when the bootstrap failed or ran out of time, before anything else is done to the instance: the end of
+    // cloud-init's log, where the step that failed wrote.
+    public const string BootstrapLogScript = "tail -n 200 /var/log/cloud-init-output.log";
+
+    // #44: the longest failure message that ends with what the machine wrote; the log keeps all of it.
+    public const int MaxFailureMessage = 500;
+
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
     // Feature 0061 R8: a lock per machine, taken by its harnesses' actions, its machine work and its reads alike, so that
@@ -183,7 +190,7 @@ internal sealed class AwsProvider(
                 instance = await this.RunningAsync(instance, ct);
                 if (!await this.AgentAsync(instance, null, ct))
                 {
-                    throw new WorkFailedException($"{NameOf(instance)}'s SSM Agent was not online within {AgentTimeout.TotalMinutes:0} minutes.");
+                    throw await this.AgentOfflineAsync(instance, $"{NameOf(instance)}'s SSM Agent was not online within {AgentTimeout.TotalMinutes:0} minutes.", ct);
                 }
             },
             cancellationToken);
@@ -425,7 +432,7 @@ internal sealed class AwsProvider(
 
         if (!await this.AgentAsync(instance, null, cancellationToken))
         {
-            throw new WorkFailedException($"{NameOf(instance)}'s SSM Agent was not online within {AgentTimeout.TotalMinutes:0} minutes.");
+            throw await this.AgentOfflineAsync(instance, $"{NameOf(instance)}'s SSM Agent was not online within {AgentTimeout.TotalMinutes:0} minutes.", cancellationToken);
         }
 
         return instance;
@@ -549,7 +556,9 @@ internal sealed class AwsProvider(
 
     // R9: the instance's agent online, then cloud-init done. An agent never online on an instance just made terminates it;
     // on one found, the work fails and leaves it. A bootstrap that failed terminates an instance just made, so the next
-    // attempt runs it again; one found was there already and may hold the machine's harnesses, so it is left too.
+    // attempt runs it again; one found was there already and may hold the machine's harnesses, so it is left too. Before
+    // either fails, what the machine wrote is read and logged in full, and its last lines end the failure (#44): its
+    // console's output when its agent is not online, else cloud-init's status and the end of its log.
     private async Task ReadyAsync(MachineInstance instance, bool made, CancellationToken cancellationToken)
     {
         var name = NameOf(instance);
@@ -557,20 +566,24 @@ internal sealed class AwsProvider(
         {
             if (!made)
             {
-                throw new WorkFailedException($"{name}'s SSM Agent was not online within {AgentTimeout.TotalMinutes:0} minutes.");
+                throw await this.AgentOfflineAsync(instance, $"{name}'s SSM Agent was not online within {AgentTimeout.TotalMinutes:0} minutes.", cancellationToken);
             }
 
+            var offline = await this.AgentOfflineAsync(
+                instance,
+                $"{name}'s SSM Agent was not online within {AgentTimeout.TotalMinutes:0} minutes of its making, so it was terminated: the next attempt makes it again.",
+                cancellationToken);
             logger.LogWarning(
                 "{Instance} ({InstanceId})'s SSM Agent was not online within {Minutes} minutes of its making: terminating it.", name, instance.Id, AgentTimeout.TotalMinutes);
             await this.TerminateAsync(instance, cancellationToken);
-            throw new WorkFailedException(
-                $"{name}'s SSM Agent was not online within {AgentTimeout.TotalMinutes:0} minutes of its making, so it was terminated: the next attempt makes it again.");
+            throw offline;
         }
 
         var bootstrap = await cloud.SendAsync(instance, ReadyScript, BootstrapTimeout, cancellationToken);
         if (bootstrap.TimedOut)
         {
-            throw new WorkFailedException($"{name}'s bootstrap did not finish within {BootstrapTimeout.TotalMinutes:0} minutes.");
+            var log = await this.BootstrapLogAsync(instance, bootstrap, cancellationToken);
+            throw new WorkFailedException(EndingWith($"{name}'s bootstrap did not finish within {BootstrapTimeout.TotalMinutes:0} minutes.", log));
         }
 
         if (bootstrap.ExitCode is 0 or 2)
@@ -579,6 +592,7 @@ internal sealed class AwsProvider(
         }
 
         var said = bootstrap.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "it said nothing";
+        var written = await this.BootstrapLogAsync(instance, bootstrap, cancellationToken);
         if (!made)
         {
             logger.LogWarning(
@@ -587,14 +601,95 @@ internal sealed class AwsProvider(
                 instance.Id,
                 said,
                 instance.Machine);
-            throw new WorkFailedException(
-                $"{name}'s bootstrap failed ({said}); it was there already, and is kept: the platform deprovisions the machine and provisions it again.");
+            throw new WorkFailedException(EndingWith(
+                $"{name}'s bootstrap failed ({said}); it was there already, and is kept: the platform deprovisions the machine and provisions it again.", written));
         }
 
         logger.LogWarning("{Instance} ({InstanceId})'s bootstrap failed ({Said}): terminating it.", name, instance.Id, said);
         await this.TerminateAsync(instance, cancellationToken);
-        throw new WorkFailedException($"{name}'s bootstrap failed ({said}), so it was terminated: the next attempt makes it again.");
+        throw new WorkFailedException(EndingWith($"{name}'s bootstrap failed ({said}), so it was terminated: the next attempt makes it again.", written));
     }
+
+    // #44: an instance whose agent is not online, as the failure saying so, ended by the last lines of its console's
+    // output, all of which is logged; a console that can't be read is logged and leaves the failure as it is.
+    private async Task<WorkFailedException> AgentOfflineAsync(MachineInstance instance, string failure, CancellationToken cancellationToken)
+    {
+        string output;
+        try
+        {
+            output = await cloud.ConsoleOutputAsync(instance, cancellationToken);
+        }
+        catch (WorkFailedException failed)
+        {
+            logger.LogWarning("{Instance} ({InstanceId})'s console output could not be read: {Reason}", NameOf(instance), instance.Id, failed.Message);
+            return new WorkFailedException(failure);
+        }
+
+        logger.LogWarning(
+            "{Instance} ({InstanceId})'s SSM Agent is not online. Its console output:\n{Output}", NameOf(instance), instance.Id, Written(output));
+        return new WorkFailedException(EndingWith(failure, output));
+    }
+
+    // #44: a bootstrap that failed or ran out of time: cloud-init's status, said already, and the end of its log, read
+    // now, both logged; the end of the log is returned, empty when it couldn't be read.
+    private async Task<string> BootstrapLogAsync(MachineInstance instance, RunResult bootstrap, CancellationToken cancellationToken)
+    {
+        var log = string.Empty;
+        try
+        {
+            var read = await cloud.SendAsync(instance, BootstrapLogScript, SetupActions.ReadTimeout, cancellationToken);
+            log = read.TimedOut ? string.Empty : read.Output;
+        }
+        catch (WorkFailedException failed)
+        {
+            logger.LogWarning("{Instance} ({InstanceId})'s cloud-init log could not be read: {Reason}", NameOf(instance), instance.Id, failed.Message);
+        }
+
+        logger.LogWarning(
+            "{Instance} ({InstanceId})'s bootstrap did not succeed. cloud-init status said:\n{Status}\nThe end of /var/log/cloud-init-output.log:\n{Log}",
+            NameOf(instance),
+            instance.Id,
+            Written(bootstrap.Output),
+            Written(log));
+        return log;
+    }
+
+    // #44: a failure ended by as many of the last lines of what the machine wrote as fit within MaxFailureMessage, the
+    // last of them cut from its start when it alone does not fit; the failure as it is when nothing was written.
+    internal static string EndingWith(string failure, string written)
+    {
+        const string Ended = " It ended: ";
+        const string Between = " | ";
+        var lines = written.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var room = MaxFailureMessage - failure.Length - Ended.Length;
+        if (lines.Length == 0 || room <= 0)
+        {
+            return failure;
+        }
+
+        var kept = new List<string>();
+        var used = 0;
+        for (var at = lines.Length - 1; at >= 0; at--)
+        {
+            var needs = lines[at].Length + (kept.Count == 0 ? 0 : Between.Length);
+            if (used + needs > room)
+            {
+                break;
+            }
+
+            kept.Insert(0, lines[at]);
+            used += needs;
+        }
+
+        if (kept.Count == 0)
+        {
+            kept.Add("…" + lines[^1][^(room - 1)..]);
+        }
+
+        return failure + Ended + string.Join(Between, kept);
+    }
+
+    private static string Written(string output) => output.Trim() is { Length: > 0 } text ? text : "(nothing)";
 
     // R9, R16: whether the instance's agent is online (and has pinged since, when given) within its time, asked every
     // AgentPoll.
