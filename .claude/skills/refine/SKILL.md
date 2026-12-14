@@ -24,9 +24,8 @@ A decision is material when a sensible alternative exists.
 
 1. **Read the issue** (`gh issue view N --comments`), and the epic (#11) for its place in the order. If material
    context is missing, stop and say so.
-2. **Ground it.** Until #4 lands, the code is in `../cogito2` (`supervisor/`, `shared/src/Cogito2.Shared.*`,
-   `gateway/src/Cogito2.Gateway.Setup`). Read the cogito2 ADRs the issue cites. Start from
-   `docs/features/drafts/0011-epic-grounding.md`, and correct it if the code has moved on.
+2. **Ground it.** Read the code here (`src/`, `tests/`), and the cogito2 ADRs the issue cites (in `../cogito2`, when
+   checked out). Start from `docs/features/drafts/0011-epic-grounding.md`, and correct it if the code has moved on.
 3. **Choose the approach**: 2–3 options measured against `docs/product/Principles.md`. Always surface it.
 4. **Design, capturing ADRs** in `docs/architecture/`, numbered sequentially in this repository. Check in between ADRs.
 5. **Draft the spec** at `docs/features/drafts/NNNN-<slug>.md` (issue number) from the template. Concrete names.
@@ -48,6 +47,5 @@ Surface the split, promote one piece, open `provisional` issues for the rest, li
 - Commit, don't hedge: genuine unknowns become open questions with the DoR item Deferred.
 - Codebase truth beats the issue.
 - Nothing written here may be unpublishable, and no private code is copied in unless an ADR records the owner making
-  it public (ADR-0004). A private package dependency is allowed
-  only while the repository is private, and only with the issue that removes it named.
+  it public (ADR-0004). No private package or feed is added: the repository restores from nuget.org alone.
 - In a fork, its `.claude/rules/` override these where they differ (ADR-0026).

@@ -91,3 +91,8 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0077](0077-a-provision-carries-the-versions-bundles-which-bootstrap-the-server.md) | A `provision` carries the version's bundles, which bootstrap the server | Accepted | #61 |
 | [0078](0078-launcher-contract-2-6-a-stopped-gateway-stays-stopped-across-boots.md) | Launcher contract `2.6`: a stopped gateway stays stopped across boots | Accepted | #61 |
 | [0079](0079-protocol-1-12-breaks-version-1-outright-and-cloud-harnesses-are-deployed-again.md) | Protocol `1.12` breaks version 1 outright, and cloud harnesses are deployed again | Accepted | #61 |
+| [0080](0080-the-repository-is-made-public-with-its-history-after-an-audit.md) | The repository is made public with its whole history, after an audit, and forking is enabled | Accepted | #13 |
+| [0081](0081-contributions-come-in-under-mit-with-no-cla-or-sign-off.md) | Contributions come in under MIT, with no CLA or sign-off | Accepted | #13 |
+| [0082](0082-the-licence-is-stated-once-at-the-root-not-in-each-file.md) | The licence is stated once, in `LICENSE` at the root, not in each file | Accepted | #13 |
+| [0083](0083-main-changes-by-pull-request-with-ci-and-release-tags-never-move.md) | `main` changes by pull request with CI green, and release tags never move | Accepted | #13 |
+| [0084](0084-vulnerabilities-are-reported-privately-through-github.md) | Vulnerabilities are reported privately through GitHub; secret scanning, push protection and Dependabot are on | Accepted | #13 |

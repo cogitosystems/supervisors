@@ -11,8 +11,8 @@ how an `azure` supervisor is stood up in Azure, in [deploy/azure/](deploy/azure/
 platform say to each other, and what it expects of the Setup it drives, is the [protocol](protocol/README.md), version
 1.3.
 
-The code was imported from cogito2 (#4), and is being made ready to publish under MIT: the epic is
-[#11](https://github.com/cogitosystems/supervisors/issues/11), and [docs/](docs/README.md) holds its specs and decisions.
+The supervisors are open source under MIT (epic [#11](https://github.com/cogitosystems/supervisors/issues/11)), and
+[docs/](docs/README.md) holds their specs and decisions.
 
 ## Installing
 
@@ -168,3 +168,8 @@ container variant it finds, this repository's included, to `ghcr.io/<owner>/supe
 
 A fork's own instructions for Claude Code go in `.claude/rules/`, which this repository leaves empty; `CLAUDE.md` says
 they win where they differ (ADR-0026).
+
+## Licence
+
+MIT: see [LICENSE](LICENSE). Contributions are welcome under the same licence ([CONTRIBUTING.md](CONTRIBUTING.md)), and
+a vulnerability is reported privately ([SECURITY.md](SECURITY.md)).

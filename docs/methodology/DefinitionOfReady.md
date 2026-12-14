@@ -37,9 +37,7 @@ it in `drafts/`. Brevity is fine; hand-waving isn't.
 
 - **Nothing unpublishable.** The spec, its ADRs and its plan can be published as they are, and no private code is
   copied into this repository unless an ADR records the owner making it public (ADR-0004: the secret store).
-- **Private dependencies named.** While the repository is private, it may consume a private package or feed (as it
-  does `Cogito.Extensions.Secrets`). A spec that adds or keeps one names the issue that removes it, and that removal
-  gates going public.
+- **No private dependency.** The spec adds no private package or feed: the repository restores from nuget.org alone.
 
 ## Decisions
 
