@@ -54,8 +54,9 @@ internal interface IGcpCloud
     // answers its POSIX user name.
     Task<string> RegisterLoginKeyAsync(string publicKey, TimeSpan lifetime, CancellationToken ct);
 
-    // R17, gcp-oslogin: the service account's POSIX user name from its login profile, changing nothing.
-    Task<string> LoginUserAsync(CancellationToken ct);
+    // R17, gcp-oslogin: the service account's POSIX user name from its login profile, changing nothing; null: the profile
+    // holds none yet, as OS Login makes it at the first key registered (#67).
+    Task<string?> LoginUserAsync(CancellationToken ct);
 
     // R17, gcp-permissions: of the permissions, those the service account lacks on the project.
     Task<IReadOnlyList<string>> MissingPermissionsAsync(IReadOnlyList<string> permissions, CancellationToken ct);

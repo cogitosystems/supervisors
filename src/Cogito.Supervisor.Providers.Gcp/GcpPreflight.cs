@@ -139,8 +139,13 @@ internal sealed class GcpPreflight(IGcpCloud cloud, GcpOptions options, Catalogu
 
     private async Task<PreflightCheck> OsLoginAsync(CancellationToken cancellationToken)
     {
+        // OS Login makes a service account's POSIX user at the first key it registers, before its first login (#67)
         var user = await cloud.LoginUserAsync(cancellationToken);
-        return PreflightCheck.Passed(OsLogin, $"OS Login knows the service account, as the user {user}.");
+        return PreflightCheck.Passed(
+            OsLogin,
+            user is null
+                ? "OS Login reads the service account's profile; it makes its user when the supervisor first registers a login key."
+                : $"OS Login knows the service account, as the user {user}.");
     }
 
     // A check given its 10 seconds; what GCP refused, or its silence, is the check's failure.

@@ -37,6 +37,20 @@ public sealed class GcpPreflightTests
         await Assert.That(this.cloud.LoginKeys).IsEmpty();
     }
 
+    // #67: OS Login makes its POSIX user at the first key it registers, which the supervisor does only once it has work
+    [Test]
+    public async Task OsLoginPassesForAServiceAccountThatHasNeverLoggedIn()
+    {
+        this.cloud.LoginUser = null;
+
+        var checks = await this.Preflight(Catalogue).RunAsync(CancellationToken.None);
+
+        var osLogin = checks.Single(check => check.Name == GcpPreflight.OsLogin);
+        await Assert.That(osLogin.Status).IsEqualTo(PreflightStatus.Passed);
+        await Assert.That(osLogin.Message).Contains("when the supervisor first registers a login key");
+        await Assert.That(this.cloud.LoginKeys).IsEmpty();
+    }
+
     // Scenario: A missing permission fails preflight
     [Test]
     public async Task AMissingPermissionFailsPreflightNamingIt()
