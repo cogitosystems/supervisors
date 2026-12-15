@@ -104,10 +104,10 @@ Phase 1: the protocol, the host, `local`, `azure`
   - A server not running: each fails, `remove` included (`machine-3f8e… is stopped: the platform starts it first.`).
 - R6. **Machine work** (`IMachineProvider`), each under the machine's lock, each safe to repeat:
   - `provision`: a server there and tagged as the machine's is bootstrapped-checked and done; otherwise made at the
-    `provision`'s size in its environment, bootstrapped with its bundle (ADR-0077), its agent and cloud-init waited
-    for; a bootstrap that fails deletes it and fails, as today. A server found there whose bootstrap check fails is kept,
-    since it may hold harnesses: the work fails, saying the platform deprovisions the machine and provisions it again.
-    Reports `provisioning`.
+    `provision`'s size in its environment, bootstrapped with its bundle (ADR-0077), its agent and the bootstrap's
+    status file waited for (cloud-init's status until ADR-0089, 2026-12-15); a bootstrap that fails deletes it and
+    fails, as today. A server found there whose bootstrap check fails is kept, since it may hold harnesses: the work
+    fails, saying the platform deprovisions the machine and provisions it again. Reports `provisioning`.
   - `start`: the server started (done when running); its agent waited for. Reports `starting`.
   - `stop`: the server stopped (`azure`: deallocated; done when already). Reports `stopping`.
   - `deprovision`: the server deleted with its disk, interface and address, whatever it holds; done when there is none.

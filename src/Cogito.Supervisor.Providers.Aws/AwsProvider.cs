@@ -44,12 +44,8 @@ internal sealed class AwsProvider(
 
     public static readonly TimeSpan AgentPoll = TimeSpan.FromSeconds(10);
 
-    // R9: how long cloud-init is waited for.
+    // R9: how long the bootstrap is waited for.
     public static readonly TimeSpan BootstrapTimeout = TimeSpan.FromMinutes(15);
-
-    // R9: the one command run besides the launcher and the bundle's: it waits for cloud-init and says how it ended (0 done,
-    // 1 an error, 2 done with warnings).
-    public const string ReadyScript = "cloud-init status --wait --long";
 
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
@@ -547,11 +543,11 @@ internal sealed class AwsProvider(
         return instance with { State = InstanceState.Running };
     }
 
-    // R9: the instance's agent online, then cloud-init done. An agent never online on an instance just made terminates it;
+    // R9: the instance's agent online, then its bootstrap done. An agent never online on an instance just made terminates it;
     // on one found, the work fails and leaves it. A bootstrap that failed terminates an instance just made, so the next
     // attempt runs it again; one found was there already and may hold the machine's harnesses, so it is left too. Before
     // either fails, what the machine wrote is read and logged in full, and its last lines end the failure (#44): its
-    // console's output when its agent is not online, else cloud-init's status and the end of its log.
+    // console's output when its agent is not online, else the bootstrap's status and the end of its log.
     private async Task ReadyAsync(IMachineWorkReporter work, MachineInstance instance, bool made, CancellationToken cancellationToken)
     {
         var name = NameOf(instance);
@@ -576,14 +572,14 @@ internal sealed class AwsProvider(
         logger.LogInformation("{Instance} ({InstanceId}) for machine {Machine}: {Message}", name, instance.Id, instance.Machine, online);
         await work.ReportAsync(MachinePhases.Provisioning, online, cancellationToken);
 
-        var bootstrap = await cloud.SendAsync(instance, ReadyScript, BootstrapTimeout, cancellationToken);
+        var bootstrap = await cloud.SendAsync(instance, MachineBootstrap.ReadyScript, BootstrapTimeout, cancellationToken);
         if (bootstrap.TimedOut)
         {
             var log = await this.BootstrapLogAsync(instance, bootstrap, cancellationToken);
             throw new WorkFailedException(MachineOutput.EndingWith($"{name}'s bootstrap did not finish within {BootstrapTimeout.TotalMinutes:0} minutes.", log));
         }
 
-        if (bootstrap.ExitCode is 0 or 2)
+        if (bootstrap.ExitCode is 0)
         {
             return;
         }
@@ -627,23 +623,23 @@ internal sealed class AwsProvider(
         return new WorkFailedException(MachineOutput.EndingWith(failure, output));
     }
 
-    // #44: a bootstrap that failed or ran out of time: cloud-init's status, said already, and the end of its log, read
+    // #44: a bootstrap that failed or ran out of time: its status file, said already, and the end of its log, read
     // now, both logged; the end of the log is returned, empty when it couldn't be read.
     private async Task<string> BootstrapLogAsync(MachineInstance instance, RunResult bootstrap, CancellationToken cancellationToken)
     {
         var log = string.Empty;
         try
         {
-            var read = await cloud.SendAsync(instance, MachineOutput.BootstrapLogScript, SetupActions.ReadTimeout, cancellationToken);
+            var read = await cloud.SendAsync(instance, MachineBootstrap.LogScript, SetupActions.ReadTimeout, cancellationToken);
             log = read.TimedOut ? string.Empty : read.Output;
         }
         catch (WorkFailedException failed)
         {
-            logger.LogWarning("{Instance} ({InstanceId})'s cloud-init log could not be read: {Reason}", NameOf(instance), instance.Id, failed.Message);
+            logger.LogWarning("{Instance} ({InstanceId})'s bootstrap log could not be read: {Reason}", NameOf(instance), instance.Id, failed.Message);
         }
 
         logger.LogWarning(
-            "{Instance} ({InstanceId})'s bootstrap did not succeed. cloud-init status said:\n{Status}\nThe end of /var/log/cloud-init-output.log:\n{Log}",
+            "{Instance} ({InstanceId})'s bootstrap did not succeed. Its status said:\n{Status}\nThe end of /var/log/cogito/bootstrap.log:\n{Log}",
             NameOf(instance),
             instance.Id,
             MachineOutput.Written(bootstrap.Output),

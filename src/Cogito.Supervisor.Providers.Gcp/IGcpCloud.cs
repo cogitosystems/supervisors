@@ -50,8 +50,8 @@ internal interface IGcpCloud
     // its type before it; null: none published yet.
     Task<string?> HostKeyAsync(MachineVm vm, CancellationToken ct);
 
-    // The end of its first serial port's output (#44): what the boot and cloud-init wrote, read when it can't be logged in
-    // to, as nothing can be run on it; empty: none yet.
+    // The end of its first serial port's output (#44): what the boot and its startup script wrote, read when it can't be
+    // logged in to, as nothing can be run on it; empty: none yet.
     Task<string> SerialPortOutputAsync(MachineVm vm, CancellationToken ct);
 
     // R10: registers the public key (OpenSSH's one line) to the service account's login profile for its lifetime, and
@@ -107,9 +107,9 @@ internal enum VmState
     Other,
 }
 
-// A VM to make (R5): its machine (32 hexadecimal digits, ADR-0075), region, type, architecture (x64 or arm64) and user
-// data. It is given no service account (ADR-0056).
-internal sealed record VmRequest(string Machine, string Region, string Type, string Architecture, string UserData);
+// A VM to make (R5): its machine (32 hexadecimal digits, ADR-0075), region, type, architecture (x64 or arm64) and startup
+// script, the bootstrap (ADR-0089). It is given no service account (ADR-0056).
+internal sealed record VmRequest(string Machine, string Region, string Type, string Architecture, string Startup);
 
 // A creation a zone refused for its capacity (ZONE_RESOURCE_POOL_EXHAUSTED, ADR-0072), with GCP's message.
 internal sealed class ZoneCapacityException(string zone, string message) : Exception(message)

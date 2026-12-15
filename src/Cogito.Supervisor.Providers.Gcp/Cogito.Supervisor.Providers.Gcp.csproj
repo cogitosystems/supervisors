@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <Description>The provider gcp (feature 0051): a Compute Engine VM per harness in the group's project, private behind Cloud NAT, bootstrapped by cloud-init and driven by Setup over SSH as the supervisor's service account through OS Login (ADR-0068 to ADR-0072).</Description>
+    <Description>The provider gcp (feature 0051): a Compute Engine VM per harness in the group's project, private behind Cloud NAT, bootstrapped by its startup script and driven by Setup over SSH as the supervisor's service account through OS Login (ADR-0068 to ADR-0072, ADR-0089).</Description>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Cogito.Supervisor.Providers.Gcp</RootNamespace>

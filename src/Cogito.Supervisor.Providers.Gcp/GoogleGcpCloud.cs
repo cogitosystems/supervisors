@@ -31,8 +31,22 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
     // R5: the boot disk's size; the catalogue reports it.
     public const int DiskGib = 64;
 
-    // #44: how much of the end of a serial port's output is kept: the console's last lines, where cloud-init wrote.
+    // #44: how much of the end of a serial port's output is kept: the console's last lines, where the boot and the guest
+    // agent wrote, the startup script's output among them.
     private const int SerialPortTail = 64 * 1024;
+
+    // R2 (feature 0080, ADR-0089): a VM's metadata. OS Login, the guest attributes its host keys are published in, and the
+    // bootstrap as the startup script, which Google's guest agent runs as root at every boot (the script itself runs once
+    // to done). Debian's GCP images carry no cloud-init, so no user-data is set.
+    internal static Metadata MetadataOf(VmRequest request) => new()
+    {
+        Items =
+        {
+            new Items { Key = "enable-oslogin", Value = "TRUE" },
+            new Items { Key = "enable-guest-attributes", Value = "TRUE" },
+            new Items { Key = "startup-script", Value = request.Startup },
+        },
+    };
 
     // ADR-0072: what Compute Engine says when a zone has no capacity for a type now.
     private static readonly string[] CapacityCodes = ["ZONE_RESOURCE_POOL_EXHAUSTED", "ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS"];
@@ -299,15 +313,7 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
             },
             Tags = new Tags { Items = { MachineTag } },
             Labels = { [MachineTag] = request.Machine },
-            Metadata = new Metadata
-            {
-                Items =
-                {
-                    new Items { Key = "enable-oslogin", Value = "TRUE" },
-                    new Items { Key = "enable-guest-attributes", Value = "TRUE" },
-                    new Items { Key = "user-data", Value = request.UserData },
-                },
-            },
+            Metadata = MetadataOf(request),
         };
         if (tpm)
         {

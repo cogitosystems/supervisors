@@ -376,7 +376,7 @@ public sealed partial class AzureProviderTests
     {
         var bundle = new WorkBundle("linux-x64", "https://releases.example/it's/echo.tar.gz", Assignments.Sha256("1.2.0", "linux-x64"));
 
-        var script = CloudInit.Render(bundle);
+        var script = MachineBootstrap.Render(bundle);
 
         await Assert.That(script).StartsWith("#!/bin/sh\n");
         await Assert.That(script).Contains("url='https://releases.example/it'\\''s/echo.tar.gz'");
@@ -424,13 +424,13 @@ public sealed partial class AzureProviderTests
         }
     }
 
-    // What each run command ran: cloud-init's wait, the bundle script's action, or Setup's target.
+    // What each run command ran: the bootstrap's wait, the bundle script's action, or Setup's target.
     private List<string> Scripts()
     {
         lock (this.cloud.Runs)
         {
             return [.. this.cloud.Runs.Select(run =>
-                run.Script == AzureProvider.ReadyScript ? "cloud-init"
+                run.Script == MachineBootstrap.ReadyScript ? "bootstrap"
                 : run.Script == VmBundles.Script ? run.Parameters[VmBundles.ActionParameter]
                 : run.Parameters[RunCommandLauncher.ArgumentsParameter].Split(' ')[0])];
         }

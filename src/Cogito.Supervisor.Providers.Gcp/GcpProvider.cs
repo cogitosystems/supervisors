@@ -5,20 +5,21 @@ namespace Cogito.Supervisor.Providers.Gcp;
 
 // The provider gcp (feature 0051): a Compute Engine VM per machine the platform names (feature 0061, ADR-0075) in the
 // group's project (ADR-0069), with no external address, reaching out through its region's Cloud NAT (ADR-0070),
-// bootstrapped by cloud-init and driven by Setup over SSH as the supervisor's OS Login user (ADR-0068). The platform runs
-// each machine's lifecycle as machine work: provision makes the VM, machine-<id>, labelled cogito-machine=<id> and tagged
-// cogito-machine, at the machine's size with the provision's bundle (ADR-0077), in its environment's region alone, its
-// zones tried in turn (ADR-0072); start starts it; stop stops it; deprovision deletes it. Harness work acts on one
-// harness's gateway on its machine's VM alone, and never makes, starts, stops or deletes it: on a machine with no VM it
-// fails, but remove, which forgets the harness's key; on a VM that isn't running it fails. Every action finds the
-// machine's VM across its region's zones by its label, its zone never stored, and acts on it only when it is labelled as
-// the machine's and named for it; then Setup's status decides the rest (SetupActions), so each is safe to repeat. Work on
-// one machine, of either kind, and its reads, run one at a time under the machine's lock (MachineLocks); work on
-// different machines runs at once. Each VM is read with Setup's machine-status when it runs, and not read when it
-// doesn't. A harness whose owner chose its supervisor's custody has its key made in Secret Manager before its first
-// install, read by the supervisor at each install and sealed to the VM (R14, ADR-0056): the VM has no service account and
-// reads no secret, so two harnesses on it never read each other's key. The connection key goes on SSH's standard input.
-// VMs are Debian 13 with Shielded VM's vTPM where the image allows it.
+// bootstrapped by its startup script (ADR-0089) and driven by Setup over SSH as the supervisor's OS Login user
+// (ADR-0068). The platform runs each machine's lifecycle as machine work: provision makes the VM, machine-<id>,
+// labelled cogito-machine=<id> and tagged cogito-machine, at the machine's size with the provision's bundle (ADR-0077),
+// in its environment's region alone, its zones tried in turn (ADR-0072); start starts it; stop stops it; deprovision
+// deletes it. Harness work acts on one harness's gateway on its machine's VM alone, and never makes, starts, stops or
+// deletes it: on a machine with no VM it fails, but remove, which forgets the harness's key; on a VM that isn't running
+// it fails. Every action finds the machine's VM across its region's zones by its label, its zone never stored, and acts
+// on it only when it is labelled as the machine's and named for it; then Setup's status decides the rest
+// (SetupActions), so each is safe to repeat. Work on one machine, of either kind, and its reads, run one at a time
+// under the machine's lock (MachineLocks); work on different machines runs at once. Each VM is read with Setup's
+// machine-status when it runs, and not read when it doesn't. A harness whose owner chose its supervisor's custody has
+// its key made in Secret Manager before its first install, read by the supervisor at each install and sealed to the VM
+// (R14, ADR-0056): the VM has no service account and reads no secret, so two harnesses on it never read each other's
+// key. The connection key goes on SSH's standard input. VMs are Debian 13 with Shielded VM's vTPM where the image
+// allows it.
 internal sealed class GcpProvider(
     IGcpCloud cloud,
     ProviderContext context,
@@ -44,12 +45,8 @@ internal sealed class GcpProvider(
     // How long one login attempt may take while waiting.
     public static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
 
-    // R9: how long cloud-init is waited for.
+    // R9: how long the bootstrap is waited for.
     public static readonly TimeSpan BootstrapTimeout = TimeSpan.FromMinutes(15);
-
-    // R9: the one command run besides the launcher and the bundle's: it waits for cloud-init and says how it ended (0 done,
-    // 1 an error, 2 done with warnings).
-    public const string ReadyScript = "cloud-init status --wait --long";
 
     // R9, R16: what a login runs, which says which boot the VM is in, so that a reboot can be told to have happened.
     public const string BootScript = "cat /proc/sys/kernel/random/boot_id";
@@ -486,7 +483,7 @@ internal sealed class GcpProvider(
         }
 
         var architecture = type.Type.Specification.Architecture;
-        var userData = CloudInit.Render(VmBundles.Choose(version, work.Assignment.Bundles, RidOf(architecture)));
+        var startup = MachineBootstrap.Render(VmBundles.Choose(version, work.Assignment.Bundles, RidOf(architecture)));
         var name = NameOf(machine);
         await work.ReportAsync(MachinePhases.Provisioning, $"Making {name}, {type.Type.Type} in {region}.", cancellationToken);
 
@@ -501,7 +498,7 @@ internal sealed class GcpProvider(
             logger.LogInformation("Made the router and NAT cogito-{Region} for {Region}'s VMs.", region, region);
         }
 
-        var vm = await zones.CreateAsync(work, new VmRequest(machine, region, type.Type.Type, architecture, userData), type, cancellationToken);
+        var vm = await zones.CreateAsync(work, new VmRequest(machine, region, type.Type.Type, architecture, startup), type, cancellationToken);
         logger.LogInformation(
             "Made {Vm} for machine {Machine}: {Type} in {Zone}, {Tpm}.", name, machine, vm.Type, vm.Zone, vm.Tpm ? "with a vTPM" : "with no TPM");
         if (!vm.Tpm)
@@ -534,11 +531,11 @@ internal sealed class GcpProvider(
         return vm with { State = VmState.Running };
     }
 
-    // R9: a login, then cloud-init done. A VM made now that is never reachable, or whose bootstrap failed, is deleted, so
+    // R9: a login, then its bootstrap done. A VM made now that is never reachable, or whose bootstrap failed, is deleted, so
     // the next attempt makes it again; the platform provisions a machine before any harness is deployed on it. A VM found
     // there already may hold harnesses, so it is kept, and the work fails. A host key other than the one published fails
     // at once. Before either fails, what the VM wrote is read and logged in full, and its last lines end the failure
-    // (#44): its serial port's output when it can't be logged in to, else cloud-init's status and the end of its log.
+    // (#44): its serial port's output when it can't be logged in to, else the bootstrap's status and the end of its log.
     private async Task ReadyAsync(IMachineWorkReporter work, MachineVm vm, bool made, CancellationToken cancellationToken)
     {
         if (await this.LoginAsync(vm, null, cancellationToken) is null)
@@ -561,14 +558,14 @@ internal sealed class GcpProvider(
         logger.LogInformation("{Vm}: {Message}", vm.Name, reached);
         await work.ReportAsync(MachinePhases.Provisioning, reached, cancellationToken);
 
-        var bootstrap = await ssh.RunAsync(vm, "the bootstrap's wait", ReadyScript, null, BootstrapTimeout, cancellationToken);
+        var bootstrap = await ssh.RunAsync(vm, "the bootstrap's wait", MachineBootstrap.ReadyScript, null, BootstrapTimeout, cancellationToken);
         if (bootstrap.TimedOut)
         {
             var log = await this.BootstrapLogAsync(vm, bootstrap, cancellationToken);
             throw new WorkFailedException(MachineOutput.EndingWith($"{vm.Name}'s bootstrap did not finish within {BootstrapTimeout.TotalMinutes:0} minutes.", log));
         }
 
-        if (bootstrap.ExitCode is 0 or 2)
+        if (bootstrap.ExitCode is 0)
         {
             return;
         }
@@ -606,23 +603,23 @@ internal sealed class GcpProvider(
         return new WorkFailedException(MachineOutput.EndingWith(failure, output));
     }
 
-    // #44: a bootstrap that failed or ran out of time: cloud-init's status, said already, and the end of its log, read
+    // #44: a bootstrap that failed or ran out of time: its status file, said already, and the end of its log, read
     // now over SSH, both logged; the end of the log is returned, empty when it couldn't be read.
     private async Task<string> BootstrapLogAsync(MachineVm vm, SshResult bootstrap, CancellationToken cancellationToken)
     {
         var log = string.Empty;
         try
         {
-            var read = await ssh.RunAsync(vm, "cloud-init's log", MachineOutput.BootstrapLogScript, null, SetupActions.ReadTimeout, cancellationToken);
+            var read = await ssh.RunAsync(vm, "the bootstrap's log", MachineBootstrap.LogScript, null, SetupActions.ReadTimeout, cancellationToken);
             log = read.TimedOut ? string.Empty : read.Output;
         }
         catch (WorkFailedException failed)
         {
-            logger.LogWarning("{Vm}'s cloud-init log could not be read: {Reason}", vm.Name, failed.Message);
+            logger.LogWarning("{Vm}'s bootstrap log could not be read: {Reason}", vm.Name, failed.Message);
         }
 
         logger.LogWarning(
-            "{Vm}'s bootstrap did not succeed. cloud-init status said:\n{Status}\nThe end of /var/log/cloud-init-output.log:\n{Log}",
+            "{Vm}'s bootstrap did not succeed. Its status said:\n{Status}\nThe end of /var/log/cogito/bootstrap.log:\n{Log}",
             vm.Name,
             MachineOutput.Written(bootstrap.Output),
             MachineOutput.Written(log));

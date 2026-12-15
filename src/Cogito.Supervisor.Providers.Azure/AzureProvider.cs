@@ -38,12 +38,8 @@ internal sealed class AzureProvider(
 
     public static readonly TimeSpan AgentPoll = TimeSpan.FromSeconds(10);
 
-    // R7: how long cloud-init is waited for.
+    // R7: how long the bootstrap is waited for.
     public static readonly TimeSpan BootstrapTimeout = TimeSpan.FromMinutes(15);
-
-    // R7: the one script run besides the launcher and the bundle's: it waits for cloud-init and says how it ended (0 done,
-    // 1 an error, 2 done with warnings).
-    public const string ReadyScript = "cloud-init status --wait --long";
 
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
@@ -431,7 +427,7 @@ internal sealed class AzureProvider(
 
         var architecture = types.First(offered => string.Equals(offered.Type, type, StringComparison.OrdinalIgnoreCase)).Specification.Architecture;
         var rid = RidOf(architecture);
-        var userData = CloudInit.Render(VmBundles.Choose(version, work.Assignment.Bundles, rid));
+        var userData = MachineBootstrap.Render(VmBundles.Choose(version, work.Assignment.Bundles, rid));
 
         var name = NameOf(machine);
         var trustedLaunch = await sizes.TrustedLaunchAsync(region, type, cancellationToken);
@@ -477,10 +473,10 @@ internal sealed class AzureProvider(
         return vm with { Power = VmPower.Running };
     }
 
-    // R7: the VM's agent ready, then cloud-init done. A bootstrap that failed on a VM this provision made deletes it, so the
+    // R7: the VM's agent ready, then its bootstrap done. A bootstrap that failed on a VM this provision made deletes it, so the
     // next attempt makes it again; one on a VM found there already, which may hold harnesses, keeps it, and the platform
     // deprovisions the machine and provisions it again. Before either fails, what the VM wrote is read and logged in full,
-    // and its last lines end the failure (#44): its serial log when its agent is never ready, else cloud-init's status
+    // and its last lines end the failure (#44): its serial log when its agent is never ready, else the bootstrap's status
     // and the end of its log.
     private async Task ReadyAsync(IMachineWorkReporter work, MachineVm vm, bool made, CancellationToken cancellationToken)
     {
@@ -493,14 +489,14 @@ internal sealed class AzureProvider(
         logger.LogInformation("{Vm}: {Message}", vm.Name, ready);
         await work.ReportAsync(MachinePhases.Provisioning, ready, cancellationToken);
 
-        var bootstrap = await cloud.RunAsync(vm.Name, ReadyScript, new Dictionary<string, string>(), new Dictionary<string, string>(), BootstrapTimeout, cancellationToken);
+        var bootstrap = await cloud.RunAsync(vm.Name, MachineBootstrap.ReadyScript, new Dictionary<string, string>(), new Dictionary<string, string>(), BootstrapTimeout, cancellationToken);
         if (bootstrap.TimedOut)
         {
             var log = await this.BootstrapLogAsync(vm, bootstrap, cancellationToken);
             throw new WorkFailedException(MachineOutput.EndingWith($"{vm.Name}'s bootstrap did not finish within {BootstrapTimeout.TotalMinutes:0} minutes.", log));
         }
 
-        if (bootstrap.ExitCode is 0 or 2)
+        if (bootstrap.ExitCode is 0)
         {
             return;
         }
@@ -539,7 +535,7 @@ internal sealed class AzureProvider(
         return new WorkFailedException(MachineOutput.EndingWith(failure, output));
     }
 
-    // #44: a bootstrap that failed or ran out of time: cloud-init's status, said already, and the end of its log, read
+    // #44: a bootstrap that failed or ran out of time: its status file, said already, and the end of its log, read
     // now through Run Command, both logged; the end of the log is returned, empty when it couldn't be read.
     private async Task<string> BootstrapLogAsync(MachineVm vm, RunResult bootstrap, CancellationToken cancellationToken)
     {
@@ -547,16 +543,16 @@ internal sealed class AzureProvider(
         try
         {
             var read = await cloud.RunAsync(
-                vm.Name, MachineOutput.BootstrapLogScript, new Dictionary<string, string>(), new Dictionary<string, string>(), SetupActions.ReadTimeout, cancellationToken);
+                vm.Name, MachineBootstrap.LogScript, new Dictionary<string, string>(), new Dictionary<string, string>(), SetupActions.ReadTimeout, cancellationToken);
             log = read.TimedOut ? string.Empty : read.Output;
         }
         catch (WorkFailedException failed)
         {
-            logger.LogWarning("{Vm}'s cloud-init log could not be read: {Reason}", vm.Name, failed.Message);
+            logger.LogWarning("{Vm}'s bootstrap log could not be read: {Reason}", vm.Name, failed.Message);
         }
 
         logger.LogWarning(
-            "{Vm}'s bootstrap did not succeed. cloud-init status said:\n{Status}\nThe end of /var/log/cloud-init-output.log:\n{Log}",
+            "{Vm}'s bootstrap did not succeed. Its status said:\n{Status}\nThe end of /var/log/cogito/bootstrap.log:\n{Log}",
             vm.Name,
             MachineOutput.Written(bootstrap.Output),
             MachineOutput.Written(log));

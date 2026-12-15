@@ -237,9 +237,12 @@ region with no capacity fails the action.** **Decided (b)** (owner, 2026-12-09),
 7. **Stopping** (ADR-0036): Setup's `stop`, then `instances.stop`; billed only for its disk. Any action that runs it
    starts it first (D7: in its zone, or fails).
 8. **Ready**: after making or starting a VM, wait up to 10 minutes for its host key in guest attributes and an SSH
-   login, then `cloud-init status --wait` (up to 15 minutes). A bootstrap that failed where Setup holds nothing deletes
+   login, then the bootstrap's status file, `/var/lib/cogito/bootstrap`, saying `done` (up to 15 minutes; it said
+   `cloud-init status --wait` until ADR-0089, 2026-12-15). A bootstrap that failed where Setup holds nothing deletes
    the VM and fails the action (`aws`'s 6).
-9. **Bootstrap**: cloud-init user data in the metadata key `user-data` (Debian's GCP images run cloud-init), as
+9. **Bootstrap**: `MachineBootstrap.Render`'s script in the metadata key `startup-script`, which Google's guest agent
+   runs as root at every boot; the script runs once to `done` and records how it ended (ADR-0089, feature 0080,
+   2026-12-15: this said cloud-init user data in `user-data`, but Debian's GCP images carry no cloud-init). It does as
    `AwsCloudInit`: fetch the assignment's bundle, check its SHA-256, place Setup at
    `/usr/local/sbin/cogito-gateway-setup`. It holds no secret: metadata is readable by the project.
 10. **Machines** (ADR-0043, ADR-0044): an `IMachineProvider`; its machines the project's VMs labelled `cogito-harness`,
@@ -337,12 +340,14 @@ ADR-0034, ADR-0036, ADR-0043, ADR-0044, ADR-0053, ADR-0056 to ADR-0059, ADR-0063
   input the call's (or none), bounded by the call's timeout. Arguments are checked as `aws`'s are (letters, digits,
   `-._/:`). `CarriesSecretInput` is `true`. A host key that doesn't match, or none published, refuses the call before
   logging in: *"harness-<id>'s host key is not the one Compute Engine publishes: nothing was sent."*
-- **R8 — Bootstrap.** `CloudInit.Render` with no steps before the bundle's: the bundle for the VM's runtime identifier
-  fetched with retries, its SHA-256 checked, Setup placed as the launcher. It holds no credential.
+- **R8 — Bootstrap.** `MachineBootstrap.Render` (was `CloudInit.Render`) with no steps before the bundle's, as the
+  metadata key `startup-script`, no `user-data` set (ADR-0089, feature 0080, 2026-12-15): the bundle for the VM's
+  runtime identifier fetched with retries, its SHA-256 checked, Setup placed as the launcher. It holds no credential.
 - **R9 — Ready.** After making or starting a VM, wait up to 10 minutes for its host key in guest attributes and an SSH
-  login, then `cloud-init status --wait` (up to 15 minutes; exit `2` counts as done). A VM never reachable when just
-  made, or a bootstrap that failed where Setup's `status` holds nothing of the harness, deletes the VM and fails the
-  action, saying the next attempt makes it again.
+  login, then `MachineBootstrap.ReadyScript` (up to 15 minutes), which waits for `/var/lib/cogito/bootstrap` and passes
+  only `done` (ADR-0089, feature 0080, 2026-12-15; it ran `cloud-init status --wait`, which Debian's GCP images don't
+  carry). A VM never reachable when just made, or a bootstrap that failed where Setup's `status` holds nothing of the
+  harness, deletes the VM and fails the action, saying the next attempt makes it again.
 - **R10 — OS Login.** At start, and before the key's lifetime (1 hour) runs out, the supervisor makes an Ed25519 key
   pair in memory and registers it to its service account (`users.importSshPublicKey`, `expirationTimeUsec`), and reads
   its POSIX user name from the login profile. Keys it registered before are left to expire. It never stores a private
@@ -465,7 +470,7 @@ Feature: The gcp provider
 
   # R9
   Scenario: A VM whose bootstrap failed with nothing installed is made again next time
-    Given a VM just made whose cloud-init failed and whose Setup status holds nothing
+    Given a VM just made whose bootstrap failed and whose Setup status holds nothing
     When the deploy waits for it
     Then the VM is deleted and the work fails saying the next attempt makes it again
 
@@ -788,7 +793,7 @@ Where the template departs from R20:
 **What a failed VM wrote is read before it fails (#44, 2026-12-14).** When a VM can't be logged in to, the provider
 reads its first serial port's output (`instances.getSerialPortOutput`, the last 1 MB, of which the last 64 KB is kept;
 `gcp-permissions` checks `compute.instances.getSerialPortOutput`, which `roles/compute.instanceAdmin.v1` includes). When
-a bootstrap fails or runs out of time, it runs `tail -n 200 /var/log/cloud-init-output.log` over SSH before the VM is
-deleted. Either is logged in full at Warning, with cloud-init's status, and the failure ends with as many of its last
-lines as fit within 500 characters (`MachineOutput`, shared with `aws` and `azure`). A read that fails is logged, and
-the failure is as before.
+a bootstrap fails or runs out of time, it runs `tail -n 200 /var/log/cogito/bootstrap.log` over SSH before the VM is
+deleted (`/var/log/cloud-init-output.log` until ADR-0089, 2026-12-15). Either is logged in full at Warning, with the
+bootstrap's status, and the failure ends with as many of its last lines as fit within 500 characters (`MachineOutput`,
+shared with `aws` and `azure`). A read that fails is logged, and the failure is as before.

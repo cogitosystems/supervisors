@@ -129,7 +129,7 @@ public sealed class AwsProviderTests
         await Assert.That(instance.Name).IsEqualTo(Name);
         await Assert.That(instance.Machine).IsEqualTo(Assignments.Machine);
         await Assert.That(instance.State).IsEqualTo(InstanceState.Running);
-        await Assert.That(this.Commands()).IsEquivalentTo(["cloud-init"]);
+        await Assert.That(this.Commands()).IsEquivalentTo(["bootstrap"]);
         await Assert.That(work.Reports.Select(report => report.Phase).Distinct()).IsEquivalentTo([MachinePhases.Provisioning]);
         // feature 0073 R1-R3: each wait reported as it begins, with its limit
         await Assert.That(work.Reports.Select(report => report.Message).ToList()).IsEquivalentTo(
@@ -229,7 +229,7 @@ public sealed class AwsProviderTests
 
         await Assert.That(this.cloud.Run).IsEmpty();
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAwsCloud.StartAsync));
-        await Assert.That(this.Commands()).IsEquivalentTo(["cloud-init"]);
+        await Assert.That(this.Commands()).IsEquivalentTo(["bootstrap"]);
         await Assert.That(work.Reports[^1].Message).IsEqualTo($"{Name} ({instance.Id}) is made and bootstrapped: t4g.medium in eu-west-1.");
     }
 
@@ -314,7 +314,7 @@ public sealed class AwsProviderTests
     [Arguments(false)]
     public async Task ABootstrapThatFailedTerminatesTheInstance(bool launcherPlaced)
     {
-        this.instances.Bootstrap = 1;
+        this.instances.Bootstrap = "failed: 1";
         this.instances.LauncherPlaced = launcherPlaced;
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
@@ -330,7 +330,7 @@ public sealed class AwsProviderTests
     public async Task ABootstrapThatFailedOnAnInstanceFoundLeavesIt()
     {
         this.cloud.Add(Assignments.Machine);
-        this.instances.Bootstrap = 1;
+        this.instances.Bootstrap = "failed: 1";
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
             this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
@@ -339,13 +339,13 @@ public sealed class AwsProviderTests
         await Assert.That(this.cloud.Instances).IsNotEmpty();
     }
 
-    // #44: before a failed bootstrap's instance is terminated, the end of cloud-init's log is read; the log keeps all of
-    // it with cloud-init's status, and the failure ends with its last lines
+    // #44: before a failed bootstrap's instance is terminated, the end of the bootstrap's log is read; the log keeps all
+    // of it with its status, and the failure ends with its last lines
     [Test]
-    public async Task ABootstrapThatFailedReadsCloudInitsLogBeforeTerminating()
+    public async Task ABootstrapThatFailedReadsTheBootstrapLogBeforeTerminating()
     {
-        this.instances.Bootstrap = 1;
-        this.instances.CloudInitLog = "Fetching the bundle.\ntar: gateway/lib/libicu.so: Cannot write: No space left on device\nbootstrap: unpacking the bundle failed.\n";
+        this.instances.Bootstrap = "failed: 1: bootstrap: unpacking the bundle failed.";
+        this.instances.BootstrapLog = "Fetching the bundle.\ntar: gateway/lib/libicu.so: Cannot write: No space left on device\nbootstrap: unpacking the bundle failed.\n";
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
             this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
@@ -353,10 +353,10 @@ public sealed class AwsProviderTests
         await Assert.That(failed!.Message).EndsWith(
             "so it was terminated: the next attempt makes it again. It ended: Fetching the bundle. | tar: gateway/lib/libicu.so: Cannot write: No space left on device | bootstrap: unpacking the bundle failed.");
         await Assert.That(this.cloud.Calls.IndexOf(nameof(IAwsCloud.TerminateAsync))).IsGreaterThan(this.cloud.Calls.LastIndexOf(nameof(IAwsCloud.SendAsync)));
-        await Assert.That(this.cloud.Sent.Select(sent => sent.Commands)).Contains(MachineOutput.BootstrapLogScript);
+        await Assert.That(this.cloud.Sent.Select(sent => sent.Commands)).Contains(MachineBootstrap.LogScript);
         await Assert.That(this.logger.Lines.Any(line =>
             line.StartsWith("Warning: ", StringComparison.Ordinal)
-            && line.Contains("cloud-init status said:\nstatus: error\n", StringComparison.Ordinal)
+            && line.Contains("'s bootstrap did not succeed. Its status said:\nfailed: 1: bootstrap: unpacking the bundle failed.\nThe end of /var/log/cogito/bootstrap.log:\n", StringComparison.Ordinal)
             && line.Contains("No space left on device\nbootstrap: unpacking the bundle failed.", StringComparison.Ordinal))).IsTrue();
     }
 
@@ -915,7 +915,7 @@ public sealed class AwsProviderTests
 
     private IEnumerable<string> Commands() =>
         this.cloud.Sent.Select(sent =>
-            sent.Commands == AwsProvider.ReadyScript ? "cloud-init"
+            sent.Commands == MachineBootstrap.ReadyScript ? "bootstrap"
             : sent.Commands.EndsWith(VmBundles.Script, StringComparison.Ordinal) ? (sent.Commands.Contains("BUNDLE_ACTION='fetch'", StringComparison.Ordinal) ? "fetch" : "delete")
             : FakeInstances.ArgumentsOf(sent.Commands)?[0] ?? sent.Commands);
 

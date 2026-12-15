@@ -35,7 +35,7 @@ accepted report renews the work's `expires_at`. A report that isn't accepted, ot
 | A zone refused for capacity | — | — | **silent** (logged, `GcpZones.CreateAsync`) |
 | Server made | *{name} ({id}) is made, with NitroTPM; waiting for its agent and bootstrap.* | *{name} is made; waiting for its agent and bootstrap.* | *{name} is made in {zone}; waiting for its login and bootstrap.* |
 | Agent/login online (up to 10 min) | **silent** | **silent** | **silent** |
-| Bootstrap done (cloud-init, up to 15 min) | **silent** | **silent** | **silent** |
+| Bootstrap done (its status file, ADR-0089; cloud-init's until 2026-12-15; up to 15 min) | **silent** | **silent** | **silent** |
 | Done | *… is made and bootstrapped: …* | *… is made and bootstrapped: …* | *… is made and bootstrapped: …* |
 
 `start` and `reboot` report *Starting …* / *Rebooting …* and then wait, silent, for the agent or login.
@@ -145,7 +145,7 @@ Feature: A cloud supervisor reports each stage of a deploy
   Scenario: The bootstrap fails (R2, sad)
     Given an azure provision whose VM's agent is ready but whose bootstrap fails
     Then the last message before the failure says "waiting up to 15 minutes for its bootstrap"
-    And the work fails ending with cloud-init's log, as today
+    And the work fails ending with the bootstrap's log, as today
 
   Scenario: A server there already (R1, edge)
     Given a gcp provision for a machine whose VM is there already

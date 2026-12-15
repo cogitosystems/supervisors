@@ -7,8 +7,8 @@ using Cogito.Supervisor.Sealing;
 
 namespace Cogito.Supervisor.Providers.Aws.Tests;
 
-// What runs on the fake's instances, as FakeAwsCloud.Runner, read from the commands Run Command carries: cloud-init's
-// status, the bundle script with its exported environment, and Setup through exec, keeping a gateway per instance and
+// What runs on the fake's instances, as FakeAwsCloud.Runner, read from the commands Run Command carries: the
+// bootstrap's status, the bundle script with its exported environment, and Setup through exec, keeping a gateway per instance and
 // harness as Setup's status reports it and changing it as each target would, so that several harnesses share a machine's
 // instance (feature 0061). Setup makes a real P-256 install key per install and opens what is sealed to it, as Setup at
 // launcher contract 2.4 does.
@@ -26,11 +26,11 @@ internal sealed partial class FakeInstances
 
     public List<string> Deleted { get; } = [];
 
-    // cloud-init's exit code: 0 done, 1 an error.
-    public int Bootstrap { get; set; }
+    // What the bootstrap's status file holds (ADR-0089): done, or failed: <exit code>: <the log's last line>.
+    public string Bootstrap { get; set; } = MachineBootstrap.Done;
 
-    // The end of /var/log/cloud-init-output.log.
-    public string CloudInitLog { get; set; } = string.Empty;
+    // The end of the bootstrap's log, /var/log/cogito/bootstrap.log.
+    public string BootstrapLog { get; set; } = string.Empty;
 
     public bool LauncherPlaced { get; set; } = true;
 
@@ -61,14 +61,14 @@ internal sealed partial class FakeInstances
 
     public RunResult Run(SentCommand sent)
     {
-        if (sent.Commands == AwsProvider.ReadyScript)
+        if (sent.Commands == MachineBootstrap.ReadyScript)
         {
-            return new RunResult(this.Bootstrap, this.Bootstrap == 0 ? "status: done" : "status: error", false);
+            return new RunResult(this.Bootstrap == MachineBootstrap.Done ? 0 : 1, this.Bootstrap + "\n", false);
         }
 
-        if (sent.Commands == MachineOutput.BootstrapLogScript)
+        if (sent.Commands == MachineBootstrap.LogScript)
         {
-            return new RunResult(0, this.CloudInitLog, false);
+            return new RunResult(0, this.BootstrapLog, false);
         }
 
         if (sent.Commands.EndsWith(VmBundles.Script, StringComparison.Ordinal))

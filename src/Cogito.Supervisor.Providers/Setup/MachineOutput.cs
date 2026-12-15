@@ -1,14 +1,12 @@
 namespace Cogito.Supervisor.Providers.Setup;
 
 /// <summary>
-/// What a machine wrote, read when it failed to become ready (#44): the end of cloud-init's log, or its console's output
-/// when nothing can be run on it. A provider logs it whole, and ends the failure with its last lines.
+/// What a machine wrote, read when it failed to become ready (#44): the end of its bootstrap's log
+/// (<see cref="MachineBootstrap.LogScript"/>), or its console's output when nothing can be run on it. A provider logs it
+/// whole, and ends the failure with its last lines.
 /// </summary>
 public static class MachineOutput
 {
-    /// <summary>Run when a bootstrap failed or ran out of time: the end of cloud-init's log, where the step that failed wrote.</summary>
-    public const string BootstrapLogScript = "tail -n 200 /var/log/cloud-init-output.log";
-
     /// <summary>The longest failure that ends with what the machine wrote; the log keeps all of it.</summary>
     public const int MaxFailureMessage = 500;
 

@@ -122,9 +122,9 @@ public sealed partial class AzureProviderTests
         await Assert.That(made.UserData).Contains(Assignments.Sha256("1.2.0", "linux-x64"));
         await Assert.That(this.cloud.Vms[Vm].MachineTag).IsEqualTo(Assignments.Machine);
 
-        // its agent, then cloud-init; no Setup and no harness
+        // its agent, then the bootstrap; no Setup and no harness
         await Assert.That(this.cloud.Calls.IndexOf(nameof(IAzureCloud.CreateAsync))).IsLessThan(this.cloud.Calls.IndexOf(nameof(IAzureCloud.AgentReadyAsync)));
-        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init"]);
+        await Assert.That(this.Scripts()).IsEquivalentTo(["bootstrap"]);
         await Assert.That(work.Reports.Select(report => report.Phase).Distinct()).IsEquivalentTo([MachinePhases.Provisioning]);
         // feature 0073 R1, R2: each wait reported as it begins, with its limit
         await Assert.That(work.Reports.Select(report => report.Message).ToList()).IsEquivalentTo(
@@ -227,7 +227,7 @@ public sealed partial class AzureProviderTests
         await Assert.That(this.cloud.Created).IsEmpty();
         await Assert.That(this.cloud.NetworksMade).IsEmpty();
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAzureCloud.StartAsync));
-        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init"]);
+        await Assert.That(this.Scripts()).IsEquivalentTo(["bootstrap"]);
         await Assert.That(work.Reports.Select(report => report.Message)).IsEquivalentTo(
             [
                 (string?)$"{Vm} is there already; waiting up to 10 minutes for its agent, then checking its bootstrap.",
@@ -251,7 +251,7 @@ public sealed partial class AzureProviderTests
     [Test]
     public async Task ABootstrapThatFailedOnAVmTheProvisionMadeDeletesIt()
     {
-        this.vms.Bootstrap = 1;
+        this.vms.Bootstrap = "failed: 1";
         var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision));
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().ProvisionAsync(work, CancellationToken.None));
@@ -259,7 +259,7 @@ public sealed partial class AzureProviderTests
         // feature 0073 R2: the last report before the failure names the wait it failed in
         await Assert.That(work.Reports[^1].Message).IsEqualTo($"{Vm}'s agent is ready; waiting up to 15 minutes for its bootstrap.");
 
-        await Assert.That(failed!.Message).IsEqualTo($"{Vm}'s bootstrap failed (status: error), so it was deleted: the next attempt makes it again.");
+        await Assert.That(failed!.Message).IsEqualTo($"{Vm}'s bootstrap failed (failed: 1), so it was deleted: the next attempt makes it again.");
         await Assert.That(this.cloud.Vms).IsEmpty();
         await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Warning: {Vm}'s bootstrap failed", StringComparison.Ordinal))).IsTrue();
         await Assert.That(this.logger.Lines).Contains($"Information: Deleted {Vm} for machine {Assignments.Machine}: Standard_B2s in westeurope.");
@@ -271,13 +271,13 @@ public sealed partial class AzureProviderTests
     {
         this.cloud.Add(Assignments.Machine);
         this.vms.Gateways[(Vm, Assignments.Harness)] = new GatewayStatus("1.2.0", "cogito2", true, true);
-        this.vms.Bootstrap = 1;
+        this.vms.Bootstrap = "failed: 1";
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
             this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None));
 
         await Assert.That(failed!.Message).IsEqualTo(
-            $"{Vm}'s bootstrap failed (status: error); it was there already, and is kept: the platform deprovisions the machine and provisions it again.");
+            $"{Vm}'s bootstrap failed (failed: 1); it was there already, and is kept: the platform deprovisions the machine and provisions it again.");
         await Assert.That(this.cloud.Vms.ContainsKey(Vm)).IsTrue();
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAzureCloud.DeleteAsync));
         await Assert.That(this.vms.Gateways.ContainsKey((Vm, Assignments.Harness))).IsTrue();
@@ -339,22 +339,22 @@ public sealed partial class AzureProviderTests
         await Assert.That(this.cloud.Runs).IsEmpty();
     }
 
-    // #44: before a failed bootstrap's VM is deleted, the end of cloud-init's log is read; the log keeps all of it with
-    // cloud-init's status, and the failure ends with its last lines
+    // #44: before a failed bootstrap's VM is deleted, the end of the bootstrap's log is read; the log keeps all of it with
+    // its status, and the failure ends with its last lines
     [Test]
-    public async Task ABootstrapThatFailedReadsCloudInitsLogBeforeDeleting()
+    public async Task ABootstrapThatFailedReadsTheBootstrapLogBeforeDeleting()
     {
-        this.vms.Bootstrap = 1;
-        this.vms.CloudInitLog = "Fetching the bundle.\nbootstrap: the bundle's SHA-256 is not the one asked for.\n";
+        this.vms.Bootstrap = "failed: 1";
+        this.vms.BootstrapLog = "Fetching the bundle.\nbootstrap: the bundle's SHA-256 is not the one asked for.\n";
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
             this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None));
 
         await Assert.That(failed!.Message).IsEqualTo(
-            $"{Vm}'s bootstrap failed (status: error), so it was deleted: the next attempt makes it again. It ended: Fetching the bundle. | bootstrap: the bundle's SHA-256 is not the one asked for.");
+            $"{Vm}'s bootstrap failed (failed: 1), so it was deleted: the next attempt makes it again. It ended: Fetching the bundle. | bootstrap: the bundle's SHA-256 is not the one asked for.");
         await Assert.That(this.cloud.Calls.IndexOf(nameof(IAzureCloud.DeleteAsync))).IsGreaterThan(this.cloud.Calls.LastIndexOf(nameof(IAzureCloud.RunAsync)));
         await Assert.That(this.logger.Lines.Any(line =>
-            line.StartsWith($"Warning: {Vm}'s bootstrap did not succeed. cloud-init status said:\nstatus: error\n", StringComparison.Ordinal)
+            line.StartsWith($"Warning: {Vm}'s bootstrap did not succeed. Its status said:\nfailed: 1\nThe end of /var/log/cogito/bootstrap.log:\n", StringComparison.Ordinal)
             && line.EndsWith("bootstrap: the bundle's SHA-256 is not the one asked for.", StringComparison.Ordinal))).IsTrue();
     }
 

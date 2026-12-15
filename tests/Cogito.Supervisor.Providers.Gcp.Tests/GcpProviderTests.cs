@@ -106,12 +106,12 @@ public sealed class GcpProviderTests
         await Assert.That(request.Machine).IsEqualTo(Machine);
         await Assert.That(request.Type).IsEqualTo("e2-standard-2");
         await Assert.That(request.Region).IsEqualTo("europe-west6");
-        await Assert.That(request.UserData).Contains(Assignments.Address("1.2.0", "linux-x64"));
+        await Assert.That(request.Startup).Contains(Assignments.Address("1.2.0", "linux-x64"));
         var vm = this.cloud.Vms[Name];
         await Assert.That(vm.Machine).IsEqualTo(Machine);
         await Assert.That(this.cloud.Events).IsEquivalentTo(["router cogito-europe-west6", $"vm {Name} in europe-west6-a"], CollectionOrdering.Matching);
         await Assert.That(this.cloud.Secrets).IsEmpty();
-        await Assert.That(this.ssh.Sessions.Select(session => session.Command)).Contains(GcpProvider.ReadyScript);
+        await Assert.That(this.ssh.Sessions.Select(session => session.Command)).Contains(MachineBootstrap.ReadyScript);
         await Assert.That(work.Reports.All(report => report.Phase == MachinePhases.Provisioning)).IsTrue();
         // feature 0073 R1, R2: each wait reported as it begins, with its limit
         await Assert.That(work.Reports.Select(report => report.Message).ToList()).IsEquivalentTo(
@@ -133,7 +133,7 @@ public sealed class GcpProviderTests
         var (request, zone) = this.cloud.Created.Single();
         await Assert.That(zone).IsEqualTo("europe-west6-b");
         await Assert.That(request.Architecture).IsEqualTo("arm64");
-        await Assert.That(request.UserData).Contains(Assignments.Address("1.2.0", "linux-arm64"));
+        await Assert.That(request.Startup).Contains(Assignments.Address("1.2.0", "linux-arm64"));
     }
 
     // Scenario (feature 0061, phase 2): a provision whose first zone has no capacity is made in the region's next zone
@@ -238,7 +238,7 @@ public sealed class GcpProviderTests
 
         await Assert.That(this.cloud.Events).IsEmpty();
         await Assert.That(this.cloud.CreationsTried).IsEmpty();
-        await Assert.That(this.ssh.Sessions.Select(session => session.Command)).Contains(GcpProvider.ReadyScript);
+        await Assert.That(this.ssh.Sessions.Select(session => session.Command)).Contains(MachineBootstrap.ReadyScript);
         await Assert.That(work.Reports[0].Message).IsEqualTo($"{Name} is there already, in europe-west6-a; waiting up to 10 minutes for its login, then checking its bootstrap.");
     }
 
@@ -285,12 +285,12 @@ public sealed class GcpProviderTests
     [Test]
     public async Task AVmMadeNowWhoseBootstrapFailedIsDeleted()
     {
-        this.ssh.Bootstrap = 1;
+        this.ssh.Bootstrap = "failed: 1";
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(
             () => this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
 
-        await Assert.That(failed!.Message).IsEqualTo($"{Name}'s bootstrap failed (status: error), so it was deleted: the next attempt makes it again.");
+        await Assert.That(failed!.Message).IsEqualTo($"{Name}'s bootstrap failed (failed: 1), so it was deleted: the next attempt makes it again.");
         await Assert.That(this.cloud.Vms).IsEmpty();
         await Assert.That(this.cloud.Events[^1]).IsEqualTo($"delete {Name}");
     }
@@ -300,7 +300,7 @@ public sealed class GcpProviderTests
     {
         this.cloud.Add(Machine);
         this.ssh.Gateways[Gateway] = new GatewayStatus("1.2.0", "cogito2", true, true);
-        this.ssh.Bootstrap = 1;
+        this.ssh.Bootstrap = "failed: 1";
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(
             () => this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
@@ -322,23 +322,23 @@ public sealed class GcpProviderTests
         await Assert.That(this.cloud.Vms).IsEmpty();
     }
 
-    // #44: before a failed bootstrap's VM is deleted, the end of cloud-init's log is read; the log keeps all of it with
-    // cloud-init's status, and the failure ends with its last lines
+    // #44: before a failed bootstrap's VM is deleted, the end of the bootstrap's log is read; the log keeps all of it with
+    // its status, and the failure ends with its last lines
     [Test]
-    public async Task AVmMadeNowWhoseBootstrapFailedHasItsCloudInitLogReadFirst()
+    public async Task AVmMadeNowWhoseBootstrapFailedHasItsBootstrapLogReadFirst()
     {
-        this.ssh.Bootstrap = 1;
-        this.ssh.CloudInitLog = "Fetching the bundle.\ncurl: (6) Could not resolve host: github.com\n";
+        this.ssh.Bootstrap = "failed: 1: curl: (6) Could not resolve host: github.com";
+        this.ssh.BootstrapLog = "Fetching the bundle.\ncurl: (6) Could not resolve host: github.com\n";
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(
             () => this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
 
         await Assert.That(failed!.Message).IsEqualTo(
-            $"{Name}'s bootstrap failed (status: error), so it was deleted: the next attempt makes it again. It ended: Fetching the bundle. | curl: (6) Could not resolve host: github.com");
-        await Assert.That(this.ssh.Sessions.Select(session => session.Command)).Contains(MachineOutput.BootstrapLogScript);
+            $"{Name}'s bootstrap failed (failed: 1: curl: (6) Could not resolve host: github.com), so it was deleted: the next attempt makes it again. It ended: Fetching the bundle. | curl: (6) Could not resolve host: github.com");
+        await Assert.That(this.ssh.Sessions.Select(session => session.Command)).Contains(MachineBootstrap.LogScript);
         await Assert.That(this.cloud.Vms).IsEmpty();
         await Assert.That(this.logger.Lines.Any(line =>
-            line.StartsWith($"Warning: {Name}'s bootstrap did not succeed. cloud-init status said:\nstatus: error\n", StringComparison.Ordinal)
+            line.StartsWith($"Warning: {Name}'s bootstrap did not succeed. Its status said:\nfailed: 1: curl: (6) Could not resolve host: github.com\nThe end of /var/log/cogito/bootstrap.log:\n", StringComparison.Ordinal)
             && line.EndsWith("curl: (6) Could not resolve host: github.com", StringComparison.Ordinal))).IsTrue();
     }
 

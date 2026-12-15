@@ -281,7 +281,8 @@ recorded in ADR-0052.
 5. **Stopping** (ADR-0036 as is): a stop runs Setup's `stop`, then stops the instance; it is billed only for its volume,
    and its public address is released (a new one at start). Any action that runs it starts it first.
 6. **Ready**: after making or starting an instance, wait up to 10 minutes for its SSM agent to be `Online`
-   (`DescribeInstanceInformation`), then `cloud-init status --wait` (up to 15 minutes). A bootstrap that failed where
+   (`DescribeInstanceInformation`), then the bootstrap's status file saying `done` (up to 15 minutes; `cloud-init
+   status --wait` until ADR-0089, 2026-12-15). A bootstrap that failed where
    Setup holds nothing of the harness terminates the instance and fails the action (`azure`'s R7).
 7. **The launcher**: `SendCommand` with `AWS-RunShellScript` to the one instance, `executionTimeout` the call's, the
    script `exec /usr/local/sbin/cogito-gateway-setup <args>` (Setup's targets and options only, checked to hold no
@@ -664,10 +665,12 @@ command history.
   bundle for the instance's runtime identifier fetched with retries, its SHA-256 checked, Setup placed as the launcher.
   It holds no credential.
 - **R9 — Ready.** After making or starting an instance, the provider waits up to 10 minutes for its SSM agent to be
-  `Online` (`DescribeInstanceInformation`), then runs `cloud-init status --wait` (up to 15 minutes; exit `2` counts as
-  done). An agent never online on an instance just made, or a bootstrap that failed where Setup's `status` holds
-  nothing of the harness, terminates the instance and fails the action, saying the next attempt makes it again. A
-  bootstrap that failed where something is installed is logged at Warning, and the action goes on.
+  `Online` (`DescribeInstanceInformation`), then runs `MachineBootstrap.ReadyScript` (up to 15 minutes), which waits for
+  `/var/lib/cogito/bootstrap` and passes only `done` (ADR-0089, feature 0080, 2026-12-15; it ran `cloud-init status
+  --wait`, exit `2` counting as done, until then). An agent never online on an instance just made, or a bootstrap that
+  failed where Setup's `status` holds nothing of the harness, terminates the instance and fails the action, saying the
+  next attempt makes it again. A bootstrap that failed where something is installed is logged at Warning, and the
+  action goes on.
 - **R10 — The connection key** (ADR-0056). As R7's launcher carries no secret input, R24 seals the connection key:
   `install` is given `--key-sealed`, never `--key -`. No secret is made for it.
 - **R11 — Bundles.** `VmBundles`, moved beside `CloudInit` and shared with `azure`, over R7's launcher.
@@ -1455,8 +1458,8 @@ Where session 2 departs from *Design*:
   against it, and refused a tampered copy. **The key expires 2027-11-25**: AWS publishes the next one before then, and
   `AwsCloudInit` must carry it (Non-Development Tasks).
 - The launcher sends `exec /usr/local/sbin/cogito-gateway-setup <arguments> < /dev/null`. A script's environment is
-  sent as `export NAME='value'` lines before the script (`AwsScripts`). R9 runs `cloud-init status --wait --long`, as
-  `azure` does.
+  sent as `export NAME='value'` lines before the script (`AwsScripts`). R9 runs `MachineBootstrap.ReadyScript`, as
+  `azure` and `gcp` do (`cloud-init status --wait --long` until ADR-0089, 2026-12-15).
 - An action whose assignment names no environment, and any machine work, looks for the instance in every region of the
   catalogue.
 - `aws-sizes` passes when a type lacks NitroTPM, and names it as a weak host in its message: a `Passed`, not a
@@ -1538,10 +1541,10 @@ Where session 3 departs from *Design* and R22:
   the machine by hand. Now, before R9 terminates an instance, or fails an action, because its agent is not online,
   the provider reads its console output (`ec2:GetConsoleOutput`, the latest on a Nitro instance; the policy and
   `aws-permissions` gain it); for a bootstrap that failed or ran out of time, it runs
-  `tail -n 200 /var/log/cloud-init-output.log` over SSM. Either is logged in full at Warning, with cloud-init's
-  status, and the failure ends with as many of its last lines as fit within 500 characters. A read that fails is
-  logged, and the failure is as before. Every provider's `SetupActions` logs all that Setup wrote when a target
-  fails, where the failure says its last line alone.
+  `tail -n 200 /var/log/cogito/bootstrap.log` over SSM (`/var/log/cloud-init-output.log` until ADR-0089, 2026-12-15).
+  Either is logged in full at Warning, with the bootstrap's status, and the failure ends with as many of its last lines
+  as fit within 500 characters. A read that fails is logged, and the failure is as before. Every provider's
+  `SetupActions` logs all that Setup wrote when a target fails, where the failure says its last line alone.
 
 - **Debian 13 has no `gpgv`, and `sqv` refuses AWS's key.** The first harness's cloud-init failed at once
   (`cloud-final.service` failed, from the console): Debian's package list for the AMI has `sqv` and no `gpgv`, as

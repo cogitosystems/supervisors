@@ -2,7 +2,7 @@
 
 | Field  | Value    |
 |--------|----------|
-| Status | Ready    |
+| Status | Complete |
 | Issue  | #80      |
 | ADRs   | ADR-0089 |
 
@@ -309,7 +309,7 @@ call to `MachineBootstrap.Render`), copy it to the machine as `bootstrap.sh`, th
 
 | Task | Owner | Status |
 |------|-------|--------|
-| Procedure S on Debian 13 | Owner | To do (after the session) |
+| Procedure S on Debian 13 | Owner | Steps 1–6 done in a `debian:trixie` container, the bundle served locally (2026-12-15); step 7 (a genericcloud VM, cloud-init, a reboot) to do |
 | Feature 0051's Procedure G in a test project, including a stop and start, with a pre-release of this change | Owner | To do |
 | Feature 0010's Procedures A (`aws`) and B (`azure`) again, the bootstrap part | Owner | To do |
 

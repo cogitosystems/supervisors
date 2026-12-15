@@ -396,14 +396,15 @@ already gone is not an error.
   and places its `setup/Cogito2.Gateway.Setup` as `/usr/local/sbin/cogito-gateway-setup` (root's, `0755`). It holds no
   credential and is never logged.
 - **R7 — Ready.** After making or starting a VM, the provider waits up to 10 minutes for its VM agent to report ready,
-  then runs `cloud-init status --wait` (up to 15 minutes). A bootstrap that failed where Setup's `status` holds nothing
+  then waits for the bootstrap's status file to say `done` (`MachineBootstrap.ReadyScript`, up to 15 minutes; it ran
+  `cloud-init status --wait` until ADR-0089, 2026-12-15). A bootstrap that failed where Setup's `status` holds nothing
   of the harness deletes the VM and fails the action, saying the next attempt makes it again; one that failed where
   something is installed is logged at Warning and the action goes on.
 - **R8 — The launcher** (`RunCommandLauncher : ILauncher`). Each call puts the run command `cogito-setup` on the VM,
   synchronously, with the script `exec /usr/local/sbin/cogito-gateway-setup $SETUP_ARGS` (the connection key, when
   given, piped from the protected parameter `SETUP_INPUT`), the arguments as the parameter `SETUP_ARGS`, running as
   root, its timeout the call's; reads its exit code and output; and deletes it. A run command that doesn't finish in
-  its timeout fails the action. Nothing but the launcher is run, apart from R7's `cloud-init status` and R9's bundle
+  its timeout fails the action. Nothing but the launcher is run, apart from R7's ready script and R9's bundle
   script.
 - **R9 — Bundles** (`VmBundles : IBundleSource`). `GetAsync` picks the assignment's bundle for the VM's runtime
   identifier and has the VM fetch it, through a fixed run command, into `/var/lib/cogito/bundles/<sha256>.tar.gz`,
@@ -909,8 +910,9 @@ Where session 1 departs from *Design*:
   is left.
 - A `stop` that finds the VM powered off but still allocated deallocates it and reports `stopped`, without running
   Setup.
-- R7's wait (the agent, then `cloud-init status --wait`) runs on every action that reaches a running VM, as the sketch's
-  "Ensure running → Ready" says. A `cloud-init` exit code of `2` (done with warnings) counts as done.
+- R7's wait (the agent, then the bootstrap's status file) runs on every action that reaches a running VM, as the
+  sketch's "Ensure running → Ready" says. Only `done` counts as done (ADR-0089, 2026-12-15: a `cloud-init` exit code
+  of `2`, done with warnings, counted until then).
 - `RunCommandLauncher` refuses an argument holding spaces, quotes or glob characters, because `$SETUP_ARGS` is
   expanded unquoted.
 - A failed delete of the fetched bundle (`InstalledAsync`) is logged at Warning and doesn't fail the action.
@@ -923,10 +925,11 @@ Where session 1 departs from *Design*:
 and no storage account given, so its serial log is kept in storage Azure manages, which Azure says is not currently
 billed. When a VM's agent is never ready, the provider reads the last 64 KB of that log, through the SAS URI
 `retrieveBootDiagnosticsData` gives for 5 minutes (`azure-permissions` checks the action; Contributor includes it). When
-a bootstrap fails or runs out of time, it runs `tail -n 200 /var/log/cloud-init-output.log` through Run Command before
-the VM is deleted. Either is logged in full at Warning, with cloud-init's status, and the failure ends with as many of
-its last lines as fit within 500 characters (`MachineOutput`, shared with `aws` and `gcp`). A read that fails (a VM made
-before boot diagnostics were enabled has no serial log) is logged, and the failure is as before.
+a bootstrap fails or runs out of time, it runs `tail -n 200 /var/log/cogito/bootstrap.log` through Run Command before
+the VM is deleted (`/var/log/cloud-init-output.log` until ADR-0089, 2026-12-15). Either is logged in full at Warning,
+with the bootstrap's status, and the failure ends with as many of its last lines as fit within 500 characters
+(`MachineOutput`, shared with `aws` and `gcp`). A read that fails (a VM made before boot diagnostics were enabled has no
+serial log) is logged, and the failure is as before.
 
 **What Procedure A must check in `ArmAzureCloud`**, which is built but has never run:
 
