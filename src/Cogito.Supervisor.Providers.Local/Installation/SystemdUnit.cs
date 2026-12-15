@@ -43,7 +43,8 @@ internal static partial class SystemdUnit
     /// The unit: the supervisor as its own user, never restarted on the exit codes that say a person must act, and
     /// confined to its data folder. A <c>local</c> supervisor reaches root through the launcher alone, so its unit leaves
     /// out <c>NoNewPrivileges</c>, which would stop <c>sudo</c>, and <c>ProtectSystem</c>, which would stop Setup writing
-    /// the system under it (ADR-0341).
+    /// the system under it (ADR-0341). It tells the supervisor its installation's name, which it reports as where it is
+    /// deployed, <c>unit</c> (feature 0079 R6, ADR-0090): the name <c>--unit</c> takes, not the service's.
     /// <para>
     /// With <see cref="StoreKeySource.Systemd"/> its store key is loaded from the sealed credential, it records how the key
     /// was sealed, <paramref name="protection"/> (<c>hardware</c> or <c>disk</c>), for the supervisor to report
@@ -77,6 +78,7 @@ internal static partial class SystemdUnit
 
             [Service]
             User={user}
+            Environment=Deployment__unit={name}
             ExecStart={binaryPath} --data {dataDirectory} {start}{(supervisorName is null ? string.Empty : $" --name {Quoted(supervisorName)}")}
             {credential}Restart=on-failure
             RestartSec=10

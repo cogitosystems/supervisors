@@ -19,6 +19,11 @@ What the image sets (`build/container/Dockerfile`):
 [`compose.yaml`](compose.yaml) is a worked example for any container variant: one supervisor, its own volume, restarted
 unless stopped. Each variant's README says what its provider needs besides.
 
+A supervisor reports where it is deployed from the setting `Deployment` (protocol `1.13`,
+[ADR-0090](../../docs/architecture/0090-a-supervisor-reports-its-deployment-setting-whole.md)): each key its kind
+reports, such as `Deployment__region=europe-west6`, in the environment or the settings file. It is optional, and the
+web app asks for what it isn't told.
+
 ## Starting it
 
 Add a supervisor in the web app, in an environment of the variant's kind, and put the connection key it shows in

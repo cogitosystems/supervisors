@@ -205,6 +205,17 @@ resource "google_cloud_run_v2_worker_pool" "supervisor" {
         value = var.supervisor_name != "" ? var.supervisor_name : var.store_name
       }
 
+      # where it is deployed, which it reports so that its owners' wizard needn't ask (ADR-0090)
+      env {
+        name  = "Deployment__project"
+        value = var.project
+      }
+
+      env {
+        name  = "Deployment__region"
+        value = var.region
+      }
+
       # Not a secret: a connection key enrols once, and is spent once the supervisor has connected (ADR-0023).
       env {
         name  = "Connection__InitialKey"

@@ -143,6 +143,71 @@ public sealed class SchemaTests
         }
     }
 
+    // Feature 0079 R7, ADR-0090 (1.13): where it is deployed, on enrolment and the host report
+    [Test]
+    public async Task TheDeploymentGoesWithEnrolmentAndTheHost()
+    {
+        var platform = new Capturing();
+        var deployment = new Dictionary<string, string> { ["stack"] = "prod-supervisor", ["region"] = "eu-central-1", ["settings_parameter"] = "/cogito/settings" };
+        var host = HostReport.Current with { Deployment = deployment };
+        var client = platform.Client(LocalRegistration.Instance.Connector with { Host = host });
+        using var identity = Identity();
+        var now = DateTimeOffset.UtcNow;
+
+        await client.EnrollAsync(NodeId, "the-token", identity.PublicKeySpki, CancellationToken.None);
+        await client.HeartbeatAsync(NodeId, new SignedBeat(now, identity.Sign(NodeId, now), host.Os, host.Architecture, host.Version, host.Build, Deployment: host.Deployment), CancellationToken.None);
+
+        await Assert.That(Protocol.Errors("enroll-request", platform.Requests[0].Body)).IsEmpty();
+        await Assert.That(Protocol.Errors("signed-beat", platform.Requests[1].Body)).IsEmpty();
+        foreach (var request in platform.Requests)
+        {
+            using var body = JsonDocument.Parse(request.Body);
+            await Assert.That(body.RootElement.GetProperty("deployment").GetProperty("settings_parameter").GetString()).IsEqualTo("/cogito/settings");
+        }
+    }
+
+    // Feature 0079 R7: what the platform drops whole (cogito2 ADR-0609) is invalid
+    [Test]
+    [Arguments("enroll-request")]
+    [Arguments("signed-beat")]
+    public async Task ADeploymentThatBreaksARuleIsInvalid(string name)
+    {
+        JsonObject[] invalid =
+        [
+            new() { ["Stack"] = "prod-supervisor" },
+            new() { ["store-name"] = "eu1" },
+            new() { [new string('k', 33)] = "x" },
+            new() { ["stack"] = "" },
+            new() { ["stack"] = new string('s', 257) },
+            new() { ["stack"] = 1 },
+            new() { ["region"] = new JsonObject { ["primary"] = "eu-central-1" } },
+            new(Enumerable.Range(1, 17).Select(index => KeyValuePair.Create($"key{index}", (JsonNode?)"value"))),
+        ];
+
+        foreach (var deployment in invalid)
+        {
+            var sample = JsonNode.Parse(Protocol.Sample(name))!.AsObject();
+            sample["deployment"] = deployment;
+
+            await Assert.That(string.Join("\n", Protocol.Errors(name, sample.ToJsonString()))).Contains("deployment").Because(deployment.ToJsonString());
+        }
+    }
+
+    [Test]
+    [Arguments("enroll-request")]
+    [Arguments("signed-beat")]
+    public async Task ADeploymentAtEveryLimitIsValid(string name)
+    {
+        var sample = JsonNode.Parse(Protocol.Sample(name))!.AsObject();
+        var deployment = new JsonObject(Enumerable.Range(1, 15).Select(index => KeyValuePair.Create($"key_{index}", (JsonNode?)"v")))
+        {
+            [new string('k', 32)] = new string('v', 256),
+        };
+        sample["deployment"] = deployment;
+
+        await Assert.That(Protocol.Errors(name, sample.ToJsonString())).IsEmpty();
+    }
+
     [Test]
     [Arguments("enroll-request")]
     [Arguments("signed-beat")]

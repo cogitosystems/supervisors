@@ -55,6 +55,26 @@ public sealed class WireCasingTests
             .IsEquivalentTo(["enrollment_token", "public_key", "provider", "os", "architecture", "version"]);
     }
 
+    // Feature 0079 R2, ADR-0090: `deployment` is snake case, and its keys are as written, no naming policy applied
+    [Test]
+    public async Task TheDeploymentsKeysAreAsWritten()
+    {
+        var deployment = new Dictionary<string, string> { ["resource_group"] = "supervisor", ["harness_group"] = "harnesses" };
+        var beat = new SignedBeat(DateTimeOffset.UnixEpoch, "signature", Deployment: deployment);
+        var enrolment = new EnrollRequest("token", "key", "azure", Deployment: deployment);
+
+        foreach (var json in new[]
+                 {
+                     JsonSerializer.Serialize(beat, ConnectionJsonContext.Default.SignedBeat),
+                     JsonSerializer.Serialize(enrolment, ConnectionJsonContext.Default.EnrollRequest),
+                 })
+        {
+            using var document = JsonDocument.Parse(json);
+            var keys = document.RootElement.GetProperty("deployment").EnumerateObject().Select(property => property.Name).ToArray();
+            await Assert.That(keys).IsEquivalentTo(["resource_group", "harness_group"]);
+        }
+    }
+
     [Test]
     public async Task ThisMachineIsDescribed()
     {

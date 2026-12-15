@@ -9,5 +9,6 @@
   "name": "pi-kitchen",
   "os": "Debian GNU/Linux 13 (trixie)",
   "architecture": "arm64",
-  "version": "0.3.0"
+  "version": "0.3.0",
+  "deployment": { "unit": "supervisor" }
 }

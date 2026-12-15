@@ -455,6 +455,11 @@ Resources:
             - { Name: Connection__InitialKey, Value: !Ref ConnectionKey }
             # what it is called, sent once at enrolment (ADR-0067)
             - { Name: Connection__Name, Value: !If [SupervisorNamed, !Ref SupervisorName, !Ref AWS::StackName] }
+            # where it is deployed, which it reports so that its owners' wizard needn't ask (ADR-0090)
+            - { Name: Deployment__stack, Value: !Ref AWS::StackName }
+            - { Name: Deployment__region, Value: !Ref AWS::Region }
+            - { Name: Deployment__store_name, Value: !If [StoreNamed, !Ref StoreName, !Ref AWS::StackName] }
+            - { Name: Deployment__settings_parameter, Value: !Ref SettingsParameter }
           MountPoints:
             - { SourceVolume: settings, ContainerPath: /settings, ReadOnly: true }
           LogConfiguration:

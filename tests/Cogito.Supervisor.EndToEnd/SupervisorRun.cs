@@ -37,8 +37,8 @@ public sealed partial class SupervisorRun : IAsyncDisposable
         Path.GetFullPath(Path.Join(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..")),
         OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
 
-    /// <summary>Starts the variant with <paramref name="arguments"/>.</summary>
-    public static SupervisorRun Start(IEnumerable<string> arguments)
+    /// <summary>Starts the variant with <paramref name="arguments"/>, and <paramref name="environment"/> in its environment.</summary>
+    public static SupervisorRun Start(IEnumerable<string> arguments, IReadOnlyDictionary<string, string>? environment = null)
     {
         var start = new ProcessStartInfo(Executable)
         {
@@ -52,6 +52,11 @@ public sealed partial class SupervisorRun : IAsyncDisposable
         };
 
         start.Environment["DOTNET_ENVIRONMENT"] = "Production";
+        foreach (var (name, value) in environment ?? new Dictionary<string, string>())
+        {
+            start.Environment[name] = value;
+        }
+
         start.ArgumentList.Add(Repository.Variant);
         foreach (var argument in arguments)
         {

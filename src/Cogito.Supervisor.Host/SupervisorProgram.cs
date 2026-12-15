@@ -195,6 +195,9 @@ public static class SupervisorProgram
         // (ADR-0254), and what the kind means (ADR-0012), and what it is called: `--name`, or the host name (ADR-0067).
         var connector = provider.Connector with { Name = Connector.NameOf(builder.Configuration[NameKey], Environment.MachineName) };
 
+        // Where it is deployed, as its deployment says (feature 0079, ADR-0090): read once, and reported with its host.
+        var deployment = DeploymentSetting.Read(builder.Configuration, logger);
+
         // With the key source cogito2 the platform releases the key at every start, so the identity and the connection
         // it is asked with live beside the store, not in it (ADR-0276): the source settles both before the store opens.
         ReleasedStoreKey? released = null;
@@ -208,7 +211,7 @@ public static class SupervisorProgram
                 // KeySource is not read.
                 logger.LogInformation("The secret store is {Name} in the {Store} store {Vault}.", vault.StoreName, vault.Kind.Name, vault.Uri);
                 open = vault.Open;
-                connector = connector with { Host = Reported(builder.Configuration, null) };
+                connector = connector with { Host = Reported(builder.Configuration, null, deployment) };
             }
             else
             {
@@ -225,7 +228,7 @@ public static class SupervisorProgram
                         StoreKeySource.Cogito2 => released = new ReleasedStoreKey(
                             connector = connector with
                             {
-                                Host = HostReport.Current with { KeySource = StoreKeyOptions.NameOf(builder.Configuration), KeyProtection = KeyProtection.Platform },
+                                Host = HostReport.Current with { KeySource = StoreKeyOptions.NameOf(builder.Configuration), KeyProtection = KeyProtection.Platform, Deployment = deployment },
                             },
                             checking ? null : GivenKey(builder.Configuration["Connection:Key"], ConnectionKey.AddressOf(builder.Configuration["Connection:PlatformBaseUrl"])),
                             checking ? () => null : () => InitialKey(builder.Configuration) ?? AskIfThereIsAConsole(ConnectionKey.AddressOf(builder.Configuration["Connection:PlatformBaseUrl"])),
@@ -239,7 +242,7 @@ public static class SupervisorProgram
                 open = () => SecretStoreComposition.Open(dataDirectory, source);
 
                 // It reports the source it was named and what that source says protects the store (ADR-0038).
-                connector = connector with { Host = Reported(builder.Configuration, source) };
+                connector = connector with { Host = Reported(builder.Configuration, source, deployment) };
             }
 
             if (checking)
@@ -416,12 +419,12 @@ public static class SupervisorProgram
     /// <summary>
     /// The host the supervisor reports once its store is settled (ADR-0038): with a vault store, which has no
     /// key and so no <paramref name="source"/>, the store is protected by the vault; otherwise by what the source it was
-    /// named says, under the name it was given.
+    /// named says, under the name it was given; and where it is deployed (feature 0079, ADR-0090).
     /// </summary>
-    internal static HostReport Reported(IConfiguration configuration, IStoreKeySource? source) =>
+    internal static HostReport Reported(IConfiguration configuration, IStoreKeySource? source, IReadOnlyDictionary<string, string>? deployment = null) =>
         source is null
-            ? HostReport.Current with { KeyProtection = KeyProtection.Vault }
-            : HostReport.Current with { KeySource = StoreKeyOptions.NameOf(configuration), KeyProtection = source.Protection };
+            ? HostReport.Current with { KeyProtection = KeyProtection.Vault, Deployment = deployment }
+            : HostReport.Current with { KeySource = StoreKeyOptions.NameOf(configuration), KeyProtection = source.Protection, Deployment = deployment };
 
     /// <summary>
     /// The supervisor's identity key as the preflight reads it back (R1): from the store, which is read whichever key

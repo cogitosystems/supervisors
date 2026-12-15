@@ -303,6 +303,10 @@ where it succeeds, `disk` where it fails.
 - **Several on one machine.** Give each a `--unit` (lower-case letters, digits and hyphens) and a folder of its own:
   `--unit edge-2` makes `cogito-edge-2.service`, the user `cogito-edge-2` and its own credential. (`--name` once
   named the unit; it names the supervisor now.)
+- **Where it is deployed.** The unit tells the supervisor its `--unit`, `Environment=Deployment__unit=<unit>`, which it
+  reports to the web app, so that upgrading or removing it there needn't ask (protocol `1.13`,
+  [ADR-0090](../../docs/architecture/0090-a-supervisor-reports-its-deployment-setting-whole.md)). A unit installed
+  before it reports it once installed again.
 - **Already installed.** Install refuses a unit that has a unit or either credential; uninstall it first.
 
 ```bash

@@ -163,6 +163,19 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
               value: supervisorName
             }
             {
+              // where it is deployed, which it reports so that its owners' wizard needn't ask (ADR-0090)
+              name: 'Deployment__resource_group'
+              value: resourceGroup().name
+            }
+            {
+              name: 'Deployment__name'
+              value: name
+            }
+            {
+              name: 'Deployment__harness_group'
+              value: harnessGroup
+            }
+            {
               name: 'Store'
               value: 'keyvault'
             }

@@ -58,6 +58,31 @@ public sealed class EnrolmentTests : EndToEndTest
         await Assert.That(enrolment.GetProperty("name").GetString()).IsEqualTo(named ? "Edge 2" : System.Environment.MachineName);
     }
 
+    // Feature 0079 R1, R2 (ADR-0090): where it is deployed, as its template sets it in its environment, goes with enrolment
+    // and the beat carrying its host; a key that breaks the protocol's rules is left out, and the rest still go
+    [Test]
+    public async Task ItReportsWhereItIsDeployed()
+    {
+        this.VariantEnvironment["Deployment__stack"] = "prod-supervisor";
+        this.VariantEnvironment["Deployment__region"] = " eu-central-1 ";
+        this.VariantEnvironment["Deployment__settings_parameter"] = "/" + new string('p', 299);
+        this.Start();
+
+        await this.EventuallyAsync(
+            () => this.SupervisorSent("heartbeat").Any(beat => beat.Taken && beat.Body!.Value.TryGetProperty("os", out _)),
+            "the supervisor's heartbeat with its host");
+
+        var enrolment = this.SupervisorSent("enroll").Single(enrolment => enrolment.Taken).Body!.Value;
+        var host = this.SupervisorSent("heartbeat").First(beat => beat.Taken && beat.Body!.Value.TryGetProperty("os", out _)).Body!.Value;
+        foreach (var body in new[] { enrolment, host })
+        {
+            var deployment = body.GetProperty("deployment");
+            await Assert.That(deployment.EnumerateObject().Select(key => key.Name)).IsEquivalentTo(["region", "stack"]);
+            await Assert.That(deployment.GetProperty("stack").GetString()).IsEqualTo("prod-supervisor");
+            await Assert.That(deployment.GetProperty("region").GetString()).IsEqualTo("eu-central-1");
+        }
+    }
+
     [Test]
     public async Task ItDeclaresItself()
     {

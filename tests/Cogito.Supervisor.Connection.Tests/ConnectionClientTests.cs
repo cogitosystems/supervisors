@@ -118,6 +118,32 @@ public sealed class ConnectionClientTests
         await Assert.That(body).DoesNotContain("key_protection");
     }
 
+    // Feature 0079 R2, ADR-0090: where it is deployed goes with enrolment, its keys as written, and is left out when there
+    // is none
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task EnrollSendsWhereItIsDeployed(bool deployed)
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.NoContent);
+        IReadOnlyDictionary<string, string>? deployment = deployed
+            ? new Dictionary<string, string> { ["project"] = "cogito2-517308", ["region"] = "europe-west6" }
+            : null;
+        var client = ClientOver(handler, Connector.Supervisor with { Provider = "gcp", Host = HostReport.Current with { Deployment = deployment } });
+
+        await client.EnrollAsync(NodeId, "the-token", "the-public-key", CancellationToken.None);
+
+        var body = handler.Requests.Single().Body;
+        if (deployed)
+        {
+            await Assert.That(body).Contains("\"deployment\":{\"project\":\"cogito2-517308\",\"region\":\"europe-west6\"}");
+        }
+        else
+        {
+            await Assert.That(body).DoesNotContain("deployment");
+        }
+    }
+
     // Feature 0048, F6, ADR-0067: what the supervisor is called goes with enrolment, and is left out when it has none
     [Test]
     [Arguments("Edge 2")]

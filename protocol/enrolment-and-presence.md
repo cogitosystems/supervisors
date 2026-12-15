@@ -55,6 +55,7 @@ Body: [`enroll-request`](schemas/enroll-request.schema.json). Not signed: the to
 | `holds_keys` | `true` when the supervisor holds its harnesses' store keys when their owners choose (below). Optional; added in `1.7`. |
 | `name` | What the supervisor is called: the name it was given (`--name`, `Connection:Name`), or its host name, 1 to 64 characters ([below](#its-name-name)). Optional; added in `1.9`. |
 | `os`, `architecture`, `version` | The rest of the host report, as the heartbeat carries it ([below](#post-supervisorsidheartbeat)), so that the platform has the supervisor's host, and can judge it Official ([below](#the-build-build)), from enrolment. Each optional; added in `1.10`. |
+| `deployment` | Where the supervisor is deployed, as the heartbeat carries it ([below](#where-it-is-deployed-deployment)). Optional; added in `1.13`. |
 
 A supervisor enrols when the platform says it isn't enrolled: at its first heartbeat (`409`), and when asking for its
 store key (`409`, [store-key.md](store-key.md)). Enrolling with the key already enrolled is harmless; enrolling a new key
@@ -132,6 +133,7 @@ Body: [`signed-beat`](schemas/signed-beat.schema.json), signed in the body ([sig
 | `os`, `architecture`, `version` | The host report: the operating system as a person names it (`Ubuntu 24.04.3 LTS`), `x64` or `arm64`, and the supervisor program's version. Shown to its owners, never relied on, and not signed. |
 | `build` | Part of the host report: the build digest ([below](#the-build-build)). Optional; added in `1.1`. |
 | `key_source`, `key_protection` | Part of the host report: the store key's source and what protects the store ([below](#the-stores-protection-key_source-and-key_protection)). Optional; added in `1.4`. |
+| `deployment` | Part of the host report: where the supervisor is deployed ([below](#where-it-is-deployed-deployment)). Optional; added in `1.13`. |
 
 A supervisor beats every **30 seconds**. The platform counts it connected while beats arrive within **90 seconds** of
 each other (cogito2 ADR-0216), and disconnected after. The host report goes with the first beat after the supervisor
@@ -179,6 +181,34 @@ with enrolment and with the host report, and each is left out when the superviso
 doesn't say. A later minor version may add a value: a reader treats one it doesn't know as absent. Neither field
 carries the key or anything about where it is kept. They are shown to owners and grant nothing: anything a program
 sends can be repeated by another, so they prove nothing. A platform that doesn't know them ignores them.
+
+### Where it is deployed: `deployment`
+
+Since `1.13`, where the supervisor is deployed, so that its owners can upgrade or remove it without saying again where it
+is ([ADR-0090](../docs/architecture/0090-a-supervisor-reports-its-deployment-setting-whole.md), cogito2 ADR-0609): a
+JSON object of at most 16 keys, each 1 to 32 lower-case letters, digits and single underscores
+(`^[a-z0-9]+(_[a-z0-9]+)*$`), and each value a string of 1 to 256 characters. It goes with enrolment and with the host
+report, and is left out when the supervisor has none. The platform keeps it without reading it, and drops the whole
+object when it breaks these rules, so a supervisor leaves out a key that would. In this repository's supervisors it is
+the setting `Deployment` as the deployment sets it: each template in the container's environment (`Deployment__stack`,
+…), and `local`'s installer in the unit it writes; a key it can't know is left out.
+
+| Kind | Key | What it names |
+|---|---|---|
+| `gcp` | `project` | The group's project ([ADR-0069](../docs/architecture/0069-a-gcp-supervisor-acts-in-a-project-of-its-groups-own.md)). |
+| `gcp` | `region` | The region the supervisor's worker pool runs in. |
+| `azure` | `resource_group` | The resource group the supervisor is deployed in. |
+| `azure` | `name` | The deployment's `name`: its container app, and its entries' prefix in the vault. |
+| `azure` | `harness_group` | The resource group of its harnesses ([ADR-0031](../docs/architecture/0031-an-azure-supervisor-acts-in-one-resource-group-it-is-given.md)). |
+| `aws` | `stack` | The CloudFormation stack. |
+| `aws` | `region` | The stack's region. |
+| `aws` | `store_name` | The prefix of its secrets in Secrets Manager ([ADR-0053](../docs/architecture/0053-a-supervisors-store-may-be-secrets-manager.md)). |
+| `aws` | `settings_parameter` | The SSM parameter holding its settings, as it was given. |
+| `local` | `unit` | The installation's name, as `--unit` takes it (`supervisor`, `edge-2`). |
+
+A fork's kind reports keys of its own, and a reader ignores a key, or a kind, it doesn't know. The values are names,
+never credentials: they are shown to owners and grant nothing, and anything a program sends can be repeated by another,
+so they prove nothing. A platform before `1.13` ignores `deployment`.
 
 | Answer | Meaning | What a supervisor does |
 |---|---|---|

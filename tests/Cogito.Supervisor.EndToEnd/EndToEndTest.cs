@@ -94,10 +94,13 @@ public abstract class EndToEndTest
         return this.Run(arguments);
     }
 
+    /// <summary>What each variant this test starts has in its environment, as a template sets it.</summary>
+    protected Dictionary<string, string> VariantEnvironment { get; } = [];
+
     /// <summary>Starts the variant with exactly <paramref name="arguments"/>.</summary>
     protected SupervisorRun Run(IEnumerable<string> arguments)
     {
-        var run = SupervisorRun.Start(arguments);
+        var run = SupervisorRun.Start(arguments, this.VariantEnvironment);
         this.runs.Add(run);
         return run;
     }
