@@ -11,7 +11,8 @@ managed identity reaches Azure ([the container README](../container/README.md)).
 | [`main.bicep`](main.bicep) | The identity, its role on the harnesses' group, the vault (unless one is given), the Container Apps environment and the app. |
 | [`harness-group.bicep`](harness-group.bicep) | *Contributor* for the identity on the harnesses' group alone, a module scoped there. |
 | [`vault.bicep`](vault.bicep) | The identity's roles on the vault, a module scoped to the vault's group. |
-| [`appsettings.json`](appsettings.json) | The supervisor's settings, mounted at `/settings/appsettings.json`. An example: edit it. |
+| [`kept-settings.bicep`](kept-settings.bicep) | The settings the app runs with, read back from it for a redeploy that gives none (ADR-0085). |
+| [`appsettings.json`](appsettings.json) | The supervisor's settings, given as `settings` and mounted at `/settings/appsettings.json`. An example: edit it. |
 
 ## What it makes
 
@@ -142,7 +143,7 @@ only the disk and the address.
 4. **A supervisor in the web app**. Copy the connection key it shows. Its environments are the regions its settings
    list (cogito2 feature 0244): you don't choose one when adding it.
 
-5. **The settings**: edit `appsettings.json` beside the template.
+5. **The settings**: edit `appsettings.json` (or a copy of it), which the deployment is given as `settings`.
 
    | Setting | What |
    |---|---|
@@ -154,7 +155,8 @@ only the disk and the address.
 
 ```bash
 az deployment group create -g supervisor -f deploy/azure/main.bicep \
-  -p name=eu-1 harnessGroup=harnesses version=<version> connectionKey=<connection key>
+  -p name=eu-1 harnessGroup=harnesses version=<version> connectionKey=<connection key> \
+     settings=@deploy/azure/appsettings.json
 ```
 
 `name` is the supervisor's: its resources', and what its secrets in the vault begin with. It is also what the
@@ -168,7 +170,8 @@ name and the first's `vaultId`, to a group of its own:
 ```bash
 az group create -n supervisor-2 -l westeurope
 az deployment group create -g supervisor-2 -f deploy/azure/main.bicep \
-  -p name=eu-2 vault=<vaultId> harnessGroup=harnesses version=<version> connectionKey=<its connection key>
+  -p name=eu-2 vault=<vaultId> harnessGroup=harnesses version=<version> connectionKey=<its connection key> \
+     settings=@deploy/azure/appsettings.json
 ```
 
 Every supervisor on the vault can read every secret in it: they are one organization's, each already able to run
@@ -179,8 +182,31 @@ Within a few minutes the web app shows the supervisor present, and its catalogue
 list. The identity's roles can take a minute or two to reach Azure: until they do, the supervisor can't open its vault,
 exits `2` and is started again by Container Apps.
 
-A new version, or changed settings, is the same command again (`connectionKey` is then not read: the vault holds the
-connection). Its revision replaces the running one, and comes back as the same supervisor, from its vault.
+A first deploy gives `settings`: without them, and with no app yet to read them from, it fails naming the container
+app it couldn't find, and makes no app.
+
+### A new version
+
+From a clone of this repository at the version's tag:
+
+```bash
+az deployment group create -g <group> -f deploy/azure/main.bicep \
+  -p name=<name> harnessGroup=<harnessGroup> version=<version>
+```
+
+It needs neither the connection key nor the settings: the app keeps the settings it runs with, which
+`kept-settings.bicep` reads back from it, and the vault keeps its connection (ADR-0085). Its revision replaces the
+running one, and comes back as the same supervisor, from its vault. Reading the settings back needs
+`Microsoft.App/containerApps/listSecrets/action` on the app, which *Contributor* has.
+
+### Changed settings
+
+The same command, with the changed settings:
+
+```bash
+az deployment group create -g <group> -f deploy/azure/main.bicep \
+  -p name=<name> harnessGroup=<harnessGroup> version=<version> settings=@deploy/azure/appsettings.json
+```
 
 ## Its log
 
@@ -213,8 +239,20 @@ az deployment group create -g supervisor -f deploy/azure/main.bicep \
   -p name=<name> harnessGroup=harnesses version=<version> connectionKey=<new connection key>
 ```
 
+The settings are kept, as on [a new version](#a-new-version); give `settings` too to change them.
+
 Deleting and purging needs a role on the vault's secrets yourself (*Key Vault Secrets Officer*): the vault uses Azure
 RBAC, so *Owner* of the group isn't enough.
+
+## Upgrading
+
+An upgrade applies the new tag's template over what the last one made. A change to this template keeps every
+resource's identity, its type, name and scope (ADR-0086), so nothing the supervisor keeps is made again. A change that
+can't is listed here, under `### <version>`, naming the resource in backticks as the build's `templates` check prints
+it (`<type> <name expression>`), with the step you take before or after upgrading to that version. The check fails a
+change that loses a resource not named here.
+
+There are none yet.
 
 ## When it's refused
 

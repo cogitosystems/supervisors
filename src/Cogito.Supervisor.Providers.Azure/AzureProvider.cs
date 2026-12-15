@@ -38,12 +38,8 @@ internal sealed class AzureProvider(
 
     public static readonly TimeSpan AgentPoll = TimeSpan.FromSeconds(10);
 
-    // R7: how long cloud-init is waited for.
+    // R7: how long the bootstrap is waited for.
     public static readonly TimeSpan BootstrapTimeout = TimeSpan.FromMinutes(15);
-
-    // R7: the one script run besides the launcher and the bundle's: it waits for cloud-init and says how it ended (0 done,
-    // 1 an error, 2 done with warnings).
-    public const string ReadyScript = "cloud-init status --wait --long";
 
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
@@ -143,11 +139,11 @@ internal sealed class AzureProvider(
                 }
                 else
                 {
-                    await work.ReportAsync(MachinePhases.Provisioning, $"{vm.Name} is there already; checking its bootstrap.", ct);
+                    await work.ReportAsync(MachinePhases.Provisioning, $"{vm.Name} is there already; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent, then checking its bootstrap.", ct);
                     vm = await this.RunningAsync(vm, ct);
                 }
 
-                await this.ReadyAsync(vm, made, ct);
+                await this.ReadyAsync(work, vm, made, ct);
                 await work.ReportAsync(MachinePhases.Provisioning, $"{vm.Name} is made and bootstrapped: {vm.Size} in {vm.Region}.", ct);
             },
             cancellationToken);
@@ -160,11 +156,11 @@ internal sealed class AzureProvider(
             async ct =>
             {
                 var vm = await this.FindAsync(work.Machine.Id, ct) ?? throw NoServer(work.Machine.Id);
-                await work.ReportAsync(MachinePhases.Starting, $"Starting {vm.Name}.", ct);
+                await work.ReportAsync(MachinePhases.Starting, $"Starting {vm.Name}; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent.", ct);
                 vm = await this.RunningAsync(vm, ct);
                 if (!await this.AgentAsync(vm, ct))
                 {
-                    throw new WorkFailedException($"{vm.Name}'s VM agent did not report ready within {AgentTimeout.TotalMinutes:0} minutes.");
+                    throw await this.AgentNotReadyAsync(vm, $"{vm.Name}'s VM agent did not report ready within {AgentTimeout.TotalMinutes:0} minutes.", ct);
                 }
             },
             cancellationToken);
@@ -223,7 +219,7 @@ internal sealed class AzureProvider(
             work,
             async (vm, ct) =>
             {
-                await work.ReportAsync(MachinePhases.Rebooting, $"Restarting {vm.Name} through Azure.", ct);
+                await work.ReportAsync(MachinePhases.Rebooting, $"Restarting {vm.Name} through Azure; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent.", ct);
                 await cloud.RestartAsync(vm.Name, ct);
                 logger.LogInformation("Restarted {Vm} for machine {Machine}: {Size} in {Region}.", vm.Name, work.Machine.Id, vm.Size, vm.Region);
                 if (!await this.AgentAsync(vm, ct))
@@ -376,7 +372,7 @@ internal sealed class AzureProvider(
 
         if (!await this.AgentAsync(vm, cancellationToken))
         {
-            throw new WorkFailedException($"{vm.Name}'s VM agent did not report ready within {AgentTimeout.TotalMinutes:0} minutes.");
+            throw await this.AgentNotReadyAsync(vm, $"{vm.Name}'s VM agent did not report ready within {AgentTimeout.TotalMinutes:0} minutes.", cancellationToken);
         }
 
         return vm;
@@ -431,7 +427,7 @@ internal sealed class AzureProvider(
 
         var architecture = types.First(offered => string.Equals(offered.Type, type, StringComparison.OrdinalIgnoreCase)).Specification.Architecture;
         var rid = RidOf(architecture);
-        var userData = CloudInit.Render(VmBundles.Choose(version, work.Assignment.Bundles, rid));
+        var userData = MachineBootstrap.Render(VmBundles.Choose(version, work.Assignment.Bundles, rid));
 
         var name = NameOf(machine);
         var trustedLaunch = await sizes.TrustedLaunchAsync(region, type, cancellationToken);
@@ -460,7 +456,7 @@ internal sealed class AzureProvider(
             logger.LogWarning("{Vm} has no TPM: {Size} can't have Trusted Launch, so machine {Machine} is a weak host, whose disk alone opens its stores (ADR-0058).", name, type, machine);
         }
 
-        await work.ReportAsync(MachinePhases.Provisioning, $"{name} is made; waiting for its agent and bootstrap.", cancellationToken);
+        await work.ReportAsync(MachinePhases.Provisioning, $"{name} is made; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent.", cancellationToken);
         return vm;
     }
 
@@ -477,38 +473,90 @@ internal sealed class AzureProvider(
         return vm with { Power = VmPower.Running };
     }
 
-    // R7: the VM's agent ready, then cloud-init done. A bootstrap that failed on a VM this provision made deletes it, so the
+    // R7: the VM's agent ready, then its bootstrap done. A bootstrap that failed on a VM this provision made deletes it, so the
     // next attempt makes it again; one on a VM found there already, which may hold harnesses, keeps it, and the platform
-    // deprovisions the machine and provisions it again.
-    private async Task ReadyAsync(MachineVm vm, bool made, CancellationToken cancellationToken)
+    // deprovisions the machine and provisions it again. Before either fails, what the VM wrote is read and logged in full,
+    // and its last lines end the failure (#44): its serial log when its agent is never ready, else the bootstrap's status
+    // and the end of its log.
+    private async Task ReadyAsync(IMachineWorkReporter work, MachineVm vm, bool made, CancellationToken cancellationToken)
     {
         if (!await this.AgentAsync(vm, cancellationToken))
         {
-            throw new WorkFailedException($"{vm.Name}'s VM agent did not report ready within {AgentTimeout.TotalMinutes:0} minutes.");
+            throw await this.AgentNotReadyAsync(vm, $"{vm.Name}'s VM agent did not report ready within {AgentTimeout.TotalMinutes:0} minutes.", cancellationToken);
         }
 
-        var bootstrap = await cloud.RunAsync(vm.Name, ReadyScript, new Dictionary<string, string>(), new Dictionary<string, string>(), BootstrapTimeout, cancellationToken);
+        var ready = $"{vm.Name}'s agent is ready; waiting up to {BootstrapTimeout.TotalMinutes:0} minutes for its bootstrap.";
+        logger.LogInformation("{Vm}: {Message}", vm.Name, ready);
+        await work.ReportAsync(MachinePhases.Provisioning, ready, cancellationToken);
+
+        var bootstrap = await cloud.RunAsync(vm.Name, MachineBootstrap.ReadyScript, new Dictionary<string, string>(), new Dictionary<string, string>(), BootstrapTimeout, cancellationToken);
         if (bootstrap.TimedOut)
         {
-            throw new WorkFailedException($"{vm.Name}'s bootstrap did not finish within {BootstrapTimeout.TotalMinutes:0} minutes.");
+            var log = await this.BootstrapLogAsync(vm, bootstrap, cancellationToken);
+            throw new WorkFailedException(MachineOutput.EndingWith($"{vm.Name}'s bootstrap did not finish within {BootstrapTimeout.TotalMinutes:0} minutes.", log));
         }
 
-        if (bootstrap.ExitCode is 0 or 2)
+        if (bootstrap.ExitCode is 0)
         {
             return;
         }
 
         var said = bootstrap.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "it said nothing";
+        var written = await this.BootstrapLogAsync(vm, bootstrap, cancellationToken);
         if (!made)
         {
             logger.LogWarning("{Vm}'s bootstrap failed ({Said}): it was there already, and may hold machine {Machine}'s harnesses, so it is kept.", vm.Name, said, vm.MachineTag);
-            throw new WorkFailedException(
-                $"{vm.Name}'s bootstrap failed ({said}); it was there already, and is kept: the platform deprovisions the machine and provisions it again.");
+            throw new WorkFailedException(MachineOutput.EndingWith(
+                $"{vm.Name}'s bootstrap failed ({said}); it was there already, and is kept: the platform deprovisions the machine and provisions it again.", written));
         }
 
         logger.LogWarning("{Vm}'s bootstrap failed ({Said}): deleting it.", vm.Name, said);
         await this.DeleteAsync(vm, vm.MachineTag, cancellationToken);
-        throw new WorkFailedException($"{vm.Name}'s bootstrap failed ({said}), so it was deleted: the next attempt makes it again.");
+        throw new WorkFailedException(MachineOutput.EndingWith($"{vm.Name}'s bootstrap failed ({said}), so it was deleted: the next attempt makes it again.", written));
+    }
+
+    // #44: a VM whose agent is never ready, as the failure saying so, ended by the last lines of its serial log, all of
+    // which is logged; a log that can't be read (a VM made before boot diagnostics were enabled) is logged and leaves the
+    // failure as it is.
+    private async Task<WorkFailedException> AgentNotReadyAsync(MachineVm vm, string failure, CancellationToken cancellationToken)
+    {
+        string output;
+        try
+        {
+            output = await cloud.SerialLogAsync(vm.Name, cancellationToken);
+        }
+        catch (WorkFailedException failed)
+        {
+            logger.LogWarning("{Vm}'s serial log could not be read: {Reason}", vm.Name, failed.Message);
+            return new WorkFailedException(failure);
+        }
+
+        logger.LogWarning("{Vm}'s VM agent is not ready. The end of its serial log:\n{Output}", vm.Name, MachineOutput.Written(output));
+        return new WorkFailedException(MachineOutput.EndingWith(failure, output));
+    }
+
+    // #44: a bootstrap that failed or ran out of time: its status file, said already, and the end of its log, read
+    // now through Run Command, both logged; the end of the log is returned, empty when it couldn't be read.
+    private async Task<string> BootstrapLogAsync(MachineVm vm, RunResult bootstrap, CancellationToken cancellationToken)
+    {
+        var log = string.Empty;
+        try
+        {
+            var read = await cloud.RunAsync(
+                vm.Name, MachineBootstrap.LogScript, new Dictionary<string, string>(), new Dictionary<string, string>(), SetupActions.ReadTimeout, cancellationToken);
+            log = read.TimedOut ? string.Empty : read.Output;
+        }
+        catch (WorkFailedException failed)
+        {
+            logger.LogWarning("{Vm}'s bootstrap log could not be read: {Reason}", vm.Name, failed.Message);
+        }
+
+        logger.LogWarning(
+            "{Vm}'s bootstrap did not succeed. Its status said:\n{Status}\nThe end of /var/log/cogito/bootstrap.log:\n{Log}",
+            vm.Name,
+            MachineOutput.Written(bootstrap.Output),
+            MachineOutput.Written(log));
+        return log;
     }
 
     // R7: whether the VM's agent reports ready within its time, asked every AgentPoll.

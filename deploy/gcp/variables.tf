@@ -16,8 +16,9 @@ variable "supervisor_version" {
 }
 
 variable "connection_key" {
-  description = "The connection key the web app showed when the supervisor was added. Read only while the store holds no connection (ADR-0023)."
+  description = "The connection key the web app showed when the supervisor was added: needed only for its first deploy, or a new key. Read only while the store holds no connection (ADR-0023)."
   type        = string
+  default     = ""
   sensitive   = true
 }
 

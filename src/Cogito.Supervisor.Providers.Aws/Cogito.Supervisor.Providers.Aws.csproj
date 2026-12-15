@@ -13,6 +13,7 @@
     <PackageReference Include="AWSSDK.IdentityManagement" />
     <PackageReference Include="AWSSDK.SecretsManager" />
     <PackageReference Include="AWSSDK.SecurityToken" />
+    <PackageReference Include="AWSSDK.ServiceQuotas" />
     <PackageReference Include="AWSSDK.SimpleSystemsManagement" />
   </ItemGroup>
 

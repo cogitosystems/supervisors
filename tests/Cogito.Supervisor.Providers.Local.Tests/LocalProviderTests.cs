@@ -67,7 +67,7 @@ public sealed partial class LocalProviderTests : IDisposable
         await Assert.That(work.Reports[^1].Phase).IsEqualTo(WorkPhases.Started);
         await Assert.That(work.Reports[^1].Message).IsEqualTo("The gateway is started at version 1.2.0.");
         await Assert.That(work.Reports.Select(report => report.Message)).Contains("Downloading 1.2.0.");
-        await Assert.That(work.Reports.Select(report => report.Message)).Contains("Installing 1.2.0.");
+        await Assert.That(work.Reports.Select(report => report.Message)).Contains("Installing 1.2.0; waiting up to 15 minutes for Setup.");
 
         // the bundle is not kept once installed, and the key is in no argument, file or log line
         await Assert.That(File.Exists(this.Downloaded("1.2.0"))).IsFalse();

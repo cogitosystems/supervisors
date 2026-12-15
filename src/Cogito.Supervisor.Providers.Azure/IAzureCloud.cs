@@ -44,6 +44,10 @@ internal interface IAzureCloud
     // Its VM agent reports ready.
     Task<bool> AgentReadyAsync(string name, CancellationToken ct);
 
+    // The end of its serial console's log, from boot diagnostics (#44): what the boot and cloud-init wrote, read when its
+    // agent is never ready, as nothing can be run on it; empty: none yet.
+    Task<string> SerialLogAsync(string name, CancellationToken ct);
+
     // Runs a script on the VM through managed Run Command, as root, synchronously, and deletes the run command after it:
     // its parameters are the script's environment, its protected parameters too, and never returned by a read.
     Task<RunResult> RunAsync(

@@ -13,6 +13,14 @@
   <ItemGroup>
     <PackageReference Include="Bullseye" />
     <PackageReference Include="SimpleExec" />
+    <!-- the Bicep CLI for this machine, which the target templates builds deploy/azure with (ADR-0086); its path,
+         BicepPath, which the package's props set, is written into the program below -->
+    <PackageReference Include="Azure.Bicep.CommandLine.$(NETCoreSdkPortableRuntimeIdentifier)" ExcludeAssets="compile;runtime;contentFiles;native" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="BicepPath" Value="$(BicepPath)" />
+    <InternalsVisibleTo Include="Cogito.Supervisor.Build.Tests" />
   </ItemGroup>
 
   <ItemGroup>

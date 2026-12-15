@@ -10,6 +10,8 @@ using Amazon.SecretsManager;
 using Amazon.SecretsManager.Model;
 using Amazon.SecurityToken;
 using Amazon.SecurityToken.Model;
+using Amazon.ServiceQuotas;
+using Amazon.ServiceQuotas.Model;
 using Amazon.SimpleSystemsManagement;
 using Amazon.SimpleSystemsManagement.Model;
 using Microsoft.Extensions.Logging;
@@ -21,9 +23,10 @@ using SsmInstanceInformationFilter = Amazon.SimpleSystemsManagement.Model.Instan
 
 namespace Cogito.Supervisor.Providers.Aws;
 
-// IAwsCloud over the AWS SDK, as its default credentials: the task role in ECS (ADR-0050). EC2 and SSM clients per region,
-// Secrets Manager in the store's region, STS and IAM global. What AWS refuses is a WorkFailedException carrying AWS's error
-// code and message, which never carry a secret's value. Built here and proven by Procedure A (feature 0010 session 3).
+// IAwsCloud over the AWS SDK, as its default credentials: the task role in ECS (ADR-0050). EC2, SSM and Service Quotas
+// clients per region, Secrets Manager in the store's region, STS and IAM global. What AWS refuses is a WorkFailedException
+// carrying AWS's error code and message, which never carry a secret's value. Built here and proven by Procedure A (feature
+// 0010 session 3).
 internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger<SdkAwsCloud> logger) : IAwsCloud
 {
     // How long a state change is waited for, and how often it is asked; how often a command is asked after.
@@ -54,6 +57,7 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
 
     private readonly ConcurrentDictionary<string, AmazonEC2Client> ec2 = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AmazonSimpleSystemsManagementClient> ssm = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, AmazonServiceQuotasClient> serviceQuotas = new(StringComparer.Ordinal);
     private readonly Lazy<AmazonSecretsManagerClient> secrets = new(() => new AmazonSecretsManagerClient(RegionEndpoint.GetBySystemName(keysRegion)));
     private readonly Lazy<AmazonSecurityTokenServiceClient> sts = new(() => new AmazonSecurityTokenServiceClient(RegionEndpoint.GetBySystemName(keysRegion)));
     private readonly Lazy<AmazonIdentityManagementServiceClient> iam = new(() => new AmazonIdentityManagementServiceClient());
@@ -288,6 +292,24 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
         AskAsync($"reboot {AwsProvider.NameOf(instance)} ({instance.Id})", async () =>
             await this.Ec2(instance.Region).RebootInstancesAsync(new RebootInstancesRequest { InstanceIds = [instance.Id] }, ct));
 
+    // The latest output, which only a Nitro instance offers: on any other, what EC2 kept at its last boot.
+    public Task<string> ConsoleOutputAsync(MachineInstance instance, CancellationToken ct) =>
+        AskAsync($"read {AwsProvider.NameOf(instance)}'s console output ({instance.Id})", async () =>
+        {
+            var ec2 = this.Ec2(instance.Region);
+            GetConsoleOutputResponse response;
+            try
+            {
+                response = await ec2.GetConsoleOutputAsync(new GetConsoleOutputRequest { InstanceId = instance.Id, Latest = true }, ct);
+            }
+            catch (AmazonEC2Exception exception) when (exception.ErrorCode == "UnsupportedOperation")
+            {
+                response = await ec2.GetConsoleOutputAsync(new GetConsoleOutputRequest { InstanceId = instance.Id }, ct);
+            }
+
+            return string.IsNullOrEmpty(response.Output) ? string.Empty : Encoding.UTF8.GetString(Convert.FromBase64String(response.Output));
+        });
+
     public Task TerminateAsync(MachineInstance instance, CancellationToken ct) =>
         AskAsync($"terminate {AwsProvider.NameOf(instance)} ({instance.Id})", async () =>
         {
@@ -434,6 +456,54 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
             }
 
             return (IReadOnlyList<PermissionProbe>)[.. probes.Where(denied.Contains)];
+        });
+
+    // Feature 0075 R2: the account's value, or AWS's default where Service Quotas holds none of the account's.
+    public Task<double?> QuotaAsync(string region, string code, CancellationToken ct) =>
+        AskAsync($"read EC2's quota {code} in {region}", async () =>
+        {
+            var client = this.ServiceQuotas(region);
+            try
+            {
+                var applied = await client.GetServiceQuotaAsync(new GetServiceQuotaRequest { ServiceCode = "ec2", QuotaCode = code }, ct);
+                return (double?)applied.Quota?.Value;
+            }
+            catch (NoSuchResourceException)
+            {
+            }
+
+            try
+            {
+                var standing = await client.GetAWSDefaultServiceQuotaAsync(new GetAWSDefaultServiceQuotaRequest { ServiceCode = "ec2", QuotaCode = code }, ct);
+                return (double?)standing.Quota?.Value;
+            }
+            catch (NoSuchResourceException)
+            {
+                return null;
+            }
+        });
+
+    // Feature 0075 R1: every owner's, as the quota is the account's; spot instances count against quotas of their own.
+    public Task<IReadOnlyList<RunningInstance>> RunningAsync(string region, CancellationToken ct) =>
+        AskAsync($"list the instances running in {region}", async () =>
+        {
+            var running = new List<RunningInstance>();
+            string? next = null;
+            do
+            {
+                var page = await this.Ec2(region).DescribeInstancesAsync(
+                    new DescribeInstancesRequest { Filters = [new Ec2Filter { Name = "instance-state-name", Values = ["pending", "running"] }], NextToken = next }, ct);
+                running.AddRange((page.Reservations ?? [])
+                    .SelectMany(reservation => reservation.Instances ?? [])
+                    .Where(instance => instance.InstanceLifecycle != InstanceLifecycleType.Spot)
+                    .Select(instance => new RunningInstance(
+                        instance.InstanceType?.Value ?? string.Empty,
+                        (instance.CpuOptions?.CoreCount ?? 0) * (instance.CpuOptions?.ThreadsPerCore ?? 1))));
+                next = page.NextToken;
+            }
+            while (!string.IsNullOrEmpty(next));
+
+            return (IReadOnlyList<RunningInstance>)running;
         });
 
     public Task<SourceImage> DebianImageAsync(string region, string arch, CancellationToken ct) =>
@@ -632,6 +702,9 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
         };
 
     private AmazonEC2Client Ec2(string region) => this.ec2.GetOrAdd(region, name => new AmazonEC2Client(RegionEndpoint.GetBySystemName(name)));
+
+    private AmazonServiceQuotasClient ServiceQuotas(string region) =>
+        this.serviceQuotas.GetOrAdd(region, name => new AmazonServiceQuotasClient(RegionEndpoint.GetBySystemName(name)));
 
     private AmazonSimpleSystemsManagementClient Ssm(string region) =>
         this.ssm.GetOrAdd(region, name => new AmazonSimpleSystemsManagementClient(RegionEndpoint.GetBySystemName(name)));

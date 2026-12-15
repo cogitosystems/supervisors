@@ -18,7 +18,7 @@ public sealed partial class AzureProviderTests
 
         await Assert.That(this.cloud.Vms[Vm].Power).IsEqualTo(VmPower.Running);
         await Assert.That(this.cloud.Calls.IndexOf(nameof(IAzureCloud.StartAsync))).IsLessThan(this.cloud.Calls.LastIndexOf(nameof(IAzureCloud.AgentReadyAsync)));
-        await Assert.That(work.Reports).IsEquivalentTo([(MachinePhases.Starting, (string?)$"Starting {Vm}.")]);
+        await Assert.That(work.Reports).IsEquivalentTo([(MachinePhases.Starting, (string?)$"Starting {Vm}; waiting up to 10 minutes for its agent.")]);
         await Assert.That(this.cloud.Runs).IsEmpty();
         await Assert.That(this.logger.Lines).Contains($"Information: Started {Vm} for machine {Assignments.Machine}: Standard_B2s in westeurope.");
     }
@@ -167,7 +167,7 @@ public sealed partial class AzureProviderTests
 
         await this.Provider().RebootAsync(work, CancellationToken.None);
 
-        await Assert.That(work.Reports).IsEquivalentTo([(MachinePhases.Rebooting, (string?)$"Restarting {Vm} through Azure.")]);
+        await Assert.That(work.Reports).IsEquivalentTo([(MachinePhases.Rebooting, (string?)$"Restarting {Vm} through Azure; waiting up to 10 minutes for its agent.")]);
         await Assert.That(this.cloud.Restarted).IsEquivalentTo([Vm]);
         await Assert.That(this.cloud.Runs).IsEmpty();
         await Assert.That(this.cloud.Calls.LastIndexOf(nameof(IAzureCloud.AgentReadyAsync))).IsGreaterThan(this.cloud.Calls.IndexOf(nameof(IAzureCloud.RestartAsync)));
@@ -376,7 +376,7 @@ public sealed partial class AzureProviderTests
     {
         var bundle = new WorkBundle("linux-x64", "https://releases.example/it's/echo.tar.gz", Assignments.Sha256("1.2.0", "linux-x64"));
 
-        var script = CloudInit.Render(bundle);
+        var script = MachineBootstrap.Render(bundle);
 
         await Assert.That(script).StartsWith("#!/bin/sh\n");
         await Assert.That(script).Contains("url='https://releases.example/it'\\''s/echo.tar.gz'");
@@ -424,13 +424,13 @@ public sealed partial class AzureProviderTests
         }
     }
 
-    // What each run command ran: cloud-init's wait, the bundle script's action, or Setup's target.
+    // What each run command ran: the bootstrap's wait, the bundle script's action, or Setup's target.
     private List<string> Scripts()
     {
         lock (this.cloud.Runs)
         {
             return [.. this.cloud.Runs.Select(run =>
-                run.Script == AzureProvider.ReadyScript ? "cloud-init"
+                run.Script == MachineBootstrap.ReadyScript ? "bootstrap"
                 : run.Script == VmBundles.Script ? run.Parameters[VmBundles.ActionParameter]
                 : run.Parameters[RunCommandLauncher.ArgumentsParameter].Split(' ')[0])];
         }

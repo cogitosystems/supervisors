@@ -87,5 +87,5 @@ internal static class AwsCloudInit
 
     // The instance's user data: the agent, then the assignment's bundle for its runtime identifier.
     public static string Render(WorkBundle bundle, string region, string architecture) =>
-        CloudInit.Render(bundle, Steps(region, architecture));
+        MachineBootstrap.Render(bundle, Steps(region, architecture));
 }

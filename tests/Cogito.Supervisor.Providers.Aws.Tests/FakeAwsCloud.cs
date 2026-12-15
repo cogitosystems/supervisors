@@ -53,6 +53,11 @@ internal sealed class FakeAwsCloud : IAwsCloud
 
     public bool? AgentOnlineAfterReboot { get; set; }
 
+    // What an instance's console holds; and what reading it throws, as AWS refusing it.
+    public string ConsoleOutput { get; set; } = string.Empty;
+
+    public Exception? ConsoleFailure { get; set; }
+
     // A call that never answers, by name, to test a check's limit.
     public string? Hang { get; set; }
 
@@ -84,6 +89,17 @@ internal sealed class FakeAwsCloud : IAwsCloud
     public ConcurrentDictionary<string, (string Value, IReadOnlyDictionary<string, string> Tags, SecretState State)> Secrets { get; } = new();
 
     public List<string> SecretsRead { get; } = [];
+
+    // EC2's quotas by region and code (null: Service Quotas holds none); one not set is QuotaDefault.
+    public Dictionary<(string Region, string Code), double?> Quotas { get; } = [];
+
+    public double QuotaDefault { get; set; } = 64;
+
+    // What QuotaAsync throws, as Service Quotas refusing.
+    public Exception? QuotaFailure { get; set; }
+
+    // The instances counted against quotas, by region.
+    public Dictionary<string, List<RunningInstance>> Running { get; } = [];
 
     public Task AuthenticateAsync(CancellationToken ct) => this.Call(nameof(this.AuthenticateAsync), ct, () => this.AuthenticationFailure is { } failure ? throw failure : 0);
 
@@ -152,6 +168,9 @@ internal sealed class FakeAwsCloud : IAwsCloud
             return this.Instances.TryRemove(instance.Id, out _);
         });
 
+    public Task<string> ConsoleOutputAsync(MachineInstance instance, CancellationToken ct) =>
+        this.Call(nameof(this.ConsoleOutputAsync), ct, () => this.ConsoleFailure is { } failure ? throw failure : this.ConsoleOutput);
+
     public Task<bool> AgentOnlineAsync(MachineInstance instance, DateTimeOffset? since, CancellationToken ct) =>
         this.Call(nameof(this.AgentOnlineAsync), ct, () =>
         {
@@ -177,6 +196,13 @@ internal sealed class FakeAwsCloud : IAwsCloud
 
     public Task<IReadOnlyList<PermissionProbe>> DeniedAsync(IReadOnlyList<PermissionProbe> probes, CancellationToken ct) =>
         this.Call(nameof(this.DeniedAsync), ct, () => (IReadOnlyList<PermissionProbe>)[.. probes.Where(this.Denied.Contains)]);
+
+    public Task<double?> QuotaAsync(string region, string code, CancellationToken ct) =>
+        this.Call(nameof(this.QuotaAsync), ct, () =>
+            this.QuotaFailure is { } failure ? throw failure : this.Quotas.TryGetValue((region, code), out var value) ? value : this.QuotaDefault);
+
+    public Task<IReadOnlyList<RunningInstance>> RunningAsync(string region, CancellationToken ct) =>
+        this.Call(nameof(this.RunningAsync), ct, () => (IReadOnlyList<RunningInstance>)[.. this.Running.GetValueOrDefault(region) ?? []]);
 
     public Task<SourceImage> DebianImageAsync(string region, string arch, CancellationToken ct) =>
         this.Call(nameof(this.DebianImageAsync), ct, () => this.Debian[(region, arch)]);

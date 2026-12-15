@@ -70,6 +70,11 @@ internal sealed class FakeAzureCloud : IAzureCloud
     // Whether a VM's agent reports ready once it has been restarted; null: as before.
     public bool? AgentReadyAfterRestart { get; set; }
 
+    // The end of a VM's serial log; and what reading it throws, as Azure refusing it.
+    public string SerialLog { get; set; } = string.Empty;
+
+    public Exception? SerialLogFailure { get; set; }
+
     // A call that never answers, by name, to test a check's limit.
     public string? Hang { get; set; }
 
@@ -152,6 +157,9 @@ internal sealed class FakeAzureCloud : IAzureCloud
     public Task DeleteAsync(string name, CancellationToken ct) => this.Call(nameof(this.DeleteAsync), ct, () => this.Vms.TryRemove(name, out _));
 
     public Task<bool> AgentReadyAsync(string name, CancellationToken ct) => this.Call(nameof(this.AgentReadyAsync), ct, () => this.AgentReady);
+
+    public Task<string> SerialLogAsync(string name, CancellationToken ct) =>
+        this.Call(nameof(this.SerialLogAsync), ct, () => this.SerialLogFailure is { } failure ? throw failure : this.SerialLog);
 
     public Task<RunResult> RunAsync(
         string name,

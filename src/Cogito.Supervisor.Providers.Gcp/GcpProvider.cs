@@ -5,20 +5,21 @@ namespace Cogito.Supervisor.Providers.Gcp;
 
 // The provider gcp (feature 0051): a Compute Engine VM per machine the platform names (feature 0061, ADR-0075) in the
 // group's project (ADR-0069), with no external address, reaching out through its region's Cloud NAT (ADR-0070),
-// bootstrapped by cloud-init and driven by Setup over SSH as the supervisor's OS Login user (ADR-0068). The platform runs
-// each machine's lifecycle as machine work: provision makes the VM, machine-<id>, labelled cogito-machine=<id> and tagged
-// cogito-machine, at the machine's size with the provision's bundle (ADR-0077), in its environment's region alone, its
-// zones tried in turn (ADR-0072); start starts it; stop stops it; deprovision deletes it. Harness work acts on one
-// harness's gateway on its machine's VM alone, and never makes, starts, stops or deletes it: on a machine with no VM it
-// fails, but remove, which forgets the harness's key; on a VM that isn't running it fails. Every action finds the
-// machine's VM across its region's zones by its label, its zone never stored, and acts on it only when it is labelled as
-// the machine's and named for it; then Setup's status decides the rest (SetupActions), so each is safe to repeat. Work on
-// one machine, of either kind, and its reads, run one at a time under the machine's lock (MachineLocks); work on
-// different machines runs at once. Each VM is read with Setup's machine-status when it runs, and not read when it
-// doesn't. A harness whose owner chose its supervisor's custody has its key made in Secret Manager before its first
-// install, read by the supervisor at each install and sealed to the VM (R14, ADR-0056): the VM has no service account and
-// reads no secret, so two harnesses on it never read each other's key. The connection key goes on SSH's standard input.
-// VMs are Debian 13 with Shielded VM's vTPM where the image allows it.
+// bootstrapped by its startup script (ADR-0089) and driven by Setup over SSH as the supervisor's OS Login user
+// (ADR-0068). The platform runs each machine's lifecycle as machine work: provision makes the VM, machine-<id>,
+// labelled cogito-machine=<id> and tagged cogito-machine, at the machine's size with the provision's bundle (ADR-0077),
+// in its environment's region alone, its zones tried in turn (ADR-0072); start starts it; stop stops it; deprovision
+// deletes it. Harness work acts on one harness's gateway on its machine's VM alone, and never makes, starts, stops or
+// deletes it: on a machine with no VM it fails, but remove, which forgets the harness's key; on a VM that isn't running
+// it fails. Every action finds the machine's VM across its region's zones by its label, its zone never stored, and acts
+// on it only when it is labelled as the machine's and named for it; then Setup's status decides the rest
+// (SetupActions), so each is safe to repeat. Work on one machine, of either kind, and its reads, run one at a time
+// under the machine's lock (MachineLocks); work on different machines runs at once. Each VM is read with Setup's
+// machine-status when it runs, and not read when it doesn't. A harness whose owner chose its supervisor's custody has
+// its key made in Secret Manager before its first install, read by the supervisor at each install and sealed to the VM
+// (R14, ADR-0056): the VM has no service account and reads no secret, so two harnesses on it never read each other's
+// key. The connection key goes on SSH's standard input. VMs are Debian 13 with Shielded VM's vTPM where the image
+// allows it.
 internal sealed class GcpProvider(
     IGcpCloud cloud,
     ProviderContext context,
@@ -44,12 +45,8 @@ internal sealed class GcpProvider(
     // How long one login attempt may take while waiting.
     public static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
 
-    // R9: how long cloud-init is waited for.
+    // R9: how long the bootstrap is waited for.
     public static readonly TimeSpan BootstrapTimeout = TimeSpan.FromMinutes(15);
-
-    // R9: the one command run besides the launcher and the bundle's: it waits for cloud-init and says how it ended (0 done,
-    // 1 an error, 2 done with warnings).
-    public const string ReadyScript = "cloud-init status --wait --long";
 
     // R9, R16: what a login runs, which says which boot the VM is in, so that a reboot can be told to have happened.
     public const string BootScript = "cat /proc/sys/kernel/random/boot_id";
@@ -164,11 +161,11 @@ internal sealed class GcpProvider(
                 }
                 else
                 {
-                    await work.ReportAsync(MachinePhases.Provisioning, $"{vm.Name} is there already, in {vm.Zone}; checking its bootstrap.", ct);
+                    await work.ReportAsync(MachinePhases.Provisioning, $"{vm.Name} is there already, in {vm.Zone}; waiting up to {LoginTimeout.TotalMinutes:0} minutes for its login, then checking its bootstrap.", ct);
                     vm = await this.RunningAsync(vm, ct);
                 }
 
-                await this.ReadyAsync(vm, made, ct);
+                await this.ReadyAsync(work, vm, made, ct);
                 await work.ReportAsync(MachinePhases.Provisioning, $"{vm.Name} is made and bootstrapped: {vm.Type} in {vm.Zone}, {(vm.Tpm ? "with a vTPM" : "with no TPM")}.", ct);
             },
             cancellationToken);
@@ -182,11 +179,11 @@ internal sealed class GcpProvider(
             async (region, ct) =>
             {
                 var vm = await this.FindAsync(region, work.Machine.Id, ct) ?? throw NoServer(work.Machine.Id);
-                await work.ReportAsync(MachinePhases.Starting, vm.State is VmState.Running ? $"{vm.Name} is running already." : $"Starting {vm.Name} in {vm.Zone}.", ct);
+                await work.ReportAsync(MachinePhases.Starting, vm.State is VmState.Running ? $"{vm.Name} is running already; waiting up to {LoginTimeout.TotalMinutes:0} minutes for its login." : $"Starting {vm.Name} in {vm.Zone}; waiting up to {LoginTimeout.TotalMinutes:0} minutes for its login.", ct);
                 vm = await this.RunningAsync(vm, ct);
                 if (await this.LoginAsync(vm, null, ct) is null)
                 {
-                    throw new WorkFailedException($"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.");
+                    throw await this.NoLoginAsync(vm, $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.", ct);
                 }
             },
             cancellationToken);
@@ -244,7 +241,7 @@ internal sealed class GcpProvider(
             work,
             async (vm, ct) =>
             {
-                await work.ReportAsync(MachinePhases.Rebooting, $"Rebooting {vm.Name} in {vm.Zone}.", ct);
+                await work.ReportAsync(MachinePhases.Rebooting, $"Rebooting {vm.Name} in {vm.Zone}; waiting up to {LoginTimeout.TotalMinutes:0} minutes for its login.", ct);
                 var before = await this.BootAsync(vm, ct);
                 try
                 {
@@ -432,7 +429,7 @@ internal sealed class GcpProvider(
 
         if (await this.LoginAsync(vm, null, cancellationToken) is null)
         {
-            throw new WorkFailedException($"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.");
+            throw await this.NoLoginAsync(vm, $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.", cancellationToken);
         }
 
         return vm;
@@ -486,7 +483,7 @@ internal sealed class GcpProvider(
         }
 
         var architecture = type.Type.Specification.Architecture;
-        var userData = CloudInit.Render(VmBundles.Choose(version, work.Assignment.Bundles, RidOf(architecture)));
+        var startup = MachineBootstrap.Render(VmBundles.Choose(version, work.Assignment.Bundles, RidOf(architecture)));
         var name = NameOf(machine);
         await work.ReportAsync(MachinePhases.Provisioning, $"Making {name}, {type.Type.Type} in {region}.", cancellationToken);
 
@@ -501,7 +498,7 @@ internal sealed class GcpProvider(
             logger.LogInformation("Made the router and NAT cogito-{Region} for {Region}'s VMs.", region, region);
         }
 
-        var vm = await zones.CreateAsync(new VmRequest(machine, region, type.Type.Type, architecture, userData), type, cancellationToken);
+        var vm = await zones.CreateAsync(work, new VmRequest(machine, region, type.Type.Type, architecture, startup), type, cancellationToken);
         logger.LogInformation(
             "Made {Vm} for machine {Machine}: {Type} in {Zone}, {Tpm}.", name, machine, vm.Type, vm.Zone, vm.Tpm ? "with a vTPM" : "with no TPM");
         if (!vm.Tpm)
@@ -511,7 +508,7 @@ internal sealed class GcpProvider(
                 name, vm.Type, machine);
         }
 
-        await work.ReportAsync(MachinePhases.Provisioning, $"{name} is made in {vm.Zone}; waiting for its login and bootstrap.", cancellationToken);
+        await work.ReportAsync(MachinePhases.Provisioning, $"{name} is made in {vm.Zone}; waiting up to {LoginTimeout.TotalMinutes:0} minutes for its login.", cancellationToken);
         return vm;
     }
 
@@ -534,47 +531,99 @@ internal sealed class GcpProvider(
         return vm with { State = VmState.Running };
     }
 
-    // R9: a login, then cloud-init done. A VM made now that is never reachable, or whose bootstrap failed, is deleted, so
+    // R9: a login, then its bootstrap done. A VM made now that is never reachable, or whose bootstrap failed, is deleted, so
     // the next attempt makes it again; the platform provisions a machine before any harness is deployed on it. A VM found
     // there already may hold harnesses, so it is kept, and the work fails. A host key other than the one published fails
-    // at once.
-    private async Task ReadyAsync(MachineVm vm, bool made, CancellationToken cancellationToken)
+    // at once. Before either fails, what the VM wrote is read and logged in full, and its last lines end the failure
+    // (#44): its serial port's output when it can't be logged in to, else the bootstrap's status and the end of its log.
+    private async Task ReadyAsync(IMachineWorkReporter work, MachineVm vm, bool made, CancellationToken cancellationToken)
     {
         if (await this.LoginAsync(vm, null, cancellationToken) is null)
         {
             if (!made)
             {
-                throw new WorkFailedException($"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.");
+                throw await this.NoLoginAsync(vm, $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.", cancellationToken);
             }
 
+            var unreachable = await this.NoLoginAsync(
+                vm,
+                $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes of its making, so it was deleted: the next attempt makes it again.",
+                cancellationToken);
             logger.LogWarning("{Vm} for machine {Machine} could not be logged in to within {Minutes} minutes of its making: deleting it.", vm.Name, vm.Machine, LoginTimeout.TotalMinutes);
             await this.DeleteAsync(vm, cancellationToken);
-            throw new WorkFailedException(
-                $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes of its making, so it was deleted: the next attempt makes it again.");
+            throw unreachable;
         }
 
-        var bootstrap = await ssh.RunAsync(vm, "the bootstrap's wait", ReadyScript, null, BootstrapTimeout, cancellationToken);
+        var reached = $"{vm.Name} can be logged in to; waiting up to {BootstrapTimeout.TotalMinutes:0} minutes for its bootstrap.";
+        logger.LogInformation("{Vm}: {Message}", vm.Name, reached);
+        await work.ReportAsync(MachinePhases.Provisioning, reached, cancellationToken);
+
+        var bootstrap = await ssh.RunAsync(vm, "the bootstrap's wait", MachineBootstrap.ReadyScript, null, BootstrapTimeout, cancellationToken);
         if (bootstrap.TimedOut)
         {
-            throw new WorkFailedException($"{vm.Name}'s bootstrap did not finish within {BootstrapTimeout.TotalMinutes:0} minutes.");
+            var log = await this.BootstrapLogAsync(vm, bootstrap, cancellationToken);
+            throw new WorkFailedException(MachineOutput.EndingWith($"{vm.Name}'s bootstrap did not finish within {BootstrapTimeout.TotalMinutes:0} minutes.", log));
         }
 
-        if (bootstrap.ExitCode is 0 or 2)
+        if (bootstrap.ExitCode is 0)
         {
             return;
         }
 
         var said = bootstrap.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "it said nothing";
+        var written = await this.BootstrapLogAsync(vm, bootstrap, cancellationToken);
         if (!made)
         {
             logger.LogWarning("{Vm}'s bootstrap failed ({Said}): it was there already, and may hold machine {Machine}'s harnesses, so it is kept.", vm.Name, said, vm.Machine);
-            throw new WorkFailedException(
-                $"{vm.Name}'s bootstrap failed ({said}); it was there already, and is kept: the platform deprovisions the machine and provisions it again.");
+            throw new WorkFailedException(MachineOutput.EndingWith(
+                $"{vm.Name}'s bootstrap failed ({said}); it was there already, and is kept: the platform deprovisions the machine and provisions it again.", written));
         }
 
         logger.LogWarning("{Vm}'s bootstrap failed ({Said}): deleting it, made now for machine {Machine}.", vm.Name, said, vm.Machine);
         await this.DeleteAsync(vm, cancellationToken);
-        throw new WorkFailedException($"{vm.Name}'s bootstrap failed ({said}), so it was deleted: the next attempt makes it again.");
+        throw new WorkFailedException(MachineOutput.EndingWith($"{vm.Name}'s bootstrap failed ({said}), so it was deleted: the next attempt makes it again.", written));
+    }
+
+    // #44: a VM that can't be logged in to, as the failure saying so, ended by the last lines of its serial port's output,
+    // all of which is logged; output that can't be read is logged and leaves the failure as it is.
+    private async Task<WorkFailedException> NoLoginAsync(MachineVm vm, string failure, CancellationToken cancellationToken)
+    {
+        string output;
+        try
+        {
+            output = await cloud.SerialPortOutputAsync(vm, cancellationToken);
+        }
+        catch (WorkFailedException failed)
+        {
+            logger.LogWarning("{Vm}'s serial port could not be read: {Reason}", vm.Name, failed.Message);
+            return new WorkFailedException(failure);
+        }
+
+        logger.LogWarning("{Vm} can't be logged in to. The end of its serial port's output:\n{Output}", vm.Name, MachineOutput.Written(output));
+        return new WorkFailedException(MachineOutput.EndingWith(failure, output));
+    }
+
+    // #44: a bootstrap that failed or ran out of time: its status file, said already, and the end of its log, read
+    // now over SSH, both logged; the end of the log is returned, empty when it couldn't be read.
+    private async Task<string> BootstrapLogAsync(MachineVm vm, SshResult bootstrap, CancellationToken cancellationToken)
+    {
+        var log = string.Empty;
+        try
+        {
+            var read = await ssh.RunAsync(vm, "the bootstrap's log", MachineBootstrap.LogScript, null, SetupActions.ReadTimeout, cancellationToken);
+            log = read.TimedOut ? string.Empty : read.Output;
+        }
+        catch (WorkFailedException failed)
+        {
+            logger.LogWarning("{Vm}'s bootstrap log could not be read: {Reason}", vm.Name, failed.Message);
+        }
+
+        logger.LogWarning(
+            "{Vm}'s bootstrap did not succeed. Its status said:\n{Status}\nThe end of /var/log/cogito/bootstrap.log:\n{Log}",
+            vm.Name,
+            MachineOutput.Written(bootstrap.Output),
+            MachineOutput.Written(log));
+        return log;
     }
 
     // R9, R16: the VM's boot id once a login works (in a boot other than notBoot, when given) within its time, tried every
@@ -613,7 +662,7 @@ internal sealed class GcpProvider(
     // The VM's boot now, which a reboot must change.
     private async Task<string> BootAsync(MachineVm vm, CancellationToken cancellationToken) =>
         await this.LoginAsync(vm, null, cancellationToken)
-            ?? throw new WorkFailedException($"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.");
+            ?? throw await this.NoLoginAsync(vm, $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.", cancellationToken);
 
     private async Task DeleteAsync(MachineVm vm, CancellationToken cancellationToken)
     {

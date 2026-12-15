@@ -164,5 +164,72 @@ public sealed class SetupActionsTests
             .Throws<System.Security.Cryptography.CryptographicException>();
     }
 
+    // #44: a failure says Setup's last line; the log keeps all it wrote, where the cause usually is
+    [Test]
+    public async Task AFailedTargetLogsAllThatSetupWrote()
+    {
+        var launcher = new FakeLauncher(carriesSecretInput: true);
+        launcher.Answers["install"] = new LauncherResult(1, "Unpacking the bundle.\ntar: gateway/lib/libicu.so: No space left on device\nerror: install failed.\n");
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Actions(launcher).DeployAsync(new FakeWork(FakeWork.Deploy(Harness)), GatewayStatus.Nothing, CancellationToken.None));
+
+        await Assert.That(failed!.Message).Contains("exited with code 1: error: install failed.");
+        await Assert.That(failed.Message).DoesNotContain("No space left on device");
+        await Assert.That(this.logger.Lines).Contains(
+            $"Warning: Setup's install for harness {Harness} exited with code 1. It wrote:\nUnpacking the bundle.\ntar: gateway/lib/libicu.so: No space left on device\nerror: install failed.");
+    }
+
+    // #44: a machine target names no harness
+    [Test]
+    public async Task AFailedMachineTargetLogsAllThatSetupWrote()
+    {
+        var launcher = new FakeLauncher(carriesSecretInput: true);
+        launcher.Answers["machine-update"] = new LauncherResult(1, "E: Could not get lock /var/lib/dpkg/lock-frontend.\nerror: the update failed.");
+
+        await Assert.ThrowsAsync<WorkFailedException>(() => this.Actions(launcher).RunMachineAsync("machine-update", [], SetupActions.UpdateTimeout, CancellationToken.None));
+
+        await Assert.That(this.logger.Lines).Contains(
+            "Warning: Setup's machine-update exited with code 1. It wrote:\nE: Could not get lock /var/lib/dpkg/lock-frontend.\nerror: the update failed.");
+    }
+
+    // #44: a target that wrote nothing says so
+    [Test]
+    public async Task AFailedTargetThatWroteNothingSaysSo()
+    {
+        var launcher = new FakeLauncher(carriesSecretInput: true);
+        launcher.Answers["start"] = new LauncherResult(1, string.Empty);
+
+        await Assert.ThrowsAsync<WorkFailedException>(() => this.Actions(launcher).RunAsync(Harness, "start", [], null, SetupActions.ReadTimeout, CancellationToken.None));
+
+        await Assert.That(this.logger.Lines).Contains($"Warning: Setup's start for harness {Harness} exited with code 1. It wrote:\n(nothing)");
+    }
+
+    // Feature 0073 R5: A deploy reports Setup's install with its limit
+    [Test]
+    public async Task ADeployReportsSetupsInstallWithItsLimit()
+    {
+        var work = new FakeWork(FakeWork.Deploy(Harness));
+
+        await this.Actions(new FakeLauncher(carriesSecretInput: true)).DeployAsync(work, GatewayStatus.Nothing, CancellationToken.None);
+
+        await Assert.That(work.Reports.Select(report => report.Message).ToList()).IsEquivalentTo(
+            [(string?)"Downloading 1.2.0.", "Installing 1.2.0; waiting up to 15 minutes for Setup.", "The gateway is started at version 1.2.0."],
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    // Feature 0073 R5: An upgrade reports Setup's upgrade with its limit
+    [Test]
+    public async Task AnUpgradeReportsSetupsUpgradeWithItsLimit()
+    {
+        var work = new FakeWork(FakeWork.Deploy(Harness));
+        var launcher = new FakeLauncher(carriesSecretInput: true);
+
+        await this.Actions(launcher).UpdateAsync(work, new GatewayStatus("1.1.0", "systemd", true, true), CancellationToken.None);
+
+        await Assert.That(launcher.Targets).Contains("upgrade");
+        await Assert.That(work.Reports.Select(report => report.Message)).Contains("Upgrading to 1.2.0; waiting up to 15 minutes for Setup.");
+    }
+
     private SetupActions Actions(FakeLauncher launcher) => new(launcher, this.bundles, this.logger, "sudo refused it");
 }

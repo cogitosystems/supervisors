@@ -51,8 +51,8 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
     // What the provider does in its group (ADR-0031, ADR-0032, ADR-0036, ADR-0044): make and delete VMs, start, restart and
-    // deallocate them, run commands on them, and make their NICs, addresses and the region's network. Contributor includes
-    // them all.
+    // deallocate them, run commands on them, read their serial logs (#44), and make their NICs, addresses and the region's
+    // network. Contributor includes them all.
     public static readonly IReadOnlyList<string> Actions =
     [
         "Microsoft.Compute/virtualMachines/write",
@@ -61,6 +61,7 @@ internal sealed class AzurePreflight(IAzureCloud cloud, AzureOptions options, Ca
         "Microsoft.Compute/virtualMachines/deallocate/action",
         "Microsoft.Compute/virtualMachines/restart/action",
         "Microsoft.Compute/virtualMachines/runCommands/write",
+        "Microsoft.Compute/virtualMachines/retrieveBootDiagnosticsData/action",
         "Microsoft.Network/networkInterfaces/write",
         "Microsoft.Network/publicIPAddresses/write",
         "Microsoft.Network/virtualNetworks/write",

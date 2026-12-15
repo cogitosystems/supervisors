@@ -122,12 +122,19 @@ public sealed partial class AzureProviderTests
         await Assert.That(made.UserData).Contains(Assignments.Sha256("1.2.0", "linux-x64"));
         await Assert.That(this.cloud.Vms[Vm].MachineTag).IsEqualTo(Assignments.Machine);
 
-        // its agent, then cloud-init; no Setup and no harness
+        // its agent, then the bootstrap; no Setup and no harness
         await Assert.That(this.cloud.Calls.IndexOf(nameof(IAzureCloud.CreateAsync))).IsLessThan(this.cloud.Calls.IndexOf(nameof(IAzureCloud.AgentReadyAsync)));
-        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init"]);
+        await Assert.That(this.Scripts()).IsEquivalentTo(["bootstrap"]);
         await Assert.That(work.Reports.Select(report => report.Phase).Distinct()).IsEquivalentTo([MachinePhases.Provisioning]);
-        await Assert.That(work.Reports[0].Message).IsEqualTo($"Making {Vm}, Standard_B2s in westeurope, with a vTPM.");
-        await Assert.That(work.Reports[^1].Message).IsEqualTo($"{Vm} is made and bootstrapped: Standard_B2s in westeurope.");
+        // feature 0073 R1, R2: each wait reported as it begins, with its limit
+        await Assert.That(work.Reports.Select(report => report.Message).ToList()).IsEquivalentTo(
+            [
+                (string?)$"Making {Vm}, Standard_B2s in westeurope, with a vTPM.",
+                $"{Vm} is made; waiting up to 10 minutes for its agent.",
+                $"{Vm}'s agent is ready; waiting up to 15 minutes for its bootstrap.",
+                $"{Vm} is made and bootstrapped: Standard_B2s in westeurope.",
+            ],
+            CollectionOrdering.Matching);
         await Assert.That(this.logger.Lines).Contains($"Information: Made {Vm} for machine {Assignments.Machine}: Standard_B2s in westeurope, with a vTPM.");
     }
 
@@ -220,9 +227,13 @@ public sealed partial class AzureProviderTests
         await Assert.That(this.cloud.Created).IsEmpty();
         await Assert.That(this.cloud.NetworksMade).IsEmpty();
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAzureCloud.StartAsync));
-        await Assert.That(this.Scripts()).IsEquivalentTo(["cloud-init"]);
+        await Assert.That(this.Scripts()).IsEquivalentTo(["bootstrap"]);
         await Assert.That(work.Reports.Select(report => report.Message)).IsEquivalentTo(
-            [(string?)$"{Vm} is there already; checking its bootstrap.", $"{Vm} is made and bootstrapped: Standard_B2s in westeurope."], CollectionOrdering.Matching);
+            [
+                (string?)$"{Vm} is there already; waiting up to 10 minutes for its agent, then checking its bootstrap.",
+                $"{Vm}'s agent is ready; waiting up to 15 minutes for its bootstrap.",
+                $"{Vm} is made and bootstrapped: Standard_B2s in westeurope.",
+            ], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -240,12 +251,15 @@ public sealed partial class AzureProviderTests
     [Test]
     public async Task ABootstrapThatFailedOnAVmTheProvisionMadeDeletesIt()
     {
-        this.vms.Bootstrap = 1;
+        this.vms.Bootstrap = "failed: 1";
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision));
 
-        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
-            this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None));
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Provider().ProvisionAsync(work, CancellationToken.None));
 
-        await Assert.That(failed!.Message).IsEqualTo($"{Vm}'s bootstrap failed (status: error), so it was deleted: the next attempt makes it again.");
+        // feature 0073 R2: the last report before the failure names the wait it failed in
+        await Assert.That(work.Reports[^1].Message).IsEqualTo($"{Vm}'s agent is ready; waiting up to 15 minutes for its bootstrap.");
+
+        await Assert.That(failed!.Message).IsEqualTo($"{Vm}'s bootstrap failed (failed: 1), so it was deleted: the next attempt makes it again.");
         await Assert.That(this.cloud.Vms).IsEmpty();
         await Assert.That(this.logger.Lines.Any(line => line.StartsWith($"Warning: {Vm}'s bootstrap failed", StringComparison.Ordinal))).IsTrue();
         await Assert.That(this.logger.Lines).Contains($"Information: Deleted {Vm} for machine {Assignments.Machine}: Standard_B2s in westeurope.");
@@ -257,13 +271,13 @@ public sealed partial class AzureProviderTests
     {
         this.cloud.Add(Assignments.Machine);
         this.vms.Gateways[(Vm, Assignments.Harness)] = new GatewayStatus("1.2.0", "cogito2", true, true);
-        this.vms.Bootstrap = 1;
+        this.vms.Bootstrap = "failed: 1";
 
         var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
             this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None));
 
         await Assert.That(failed!.Message).IsEqualTo(
-            $"{Vm}'s bootstrap failed (status: error); it was there already, and is kept: the platform deprovisions the machine and provisions it again.");
+            $"{Vm}'s bootstrap failed (failed: 1); it was there already, and is kept: the platform deprovisions the machine and provisions it again.");
         await Assert.That(this.cloud.Vms.ContainsKey(Vm)).IsTrue();
         await Assert.That(this.cloud.Calls).DoesNotContain(nameof(IAzureCloud.DeleteAsync));
         await Assert.That(this.vms.Gateways.ContainsKey((Vm, Assignments.Harness))).IsTrue();
@@ -323,5 +337,52 @@ public sealed partial class AzureProviderTests
 
         await Assert.That(failed!.Message).Contains("did not report ready within 10 minutes");
         await Assert.That(this.cloud.Runs).IsEmpty();
+    }
+
+    // #44: before a failed bootstrap's VM is deleted, the end of the bootstrap's log is read; the log keeps all of it with
+    // its status, and the failure ends with its last lines
+    [Test]
+    public async Task ABootstrapThatFailedReadsTheBootstrapLogBeforeDeleting()
+    {
+        this.vms.Bootstrap = "failed: 1";
+        this.vms.BootstrapLog = "Fetching the bundle.\nbootstrap: the bundle's SHA-256 is not the one asked for.\n";
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None));
+
+        await Assert.That(failed!.Message).IsEqualTo(
+            $"{Vm}'s bootstrap failed (failed: 1), so it was deleted: the next attempt makes it again. It ended: Fetching the bundle. | bootstrap: the bundle's SHA-256 is not the one asked for.");
+        await Assert.That(this.cloud.Calls.IndexOf(nameof(IAzureCloud.DeleteAsync))).IsGreaterThan(this.cloud.Calls.LastIndexOf(nameof(IAzureCloud.RunAsync)));
+        await Assert.That(this.logger.Lines.Any(line =>
+            line.StartsWith($"Warning: {Vm}'s bootstrap did not succeed. Its status said:\nfailed: 1\nThe end of /var/log/cogito/bootstrap.log:\n", StringComparison.Ordinal)
+            && line.EndsWith("bootstrap: the bundle's SHA-256 is not the one asked for.", StringComparison.Ordinal))).IsTrue();
+    }
+
+    // #44: an agent never ready: the end of its serial log is read, logged and ends the failure
+    [Test]
+    public async Task AnAgentNeverReadyReadsTheSerialLog()
+    {
+        this.cloud.AgentReady = false;
+        this.cloud.SerialLog = "[  OK  ] Started cloud-final.service.\r\nwalinuxagent: Provisioning failed.\r\n";
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
+
+        await Assert.That(failed!.Message).EndsWith("within 10 minutes. It ended: [  OK  ] Started cloud-final.service. | walinuxagent: Provisioning failed.");
+        await Assert.That(this.logger.Lines.Any(line => line.Contains("The end of its serial log:\n[  OK  ] Started cloud-final.service.", StringComparison.Ordinal))).IsTrue();
+    }
+
+    // #44: a serial log Azure won't give (a VM made before boot diagnostics) is logged, and the failure is as before
+    [Test]
+    public async Task ASerialLogThatCannotBeReadLeavesTheFailureAsItIs()
+    {
+        this.cloud.AgentReady = false;
+        this.cloud.SerialLogFailure = new WorkFailedException("Azure refused to read machine's serial log: BootDiagnosticsNotEnabled: Boot diagnostics is not enabled.");
+
+        var failed = await Assert.ThrowsAsync<WorkFailedException>(() =>
+            this.Pumped(this.Provider().ProvisionAsync(new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision)), CancellationToken.None)));
+
+        await Assert.That(failed!.Message).EndsWith("did not report ready within 10 minutes.");
+        await Assert.That(this.logger.Lines.Any(line => line.Contains("serial log could not be read: Azure refused", StringComparison.Ordinal))).IsTrue();
     }
 }

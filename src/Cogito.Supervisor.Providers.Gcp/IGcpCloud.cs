@@ -50,6 +50,10 @@ internal interface IGcpCloud
     // its type before it; null: none published yet.
     Task<string?> HostKeyAsync(MachineVm vm, CancellationToken ct);
 
+    // The end of its first serial port's output (#44): what the boot and its startup script wrote, read when it can't be
+    // logged in to, as nothing can be run on it; empty: none yet.
+    Task<string> SerialPortOutputAsync(MachineVm vm, CancellationToken ct);
+
     // R10: registers the public key (OpenSSH's one line) to the service account's login profile for its lifetime, and
     // answers its POSIX user name.
     Task<string> RegisterLoginKeyAsync(string publicKey, TimeSpan lifetime, CancellationToken ct);
@@ -57,6 +61,13 @@ internal interface IGcpCloud
     // R17, gcp-oslogin: the service account's POSIX user name from its login profile, changing nothing; null: the profile
     // holds none yet, as OS Login makes it at the first key registered (#67).
     Task<string?> LoginUserAsync(CancellationToken ct);
+
+    // Feature 0075 R4, gcp-quota: the region's quotas (regions.get), each by its metric, with its usage and limit; none for
+    // a region Compute Engine doesn't know.
+    Task<IReadOnlyList<GcpQuota>> RegionQuotasAsync(string region, CancellationToken ct);
+
+    // Feature 0075 R4, gcp-quota: the project's quotas (projects.get), CPUS_ALL_REGIONS among them.
+    Task<IReadOnlyList<GcpQuota>> ProjectQuotasAsync(CancellationToken ct);
 
     // R17, gcp-permissions: of the permissions, those the service account lacks on the project.
     Task<IReadOnlyList<string>> MissingPermissionsAsync(IReadOnlyList<string> permissions, CancellationToken ct);
@@ -96,12 +107,15 @@ internal enum VmState
     Other,
 }
 
-// A VM to make (R5): its machine (32 hexadecimal digits, ADR-0075), region, type, architecture (x64 or arm64) and user
-// data. It is given no service account (ADR-0056).
-internal sealed record VmRequest(string Machine, string Region, string Type, string Architecture, string UserData);
+// A VM to make (R5): its machine (32 hexadecimal digits, ADR-0075), region, type, architecture (x64 or arm64) and startup
+// script, the bootstrap (ADR-0089). It is given no service account (ADR-0056).
+internal sealed record VmRequest(string Machine, string Region, string Type, string Architecture, string Startup);
 
 // A creation a zone refused for its capacity (ZONE_RESOURCE_POOL_EXHAUSTED, ADR-0072), with GCP's message.
 internal sealed class ZoneCapacityException(string zone, string message) : Exception(message)
 {
     public string Zone => zone;
 }
+
+// A quota of Compute Engine's, by its metric (CPUS, N2_CPUS, CPUS_ALL_REGIONS, …), with its usage and limit (feature 0075).
+internal sealed record GcpQuota(string Metric, double Usage, double Limit);

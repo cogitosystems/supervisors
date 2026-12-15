@@ -104,10 +104,10 @@ Phase 1: the protocol, the host, `local`, `azure`
   - A server not running: each fails, `remove` included (`machine-3f8e… is stopped: the platform starts it first.`).
 - R6. **Machine work** (`IMachineProvider`), each under the machine's lock, each safe to repeat:
   - `provision`: a server there and tagged as the machine's is bootstrapped-checked and done; otherwise made at the
-    `provision`'s size in its environment, bootstrapped with its bundle (ADR-0077), its agent and cloud-init waited
-    for; a bootstrap that fails deletes it and fails, as today. A server found there whose bootstrap check fails is kept,
-    since it may hold harnesses: the work fails, saying the platform deprovisions the machine and provisions it again.
-    Reports `provisioning`.
+    `provision`'s size in its environment, bootstrapped with its bundle (ADR-0077), its agent and the bootstrap's
+    status file waited for (cloud-init's status until ADR-0089, 2026-12-15); a bootstrap that fails deletes it and
+    fails, as today. A server found there whose bootstrap check fails is kept, since it may hold harnesses: the work
+    fails, saying the platform deprovisions the machine and provisions it again. Reports `provisioning`.
   - `start`: the server started (done when running); its agent waited for. Reports `starting`.
   - `stop`: the server stopped (`azure`: deallocated; done when already). Reports `stopping`.
   - `deprovision`: the server deleted with its disk, interface and address, whatever it holds; done when there is none.
@@ -306,9 +306,9 @@ Phase 2:
 
 | What cogito2 must do | Issue | Status |
 |---|---|---|
-| Correct spec 0313 and ADR-0580 to protocol `1.12` as ADR-0075, ADR-0076, ADR-0077 and ADR-0079 have it: machine lifecycle work (`provision`, `start`, `stop`, `deprovision`, `maintain`) ordered against harness work; `held` in `GET work`; harness assignments naming `machine` without `location` and `size`; a `provision` carrying the size and the current version's bundles; stopping a machine whose harnesses are all stopped, or that is disabled | cogitosystems/cogito2#313 ([comment](https://github.com/cogitosystems/cogito2/issues/313#issuecomment-7590872170)) | Asked; Ready there, phase 1 not built |
-| Setup speaks launcher contract `2.6`: `stop` disables a gateway's units, `start` and `restart` enable them (ADR-0078) | cogitosystems/cogito2#314 | Open |
-| Implement protocol `1.10` and `1.11` (cogitosystems/cogito2#306, #312) before `1.12` | cogitosystems/cogito2#306, #312 | In progress |
+| Correct spec 0313 and ADR-0580 to protocol `1.12` as ADR-0075, ADR-0076, ADR-0077 and ADR-0079 have it: machine lifecycle work (`provision`, `start`, `stop`, `deprovision`, `maintain`) ordered against harness work; `held` in `GET work`; harness assignments naming `machine` without `location` and `size`; a `provision` carrying the size and the current version's bundles; stopping a machine whose harnesses are all stopped, or that is disabled | cogitosystems/cogito2#313 ([comment](https://github.com/cogitosystems/cogito2/issues/313#issuecomment-7590872170)) | Done: closed 2026-12-14 |
+| Setup speaks launcher contract `2.6`: `stop` disables a gateway's units, `start` and `restart` enable them (ADR-0078) | cogitosystems/cogito2#314 | Open: not needed for the release |
+| Implement protocol `1.10` and `1.11` (cogitosystems/cogito2#306, #312) before `1.12` | cogitosystems/cogito2#306, #312 | Done |
 
 ## Implementation Plan
 
@@ -348,10 +348,10 @@ Each phase one session, green at its end; released after phase 2, with cogito2's
 
 | Task | Owner | Status |
 |------|-------|--------|
-| Release `1.12` with cogito2's phase 1 of spec 0313, together | Cameron | Pending |
-| Before the release: archive each cloud harness that holds data to keep; after it, reinstall every supervisor, redeploy or restore each cloud harness, and delete each `harness-<id>` server | Cameron | Pending |
-| Redeploy each `gcp` supervisor's template (the firewall's network tag) | Cameron | Pending |
-| The manual check above, per cloud | Cameron | Pending |
+| Release `1.12` with cogito2's phase 1 of spec 0313, together | Cameron | Done: from 0.2.7 |
+| Before the release: archive each cloud harness that holds data to keep; after it, reinstall every supervisor, redeploy or restore each cloud harness, and delete each `harness-<id>` server | Cameron | Done |
+| Redeploy each `gcp` supervisor's template (the firewall's network tag) | Cameron | Done |
+| The manual check above, per cloud | Cameron | Done |
 
 ## Open Questions
 

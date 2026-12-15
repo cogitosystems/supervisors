@@ -85,6 +85,9 @@ internal sealed class FakeLauncher(bool carriesSecretInput) : ILauncher
 
     public IEnumerable<string> Targets => this.Runs.Select(run => run.Arguments[0]);
 
+    // What a target answers in place of its usual answer, by target.
+    public Dictionary<string, LauncherResult> Answers { get; } = [];
+
     public Task<LauncherResult> RunAsync(IReadOnlyList<string> arguments, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken)
     {
         if (standardInput is not null && !carriesSecretInput)
@@ -93,6 +96,11 @@ internal sealed class FakeLauncher(bool carriesSecretInput) : ILauncher
         }
 
         this.Runs.Add((arguments, standardInput));
+        if (this.Answers.TryGetValue(arguments[0], out var answer))
+        {
+            return Task.FromResult(answer);
+        }
+
         var harness = arguments.SkipWhile(argument => argument != "--harness").Skip(1).FirstOrDefault() ?? string.Empty;
         switch (arguments[0])
         {

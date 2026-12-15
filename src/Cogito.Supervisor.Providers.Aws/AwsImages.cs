@@ -36,9 +36,10 @@ internal sealed class AwsImages(IAwsCloud cloud, AwsOptions options, ILogger log
 
     public static string NameOf(string group, string debianArch, string sourceImageId) => $"cogito-{group}-debian-13-{debianArch}-{sourceImageId}";
 
-    // The image for an instance of type in region, of architecture x64 or arm64, and whether the instance has a TPM.
+    // The image for an instance of type in region, of architecture x64 or arm64, and whether the instance has a TPM. A wait
+    // for the group's image, made now or by another deploy, is reported to work before it begins (feature 0073 R3).
     // WorkFailedException: AWS refused, the image failed, or it is still being made after 20 minutes.
-    public async Task<ChosenImage> ForAsync(string region, string architecture, AwsType type, CancellationToken cancellationToken)
+    public async Task<ChosenImage> ForAsync(string region, string architecture, AwsType type, CancellationToken cancellationToken, IMachineWorkReporter? work = null)
     {
         ArgumentNullException.ThrowIfNull(type);
         var arch = DebianArch(architecture);
@@ -60,7 +61,7 @@ internal sealed class AwsImages(IAwsCloud cloud, AwsOptions options, ILogger log
         GroupImage image;
         try
         {
-            (image, made) = await this.FindOrMakeAsync(region, source, name, cancellationToken);
+            (image, made) = await this.FindOrMakeAsync(region, source, name, work, cancellationToken);
         }
         finally
         {
@@ -76,17 +77,34 @@ internal sealed class AwsImages(IAwsCloud cloud, AwsOptions options, ILogger log
     }
 
     // R25: the group's image of the name, found, or made from a copy of the source, and waited for until available.
-    private async Task<(GroupImage Image, bool Made)> FindOrMakeAsync(string region, SourceImage source, string name, CancellationToken cancellationToken)
+    private async Task<(GroupImage Image, bool Made)> FindOrMakeAsync(
+        string region, SourceImage source, string name, IMachineWorkReporter? work, CancellationToken cancellationToken)
     {
         var started = time.GetTimestamp();
+        async Task WaitingAsync()
+        {
+            var message = $"Waiting up to {Timeout.TotalMinutes:0} minutes for group {options.Group}'s image {name} in {region}, copied from Debian 13's {source.ImageId}, with NitroTPM.";
+            logger.LogInformation("{Message}", message);
+            if (work is not null)
+            {
+                await work.ReportAsync(MachinePhases.Provisioning, message, cancellationToken);
+            }
+        }
+
         if (await cloud.FindImageAsync(region, name, cancellationToken) is { } found)
         {
+            if (found.State != ImageState.Available)
+            {
+                await WaitingAsync();
+            }
+
             return (await this.AvailableAsync(found, started, cancellationToken), false);
         }
 
         var copyName = name + GroupImage.CopySuffix;
         var copy = await cloud.FindImageAsync(region, copyName, cancellationToken)
             ?? await cloud.CopyImageAsync(region, source, copyName, cancellationToken);
+        await WaitingAsync();
         copy = await this.AvailableAsync(copy, started, cancellationToken);
 
         var image = await cloud.RegisterTpmImageAsync(region, copy, source, name, cancellationToken);

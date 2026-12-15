@@ -6,7 +6,7 @@ using Cogito.Supervisor.Sealing;
 
 namespace Cogito.Supervisor.Providers.Azure.Tests;
 
-// What runs on the fake's VMs, as FakeAzureCloud.Runner: cloud-init's status, the bundle script, and Setup through the
+// What runs on the fake's VMs, as FakeAzureCloud.Runner: the bootstrap's status, the bundle script, and Setup through the
 // launcher script, keeping a gateway per VM and harness as Setup's status reports it and changing it as each target would,
 // so that several harnesses share a machine's VM (feature 0061). Setup makes a real P-256 install key per install and opens
 // what is sealed to it, as Setup at launcher contract 2.4 does.
@@ -23,8 +23,11 @@ internal sealed class FakeVms
 
     public List<string> Deleted { get; } = [];
 
-    // cloud-init's exit code: 0 done, 1 an error.
-    public int Bootstrap { get; set; }
+    // What the bootstrap's status file holds (ADR-0089): done, or failed: <exit code>: <the log's last line>.
+    public string Bootstrap { get; set; } = MachineBootstrap.Done;
+
+    // The end of the bootstrap's log, /var/log/cogito/bootstrap.log.
+    public string BootstrapLog { get; set; } = string.Empty;
 
     // Whether the bootstrap placed the launcher.
     public bool LauncherPlaced { get; set; } = true;
@@ -67,9 +70,14 @@ internal sealed class FakeVms
 
     public RunResult Run(RunCall run)
     {
-        if (run.Script == AzureProvider.ReadyScript)
+        if (run.Script == MachineBootstrap.ReadyScript)
         {
-            return new RunResult(this.Bootstrap, this.Bootstrap == 0 ? "status: done" : "status: error", false);
+            return new RunResult(this.Bootstrap == MachineBootstrap.Done ? 0 : 1, this.Bootstrap + "\n", false);
+        }
+
+        if (run.Script == MachineBootstrap.LogScript)
+        {
+            return new RunResult(0, this.BootstrapLog, false);
         }
 
         if (run.Script == VmBundles.Script)

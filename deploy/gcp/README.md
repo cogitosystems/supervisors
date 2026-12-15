@@ -73,7 +73,11 @@ key there). Each machine is its VM and a 64 GiB balanced disk; while the platfor
    ```
 
 3. **vCPU quota** for the VMs you'll run: a new project's is low, per region and family (`gcloud compute regions
-   describe <region>`). A quota refusal fails the work with Google's message, and is not tried in another zone.
+   describe <region>`). A type counts against its series' quota where the region has one (`N2_CPUS` for
+   `n2-standard-2`), otherwise the region's `CPUS`, and always the project's `CPUS_ALL_REGIONS` (`gcloud compute
+   project-info describe`). A quota refusal fails the work with Google's message, and is not tried in another zone, so
+   preflight fails `gcp-quota` while a listed type has no room left, and you see it at start rather than when a
+   harness can't be made. Ask for more in the console (*IAM & Admin* → *Quotas & System Limits*).
 4. **A supervisor in the web app**. Copy the connection key it shows.
 5. **The settings**: edit `appsettings.json` beside the template. Each environment is a region (`Region`, as
    `europe-west6`) and the machine types it offers, each by your name (`Key`) and Google's (`Type`, as
@@ -92,11 +96,29 @@ gcloud infra-manager deployments apply projects/<project>/locations/<region>/dep
 Plain Terraform runs the same files (`terraform apply -var project=…`), keeping its state where you keep it. Within a
 few minutes the web app shows the supervisor present, and its catalogue the regions and sizes the settings list.
 
+### A new version
+
+From this repository's source at the version's tag (a clone at the tag, as `--local-source deploy/gcp`), apply again
+without the connection key:
+
+```bash
+gcloud infra-manager deployments apply projects/<project>/locations/<region>/deployments/cogito-supervisor \
+  --service-account projects/<project>/serviceAccounts/infra-manager@<project>.iam.gserviceaccount.com \
+  --local-source deploy/gcp \
+  --input-values project=<project>,region=<region>,supervisor_version=<version>
+```
+
+with `supervisor_name=<name>` too if the first deploy gave it. `connection_key` is empty and not read: the store holds
+the connection (ADR-0085), and the worker pool's new revision comes back as the same supervisor. The settings become
+the tag's `appsettings.json`: a `gcp` supervisor offers the standard regions and sizes its release lists (cogito2
+ADR-0596).
+
 ## Its checks
 
 `gcp-identity`, `gcp-permissions` (the service account's permissions on the project, naming any it lacks),
-`gcp-regions`, `gcp-sizes` and `gcp-oslogin` run when the platform asks for preflight. To run them yourself, run a
-job of the same image and service account with the argument `check`.
+`gcp-regions`, `gcp-sizes`, `gcp-quota` (room under the vCPU quotas for one more VM of each type listed) and
+`gcp-oslogin` run when the platform asks for preflight. To run them yourself, run a job of the same image and service
+account with the argument `check`.
 
 ## Giving it a new key
 
@@ -108,6 +130,16 @@ for secret in supervisor-private-key supervisor-platform-url supervisor-node-id 
   gcloud secrets delete supervisor-$secret --project <project> --quiet
 done
 ```
+
+## Upgrading
+
+An upgrade applies the new tag's template over what the last one made. A change to this template keeps every
+resource's address (ADR-0086), with a `moved` block for one renamed, so nothing the supervisor keeps is made again. A
+change that can't is listed here, under `### <version>`, naming the resource in backticks as the build's `templates`
+check prints it (`<type>.<name>`), with the step you take before or after upgrading to that version. The check fails
+a change that loses a resource not named here or moved.
+
+There are none yet.
 
 ## Removing it
 

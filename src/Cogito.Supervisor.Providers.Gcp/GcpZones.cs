@@ -16,8 +16,9 @@ internal sealed class GcpZones(IGcpCloud cloud, ILogger logger)
         return dash > 0 ? zone[..dash] : zone;
     }
 
-    public async Task<MachineVm> CreateAsync(VmRequest request, GcpType type, CancellationToken cancellationToken)
+    public async Task<MachineVm> CreateAsync(IMachineWorkReporter work, VmRequest request, GcpType type, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(work);
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(type);
 
@@ -32,8 +33,9 @@ internal sealed class GcpZones(IGcpCloud cloud, ILogger logger)
         }
 
         var refusals = new List<string>();
-        foreach (var zone in zones)
+        for (var at = 0; at < zones.Count; at++)
         {
+            var zone = zones[at];
             try
             {
                 return await cloud.CreateAsync(request, zone, cancellationToken);
@@ -46,7 +48,12 @@ internal sealed class GcpZones(IGcpCloud cloud, ILogger logger)
                     zone,
                     request.Type,
                     refused.Message,
-                    zone == zones[^1] ? ": no zone of the region is left" : ", trying the next zone of " + request.Region);
+                    at == zones.Count - 1 ? ": no zone of the region is left" : ", trying " + zones[at + 1]);
+                if (at < zones.Count - 1)
+                {
+                    // feature 0073 R4: the zone tried next, for people watching the provision
+                    await work.ReportAsync(MachinePhases.Provisioning, $"{zone} has no capacity for {request.Type}; trying {zones[at + 1]}.", cancellationToken);
+                }
             }
         }
 

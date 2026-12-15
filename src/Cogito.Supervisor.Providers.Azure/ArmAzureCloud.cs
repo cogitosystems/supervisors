@@ -57,6 +57,12 @@ internal sealed class ArmAzureCloud : IAzureCloud
 
     private static readonly HttpClient Management = new() { BaseAddress = new Uri("https://management.azure.com/") };
 
+    // #44: a serial log's blob, by the SAS URI Azure gives for it
+    private static readonly HttpClient Blobs = new() { Timeout = TimeSpan.FromSeconds(30) };
+
+    // #44: how much of the end of a serial log is read: the console's last lines, where cloud-init and the agent wrote
+    private const long SerialLogTail = 64 * 1024;
+
     private readonly TokenCredential credential;
     private readonly ArmClient arm;
     private readonly AzureOptions options;
@@ -265,6 +271,9 @@ internal sealed class ArmAzureCloud : IAzureCloud
                 },
                 UserData = Convert.ToBase64String(Encoding.UTF8.GetBytes(request.UserData)),
             };
+            // #44: its serial console's log kept in storage Azure manages (no account given), to read when its agent is
+            // never ready
+            data.BootDiagnostics = new BootDiagnostics { Enabled = true };
             if (request.TrustedLaunch)
             {
                 // feature 0010 R23, ADR-0058: a vTPM, which seals the gateway's store key, and Secure Boot
@@ -323,6 +332,39 @@ internal sealed class ArmAzureCloud : IAzureCloud
         {
             var view = (await (await this.VmAsync(name, ct)).InstanceViewAsync(ct)).Value;
             return view.VmAgent?.Statuses.Any(status => string.Equals(status.DisplayStatus, "Ready", StringComparison.OrdinalIgnoreCase)) ?? false;
+        });
+
+    // #44: the serial log's blob, through a SAS URI Azure gives for 5 minutes, its last SerialLogTail bytes alone: a VM
+    // made before boot diagnostics were enabled has none, which Azure refuses.
+    public Task<string> SerialLogAsync(string name, CancellationToken ct) =>
+        AskAsync($"read {name}'s serial log", async () =>
+        {
+            var uris = (await (await this.VmAsync(name, ct)).RetrieveBootDiagnosticsDataAsync(5, ct)).Value;
+            if (uris.SerialConsoleLogBlobUri is not { } blob)
+            {
+                return string.Empty;
+            }
+
+            try
+            {
+                using var head = await Blobs.SendAsync(new HttpRequestMessage(HttpMethod.Head, blob), ct);
+                head.EnsureSuccessStatusCode();
+                var length = head.Content.Headers.ContentLength ?? 0;
+                if (length == 0)
+                {
+                    return string.Empty;
+                }
+
+                using var get = new HttpRequestMessage(HttpMethod.Get, blob);
+                get.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(Math.Max(0, length - SerialLogTail), length - 1);
+                using var read = await Blobs.SendAsync(get, ct);
+                read.EnsureSuccessStatusCode();
+                return await read.Content.ReadAsStringAsync(ct);
+            }
+            catch (HttpRequestException exception)
+            {
+                throw new WorkFailedException($"Azure's storage could not be read for {name}'s serial log: {exception.Message}", exception);
+            }
         });
 
     // R8, smaller choice 4: the run command cogito-setup put on the VM synchronously (asyncExecution false), its script's

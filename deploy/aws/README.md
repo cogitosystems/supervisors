@@ -26,8 +26,8 @@ In the region you deploy it to:
   - keep its store, the secrets `<StoreName>-…`, and its harnesses' keys, `harness-<id>`, in this region's Secrets
     Manager;
   - pass the group's harness role to EC2, and simulate its own policies (`aws-permissions`);
-  - describe anything in EC2, and read command results, agents' states and Debian's image parameter, which IAM can't
-    scope by tag.
+  - describe anything in EC2, read command results, agents' states, Debian's image parameter and EC2's vCPU quotas
+    (`aws-quota`), which IAM can't scope by tag.
 - the group's **harness role and instance profile**, `cogito-<Group>-harness`: `AmazonSSMManagedInstanceCore` alone, so
   that Systems Manager reaches each instance. It reads no secret: the supervisor reads a harness's key and seals it to
   the instance at each install (ADR-0056). IAM is the account's, not a region's, so only the group's first stack makes
@@ -89,6 +89,11 @@ a snapshot, under $0.50 a month. There is no NAT gateway, load balancer or EFS.
    ```bash
    aws service-quotas request-service-quota-increase --service-code ec2 --quota-code L-1216C47A --desired-value 16 --region <region>
    ```
+
+   Other families have quotas of their own, each 0 in a new account: G and VT (`L-DB2E81BA`), P (`L-417A185B`), X
+   (`L-7295265B`), F (`L-74FC7D96`), Inf (`L-1945791B`), DL (`L-6E869C2A`), Trn (`L-2C3B7624`), HPC (`L-F7808C92`) and
+   High Memory (`L-43DA4232`). Preflight fails `aws-quota` while a listed type has no room left under its family's
+   quota, counting the region's running instances, so you see it at start rather than when a harness can't be made.
 
 5. **A supervisor in the web app**. Copy the connection key it shows. Its environments are the regions its settings
    list (cogito2 feature 0244): you don't choose one when adding it.
@@ -181,6 +186,16 @@ aws cloudformation deploy --stack-name eu-1 --template-file deploy/aws/superviso
   Group=harnesses Version=<version> SettingsParameter=/harnesses/settings
 aws ecs update-service --cluster <Cluster> --service <Service> --force-new-deployment
 ```
+
+## Upgrading
+
+An upgrade applies the new tag's template over what the last one made. A change to this template keeps every
+resource's logical id and `Type` (ADR-0086), so nothing the supervisor keeps is made again. A change that can't is
+listed here, under `### <version>`, naming the resource in backticks as the build's `templates` check prints it
+(`<logical id> <Type>`), with the step you take before or after upgrading to that version. The check fails a change
+that loses a resource not named here.
+
+There are none yet.
 
 ## When it's refused
 

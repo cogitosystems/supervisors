@@ -131,6 +131,33 @@ public sealed class AwsImagesTests
         await Assert.That(this.cloud.Images.ContainsKey(current.ImageId)).IsTrue();
     }
 
+    // Feature 0073 R3: aws waits for the group's image, made by another deploy
+    [Test]
+    public async Task AWaitForAnImageBeingMadeIsReportedOnceBeforeIt()
+    {
+        this.cloud.AddImage("eu-west-1", Name, "ami-d13", "snap-13", ImageState.Pending);
+        this.cloud.ImagePendingReads = 3;
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision));
+
+        await this.Pumped(this.Images().ForAsync("eu-west-1", "arm64", Tpm, CancellationToken.None, work));
+
+        await Assert.That(work.Reports).IsEquivalentTo(
+            [(MachinePhases.Provisioning, (string?)$"Waiting up to 20 minutes for group {FakeAwsCloud.Group}'s image {Name} in eu-west-1, copied from Debian 13's ami-d13, with NitroTPM.")]);
+    }
+
+    // Feature 0073 R3: an image available at once, or Debian's own, reports nothing
+    [Test]
+    public async Task AnImageAvailableAtOnceOrDebiansOwnReportsNothing()
+    {
+        this.cloud.AddImage("eu-west-1", Name, "ami-d13", "snap-13", ImageState.Available);
+        var work = new FakeMachineWork(FakeMachineWork.Of(MachineAssignment.Provision));
+
+        await this.Images().ForAsync("eu-west-1", "arm64", Tpm, CancellationToken.None, work);
+        await this.Images().ForAsync("eu-west-1", "x64", NoTpm, CancellationToken.None, work);
+
+        await Assert.That(work.Reports).IsEmpty();
+    }
+
     private AwsImages Images() => new(this.cloud, Options, this.logger, this.time);
 
     private async Task<T> Pumped<T>(Task<T> acting)

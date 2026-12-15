@@ -31,6 +31,23 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
     // R5: the boot disk's size; the catalogue reports it.
     public const int DiskGib = 64;
 
+    // #44: how much of the end of a serial port's output is kept: the console's last lines, where the boot and the guest
+    // agent wrote, the startup script's output among them.
+    private const int SerialPortTail = 64 * 1024;
+
+    // R2 (feature 0080, ADR-0089): a VM's metadata. OS Login, the guest attributes its host keys are published in, and the
+    // bootstrap as the startup script, which Google's guest agent runs as root at every boot (the script itself runs once
+    // to done). Debian's GCP images carry no cloud-init, so no user-data is set.
+    internal static Metadata MetadataOf(VmRequest request) => new()
+    {
+        Items =
+        {
+            new Items { Key = "enable-oslogin", Value = "TRUE" },
+            new Items { Key = "enable-guest-attributes", Value = "TRUE" },
+            new Items { Key = "startup-script", Value = request.Startup },
+        },
+    };
+
     // ADR-0072: what Compute Engine says when a zone has no capacity for a type now.
     private static readonly string[] CapacityCodes = ["ZONE_RESOURCE_POOL_EXHAUSTED", "ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS"];
 
@@ -47,6 +64,7 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
     private readonly Lazy<ImagesClient> images = new(ImagesClient.Create);
     private readonly Lazy<OsLoginServiceClient> osLogin = new(OsLoginServiceClient.Create);
     private readonly Lazy<ProjectsClient> projects = new(ProjectsClient.Create);
+    private readonly Lazy<Google.Cloud.Compute.V1.ProjectsClient> computeProjects = new(Google.Cloud.Compute.V1.ProjectsClient.Create);
     private readonly Lazy<GoogleSecretManager> secrets = new(GoogleSecretManager.Create);
 
     private string? account;
@@ -96,6 +114,29 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
             {
                 return false;
             }
+        });
+
+    // Feature 0075 R4: from regions.get; none for a region Compute Engine doesn't know.
+    public Task<IReadOnlyList<GcpQuota>> RegionQuotasAsync(string region, CancellationToken ct) =>
+        Guard($"reading {region}'s quotas", async () =>
+        {
+            try
+            {
+                var read = await this.regions.Value.GetAsync(this.Project, region, ct);
+                return (IReadOnlyList<GcpQuota>)[.. read.Quotas.Select(quota => new GcpQuota(quota.Metric, quota.Usage, quota.Limit))];
+            }
+            catch (RpcException ex) when (ex.StatusCode is StatusCode.NotFound or StatusCode.InvalidArgument)
+            {
+                return [];
+            }
+        });
+
+    // Feature 0075 R4: from projects.get, CPUS_ALL_REGIONS among them.
+    public Task<IReadOnlyList<GcpQuota>> ProjectQuotasAsync(CancellationToken ct) =>
+        Guard("reading the project's quotas", async () =>
+        {
+            var read = await this.computeProjects.Value.GetAsync(this.Project, ct);
+            return (IReadOnlyList<GcpQuota>)[.. read.Quotas.Select(quota => new GcpQuota(quota.Metric, quota.Usage, quota.Limit))];
         });
 
     public Task<IReadOnlyList<GcpZone>> ZonesAsync(string region, CancellationToken ct) =>
@@ -272,15 +313,7 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
             },
             Tags = new Tags { Items = { MachineTag } },
             Labels = { [MachineTag] = request.Machine },
-            Metadata = new Metadata
-            {
-                Items =
-                {
-                    new Items { Key = "enable-oslogin", Value = "TRUE" },
-                    new Items { Key = "enable-guest-attributes", Value = "TRUE" },
-                    new Items { Key = "user-data", Value = request.UserData },
-                },
-            },
+            Metadata = MetadataOf(request),
         };
         if (tpm)
         {
@@ -346,6 +379,16 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
             }
 
             return 0;
+        });
+
+    // #44: Compute Engine keeps the last 1 MB; its last SerialPortTail characters are kept.
+    public Task<string> SerialPortOutputAsync(MachineVm vm, CancellationToken ct) =>
+        Guard($"reading {vm.Name}'s serial port", async () =>
+        {
+            var output = await this.instances.Value.GetSerialPortOutputAsync(
+                new GetSerialPortOutputInstanceRequest { Project = this.Project, Zone = vm.Zone, Instance = vm.Name, Port = 1 }, ct);
+            var contents = output.Contents ?? string.Empty;
+            return contents.Length > SerialPortTail ? contents[^SerialPortTail..] : contents;
         });
 
     public Task<string?> HostKeyAsync(MachineVm vm, CancellationToken ct) =>

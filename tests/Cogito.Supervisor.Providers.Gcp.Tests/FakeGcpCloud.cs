@@ -55,9 +55,44 @@ internal sealed class FakeGcpCloud : IGcpCloud
 
     public Func<string, string>? HostKeyOf { get; set; }
 
+    // What a VM's serial port holds; and what reading it throws, as Google Cloud refusing it.
+    public string SerialPort { get; set; } = string.Empty;
+
+    public Exception? SerialPortFailure { get; set; }
+
+    // The VMs whose serial port was read, in order, beside Events.
+    public List<string> SerialPortsRead { get; } = [];
+
     public int TypeReads { get; private set; }
 
-    public Task<string> ServiceAccountAsync(CancellationToken ct) => Task.FromResult(Account);
+    // What ServiceAccountAsync throws: no credentials.
+    public Exception? IdentityFailure { get; set; }
+
+    public Task<string> ServiceAccountAsync(CancellationToken ct) =>
+        this.IdentityFailure is { } failure ? Task.FromException<string>(failure) : Task.FromResult(Account);
+
+    // Feature 0075: each region's quotas and the project's (none by default), and what reading a region's throws.
+    public Dictionary<string, List<GcpQuota>> RegionQuotas { get; } = new(StringComparer.Ordinal);
+
+    public List<GcpQuota> ProjectQuotas { get; } = [];
+
+    public Exception? QuotaFailure { get; set; }
+
+    public List<string> QuotasRead { get; } = [];
+
+    public Task<IReadOnlyList<GcpQuota>> RegionQuotasAsync(string region, CancellationToken ct)
+    {
+        this.QuotasRead.Add(region);
+        return this.QuotaFailure is { } failure
+            ? Task.FromException<IReadOnlyList<GcpQuota>>(failure)
+            : Task.FromResult<IReadOnlyList<GcpQuota>>([.. this.RegionQuotas.GetValueOrDefault(region) ?? []]);
+    }
+
+    public Task<IReadOnlyList<GcpQuota>> ProjectQuotasAsync(CancellationToken ct)
+    {
+        this.QuotasRead.Add("project");
+        return Task.FromResult<IReadOnlyList<GcpQuota>>([.. this.ProjectQuotas]);
+    }
 
     public Task<string> ProjectNumberAsync(CancellationToken ct) => Task.FromResult(Number);
 
@@ -143,6 +178,12 @@ internal sealed class FakeGcpCloud : IGcpCloud
     }
 
     public Task<string?> HostKeyAsync(MachineVm vm, CancellationToken ct) => Task.FromResult(this.HostKeys.GetValueOrDefault(vm.Name));
+
+    public Task<string> SerialPortOutputAsync(MachineVm vm, CancellationToken ct)
+    {
+        this.SerialPortsRead.Add(vm.Name);
+        return this.SerialPortFailure is { } failure ? Task.FromException<string>(failure) : Task.FromResult(this.SerialPort);
+    }
 
     public Task<string> RegisterLoginKeyAsync(string publicKey, TimeSpan lifetime, CancellationToken ct)
     {

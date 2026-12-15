@@ -43,6 +43,10 @@ internal interface IAwsCloud
     // Terminates it and waits for terminated (R9, R15); one already gone is not an error.
     Task TerminateAsync(MachineInstance instance, CancellationToken ct);
 
+    // Its console's output, the latest EC2 holds (#44): what the boot and cloud-init wrote, read when its agent is not
+    // online, as nothing can be run on it; empty: none yet.
+    Task<string> ConsoleOutputAsync(MachineInstance instance, CancellationToken ct);
+
     // Whether its SSM Agent is Online (R9), and, given since, has pinged SSM since then (R16, after a reboot).
     Task<bool> AgentOnlineAsync(MachineInstance instance, DateTimeOffset? since, CancellationToken ct);
 
@@ -53,6 +57,16 @@ internal interface IAwsCloud
     // Of the probes given, those the task role's policies deny it (iam:SimulatePrincipalPolicy, each on its resource and in
     // its context).
     Task<IReadOnlyList<PermissionProbe>> DeniedAsync(IReadOnlyList<PermissionProbe> probes, CancellationToken ct);
+
+    // Quotas (feature 0075, aws-quota)
+
+    // The value of EC2's quota of that code in the region, from Service Quotas, or AWS's default where the account has no
+    // value of its own; null: Service Quotas holds neither.
+    Task<double?> QuotaAsync(string region, string code, CancellationToken ct);
+
+    // The region's pending and running instances that aren't spot, of every owner: each one's type, and its vCPUs as
+    // DescribeInstances gives them.
+    Task<IReadOnlyList<RunningInstance>> RunningAsync(string region, CancellationToken ct);
 
     // Images (R25)
 
@@ -160,3 +174,7 @@ internal sealed record RunResult(int ExitCode, string Output, bool TimedOut);
 // asked with the group's tags on the request and the resource when Tagged, as the provider acts on what it made, and with
 // the resource's owner when given, as for Debian's image, which carries no tag of the group's.
 internal sealed record PermissionProbe(string Action, string Resource, bool Tagged = true, string? Owner = null);
+
+// An instance counted against its group's quota (feature 0075 R1): its type, and its vCPUs as DescribeInstances gives
+// them.
+internal sealed record RunningInstance(string Type, int Vcpu);

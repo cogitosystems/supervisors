@@ -8,7 +8,7 @@ using Cogito.Supervisor.Sealing;
 namespace Cogito.Supervisor.Providers.Gcp.Tests;
 
 // SSH to the fake's VMs, and what runs on them: each VM's host key (published through FakeGcpCloud.HostKeyOf), its boot,
-// cloud-init's status, the bundle script on sh's standard input, and Setup through sudo, keeping a gateway per harness on
+// the bootstrap's status, the bundle script on sh's standard input, and Setup through sudo, keeping a gateway per harness on
 // each VM as Setup's status reports it and changing it as each target would. Setup takes the connection key on standard
 // input (--key -) and makes a real P-256 install key per install, opening the store key sealed to it, as Setup at
 // launcher contract 2.4 does.
@@ -37,8 +37,11 @@ internal sealed partial class FakeSsh : ISshClient
 
     public Dictionary<string, int> Boots { get; } = new(StringComparer.Ordinal);
 
-    // cloud-init's exit code: 0 done, 1 an error.
-    public int Bootstrap { get; set; }
+    // What the bootstrap's status file holds (ADR-0089): done, or failed: <exit code>: <the log's last line>.
+    public string Bootstrap { get; set; } = MachineBootstrap.Done;
+
+    // The end of the bootstrap's log, /var/log/cogito/bootstrap.log.
+    public string BootstrapLog { get; set; } = string.Empty;
 
     public IReadOnlyList<string> Versions { get; set; } = ["1.2.0", "1.3.0"];
 
@@ -99,9 +102,14 @@ internal sealed partial class FakeSsh : ISshClient
             throw new WorkFailedException($"The SSH session to {vm} was cut off: An established connection was aborted.");
         }
 
-        if (command == GcpProvider.ReadyScript)
+        if (command == MachineBootstrap.ReadyScript)
         {
-            return new SshResult(this.Bootstrap, this.Bootstrap == 0 ? "status: done" : "status: error", false);
+            return new SshResult(this.Bootstrap == MachineBootstrap.Done ? 0 : 1, this.Bootstrap + "\n", false);
+        }
+
+        if (command == MachineBootstrap.LogScript)
+        {
+            return new SshResult(0, this.BootstrapLog, false);
         }
 
         if (command == GcpScripts.Command && input is not null && input.Contains(VmBundles.Script, StringComparison.Ordinal))

@@ -96,3 +96,8 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0082](0082-the-licence-is-stated-once-at-the-root-not-in-each-file.md) | The licence is stated once, in `LICENSE` at the root, not in each file | Accepted | #13 |
 | [0083](0083-main-changes-by-pull-request-with-ci-and-release-tags-never-move.md) | `main` changes by pull request with CI green, and release tags never move | Accepted | #13 |
 | [0084](0084-vulnerabilities-are-reported-privately-through-github.md) | Vulnerabilities are reported privately through GitHub; secret scanning, push protection and Dependabot are on | Accepted | #13 |
+| [0085](0085-a-redeploy-takes-no-connection-key-and-azure-reads-its-settings-back.md) | A redeploy takes no connection key, and Azure reads its settings back from the running app | Accepted | #72 |
+| [0086](0086-a-template-change-applies-as-an-upgrade-and-a-build-target-checks-it.md) | A template change applies as an upgrade, and a build target checks that no resource goes | Accepted | #72 |
+| [0087](0087-a-deploy-reports-each-wait-it-begins-with-its-limit-in-the-message.md) | A deploy reports each wait it begins, with its limit, in the report's message | Accepted | #73 |
+| [0088](0088-aws-and-gcp-check-their-vcpu-quotas-as-azure-does-and-name-a-size-they-cant-check.md) | aws and gcp check their vCPU quotas as azure does, and name a size they can't check | Accepted | #75 |
+| [0089](0089-a-harnesss-machine-records-its-bootstrap-and-gcp-runs-it-as-the-startup-script.md) | A harness's machine records its own bootstrap, and `gcp` runs it as the startup script | Accepted | #80 |
