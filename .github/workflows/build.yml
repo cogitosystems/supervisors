@@ -3,7 +3,8 @@
 # the releases repository to compose, sign and publish (feature 0012 R2, ADR-0014), and pushes each container variant's
 # image to GHCR (feature 0008 R4, ADR-0021). On Linux the test target builds and tests the test variant's image.
 # Only this repository's tags publish (ADR-0025): in a fork, x64 and arm64 build and test, and inputs and images are
-# skipped. A fork publishes from a workflow of its own, pushing only its own images with images-push --variant <project>.
+# skipped, and x64 doesn't gather the inputs (ADR-0091). A fork publishes from a workflow of its own, pushing only its
+# own images with images-push --variant <project>.
 name: build
 
 on:
@@ -31,7 +32,16 @@ jobs:
         with:
           global-json-file: global.json
 
-      - run: ./build.sh default inputs
+      # Only this repository gathers inputs (ADR-0091): the target refuses variants of more than one version, and a fork
+      # may version its own variants on a tag line of their own. Here it runs on every push and pull request, so a tag
+      # whose variants differ in version still fails before anything publishes.
+      - name: Build and test, and gather the inputs in this repository
+        run: |
+          if [ "$GITHUB_REPOSITORY" = cogitosystems/supervisors ]; then
+            ./build.sh default inputs
+          else
+            ./build.sh default
+          fi
 
       # Only the inputs job reads it, in the same run, so the upload has that job's condition (a push to main or a fork
       # uploads nothing) and lasts a day: a rerun of that job after a day reruns every job.
