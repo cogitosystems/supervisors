@@ -249,6 +249,7 @@ public sealed class HeartbeatService : BackgroundService
                 Build = host.Build,
                 KeySource = host.KeySource,
                 KeyProtection = host.KeyProtection,
+                Deployment = host.Deployment,
             };
         }
 

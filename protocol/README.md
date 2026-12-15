@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.12
+# The supervisor protocol, version 1.13
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -13,7 +13,7 @@ served.
 
 | Page | What it covers |
 |---|---|
-| [enrolment-and-presence.md](enrolment-and-presence.md) | The connection key; `enroll`, `heartbeat`, `goodbye`; the host report; `machine_bound`; `build`; `key_source`, `key_protection` |
+| [enrolment-and-presence.md](enrolment-and-presence.md) | The connection key; `enroll`, `heartbeat`, `goodbye`; the host report; `machine_bound`; `build`; `key_source`, `key_protection`; `deployment` |
 | [work.md](work.md) | The event stream (`ready`, `work`, `preflight`); `work`; `work/{harness}/report`; `work/{harness}/key` |
 | [catalogue-and-preflight.md](catalogue-and-preflight.md) | `catalogue`; `preflight` |
 | [machines.md](machines.md) | `held`, the machines a supervisor holds; `machines/report`: what each is, and when it is reported; machine work, its lifecycle and upkeep, `GET work`'s `machines` and `machines/work/report` |
@@ -68,7 +68,12 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.12`.** Nothing in a request names a version. `1.12` gives machines ids of their own,
+- **This document is version `1.13`.** Nothing in a request names a version. `1.13` adds where a supervisor is
+  deployed, `deployment`, to enrolment and the host report: a flat object of names the platform keeps unread and its
+  owners' wizard reads, with the keys each kind reports
+  ([enrolment-and-presence.md](enrolment-and-presence.md#where-it-is-deployed-deployment),
+  [ADR-0090](../docs/architecture/0090-a-supervisor-reports-its-deployment-setting-whole.md)); a platform before `1.13`
+  ignores it. `1.12` gives machines ids of their own,
   which several of an account's harnesses share (cogito2 ADR-0573, ADR-0580): `GET work`'s answer gains `held`, every
   machine the supervisor holds with its environment's location, and a supervisor reads and reports those alone
   ([machines.md](machines.md), [ADR-0076](../docs/architecture/0076-get-work-lists-the-machines-a-supervisor-holds.md));

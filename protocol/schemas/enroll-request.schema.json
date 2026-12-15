@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/enroll-request.schema.json",
   "title": "Enrolment request",
-  "description": "POST /supervisors/{id}/enroll. Not signed: the single-use token is the proof. Protocol 1.1: `build` added. Protocol 1.4: `key_source` and `key_protection` added. Protocol 1.7: `holds_keys` added. Protocol 1.9: `name` added. Protocol 1.10: `os`, `architecture` and `version`, the rest of the host report, added.",
+  "description": "POST /supervisors/{id}/enroll. Not signed: the single-use token is the proof. Protocol 1.1: `build` added. Protocol 1.4: `key_source` and `key_protection` added. Protocol 1.7: `holds_keys` added. Protocol 1.9: `name` added. Protocol 1.10: `os`, `architecture` and `version`, the rest of the host report, added. Protocol 1.13: `deployment` added.",
   "type": "object",
   "required": ["enrollment_token", "public_key"],
   "properties": {
@@ -62,6 +62,13 @@
     "version": {
       "description": "The supervisor program's version: part of the host report, as the heartbeat's. With the kind and build, the platform judges from it whether the supervisor is Official (ADR-0073). Added in 1.10; absent when the program doesn't know it.",
       "type": ["string", "null"]
+    },
+    "deployment": {
+      "description": "Where the supervisor is deployed: names, never credentials (ADR-0090). The keys each kind reports are in enrolment-and-presence.md; a reader ignores a key it doesn't know. The platform drops the whole object when it breaks these rules (cogito2 ADR-0609), so a supervisor leaves out a key that would. Shown, never relied on. Added in 1.13; absent when the supervisor has none.",
+      "type": ["object", "null"],
+      "maxProperties": 16,
+      "propertyNames": { "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$", "maxLength": 32 },
+      "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 256 }
     }
   }
 }

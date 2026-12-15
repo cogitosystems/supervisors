@@ -131,6 +131,14 @@ for secret in supervisor-private-key supervisor-platform-url supervisor-node-id 
 done
 ```
 
+## Where it is deployed
+
+The template tells the supervisor where it is deployed, `Deployment__project` and `Deployment__region`, and the
+supervisor reports them to the web app (protocol `1.13`,
+[ADR-0090](../../docs/architecture/0090-a-supervisor-reports-its-deployment-setting-whole.md)), so that upgrading or
+removing it there needn't ask. They are names, never credentials. A supervisor deployed before `1.13` reports them once
+it is deployed again at a version that does.
+
 ## Upgrading
 
 An upgrade applies the new tag's template over what the last one made. A change to this template keeps every

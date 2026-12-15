@@ -187,6 +187,15 @@ aws cloudformation deploy --stack-name eu-1 --template-file deploy/aws/superviso
 aws ecs update-service --cluster <Cluster> --service <Service> --force-new-deployment
 ```
 
+## Where it is deployed
+
+The template tells the supervisor where it is deployed, `Deployment__stack`, `Deployment__region`,
+`Deployment__store_name` and `Deployment__settings_parameter` (the parameter's name, never what it holds), and the
+supervisor reports them to the web app (protocol `1.13`,
+[ADR-0090](../../docs/architecture/0090-a-supervisor-reports-its-deployment-setting-whole.md)), so that upgrading or
+removing it there needn't ask. A parameter name over 256 characters is left out, with a warning in its log. A
+supervisor deployed before `1.13` reports them once it is deployed again at a version that does.
+
 ## Upgrading
 
 An upgrade applies the new tag's template over what the last one made. A change to this template keeps every

@@ -2,7 +2,7 @@
 
 | Field  | Value     |
 |--------|-----------|
-| Status | Ready     |
+| Status | Complete  |
 | Issue  | #79       |
 | ADRs   | ADR-0090  |
 

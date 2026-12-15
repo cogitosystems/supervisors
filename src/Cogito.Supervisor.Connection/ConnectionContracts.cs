@@ -9,7 +9,8 @@ namespace Cogito.Supervisor.Connection;
 /// harnesses' store keys (<c>holds_keys</c>, protocol <c>1.7</c>, ADR-0047), sent only when it does, and what it is called
 /// (<c>name</c>, protocol <c>1.9</c>, ADR-0067), and the rest of its host report: its operating system, architecture and
 /// version (protocol <c>1.10</c>, ADR-0073), from which, with its kind and build, the platform judges it Official at
-/// enrolment. Each is left out when it is null.
+/// enrolment, and where it is deployed (<c>deployment</c>, protocol <c>1.13</c>, ADR-0090), its keys as written.
+/// Each is left out when it is null.
 /// </summary>
 public sealed record EnrollRequest(
     string EnrollmentToken,
@@ -23,7 +24,8 @@ public sealed record EnrollRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Os = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Architecture = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Version = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Version = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Deployment = null);
 
 /// <summary>
 /// A signed heartbeat (also used for goodbye): a UTC timestamp and a base64 ECDSA signature, and on a heartbeat the
@@ -38,7 +40,8 @@ public sealed record SignedBeat(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Version = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Build = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KeySource = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KeyProtection = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KeyProtection = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Deployment = null);
 
 /// <summary>Asking for the store key: the uncompressed P-256 point made for this request alone, base64url (ADR-0270).</summary>
 public sealed record ReleaseRequest(string EphemeralKey);

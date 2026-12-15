@@ -244,6 +244,14 @@ The settings are kept, as on [a new version](#a-new-version); give `settings` to
 Deleting and purging needs a role on the vault's secrets yourself (*Key Vault Secrets Officer*): the vault uses Azure
 RBAC, so *Owner* of the group isn't enough.
 
+## Where it is deployed
+
+The template tells the supervisor where it is deployed, `Deployment__resource_group` (this resource group),
+`Deployment__name` and `Deployment__harness_group`, and the supervisor reports them to the web app (protocol `1.13`,
+[ADR-0090](../../docs/architecture/0090-a-supervisor-reports-its-deployment-setting-whole.md)), so that upgrading or
+removing it there needn't ask. They are names, never credentials. A supervisor deployed before `1.13` reports them once
+it is deployed again at a version that does.
+
 ## Upgrading
 
 An upgrade applies the new tag's template over what the last one made. A change to this template keeps every

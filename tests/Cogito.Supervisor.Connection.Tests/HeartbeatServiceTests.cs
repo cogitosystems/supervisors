@@ -188,6 +188,37 @@ public sealed class HeartbeatServiceTests
         await Assert.That(body.Contains("key_protection", StringComparison.Ordinal)).IsEqualTo(protection is not null);
     }
 
+    // Feature 0079 R2, ADR-0090: the beat that carries the host carries where it is deployed, its keys as written, and
+    // leaves it out when there is none
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task TheHostCarriesWhereItIsDeployed(bool deployed)
+    {
+        using var identity = IdentityKey.Create();
+        var handler = new RecordingHandler(_ => HttpStatusCode.NoContent);
+        IReadOnlyDictionary<string, string>? deployment = deployed
+            ? new Dictionary<string, string> { ["stack"] = "prod-supervisor", ["settings_parameter"] = "/cogito/settings" }
+            : null;
+        var connector = Descriptor with { Host = HostReport.Current with { Deployment = deployment } };
+        var client = new ConnectionClient(new HttpClient(handler) { BaseAddress = new Uri("http://node.test/") }, connector);
+        var service = Service(client, identity, Options(), new WatchedClock());
+
+        await service.StartAsync(CancellationToken.None);
+        await Until(() => handler.HeartbeatCount >= 1, "the first beat");
+        await service.StopAsync(CancellationToken.None);
+
+        var body = handler.Requests.First(request => request.Path.EndsWith("/heartbeat", StringComparison.Ordinal)).Body;
+        if (deployed)
+        {
+            await Assert.That(body).Contains("\"deployment\":{\"stack\":\"prod-supervisor\",\"settings_parameter\":\"/cogito/settings\"}");
+        }
+        else
+        {
+            await Assert.That(body).DoesNotContain("deployment");
+        }
+    }
+
     // A disabled supervisor (or a revoked harness) is refused its heartbeat: it stops, rather than keep asking (ADR-0255).
     [Test]
     public async Task AForbiddenHeartbeatStopsTheHostWithTheDisabledExitCode()

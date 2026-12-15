@@ -10,7 +10,8 @@ namespace Cogito.Supervisor.Connection;
 /// <c>PRETTY_NAME</c>, Windows and macOS by their version. The build is the SHA-256 of the program's own executable,
 /// lower-case hex, which the platform matches against the supervisor index to label a supervisor Official or Custom
 /// (ADR-0018); none when the executable can't be read. The store key's source and what protects the store (ADR-0038)
-/// are the host's to settle once its store is (<see cref="Connector.Host"/>): <see cref="Current"/> knows neither.
+/// are the host's to settle once its store is (<see cref="Connector.Host"/>), and so is where it is deployed (the
+/// setting <c>Deployment</c>, protocol <c>1.13</c>, ADR-0090): <see cref="Current"/> knows none of them.
 /// </summary>
 public sealed record HostReport(
     string Os,
@@ -18,7 +19,8 @@ public sealed record HostReport(
     string? Version,
     string? Build = null,
     string? KeySource = null,
-    string? KeyProtection = null)
+    string? KeyProtection = null,
+    IReadOnlyDictionary<string, string>? Deployment = null)
 {
     /// <summary>
     /// This process's machine, the version of the program it runs, and its executable's digest, computed once; no key

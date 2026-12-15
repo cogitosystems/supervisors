@@ -19,6 +19,7 @@ public sealed class SystemdUnitTests
             "\n" +
             "[Service]\n" +
             "User=cogito-supervisor\n" +
+            "Environment=Deployment__unit=supervisor\n" +
             "ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source systemd --key-protection hardware\n" +
             "LoadCredentialEncrypted=store-key:/etc/credstore.encrypted/cogito-supervisor-store-key\n" +
             "Restart=on-failure\n" +
@@ -74,6 +75,7 @@ public sealed class SystemdUnitTests
             "\n" +
             "[Service]\n" +
             "User=cogito-supervisor\n" +
+            "Environment=Deployment__unit=supervisor\n" +
             "ExecStart=/opt/cogito/supervisor/cogito-supervisor --data /var/lib/cogito/supervisor --key-source cogito2\n" +
             "LoadCredentialEncrypted=identity:/etc/credstore.encrypted/cogito-supervisor-identity\n" +
             "Restart=on-failure\n" +
@@ -127,6 +129,8 @@ public sealed class SystemdUnitTests
         await Assert.That(SystemdUnit.IdentityCredentialPath("edge-2")).IsEqualTo("/etc/credstore.encrypted/cogito-edge-2-identity");
         await Assert.That(unit).Contains("Description=Cogito² supervisor (edge-2)\n");
         await Assert.That(unit).Contains("User=cogito-edge-2\n");
+        // feature 0079 R6, ADR-0090: it reports the name --unit takes, not the service's
+        await Assert.That(unit).Contains("Environment=Deployment__unit=edge-2\n");
         await Assert.That(unit).Contains("LoadCredentialEncrypted=store-key:/etc/credstore.encrypted/cogito-edge-2-store-key\n");
     }
 
