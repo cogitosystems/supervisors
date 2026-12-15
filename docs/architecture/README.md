@@ -102,3 +102,4 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0088](0088-aws-and-gcp-check-their-vcpu-quotas-as-azure-does-and-name-a-size-they-cant-check.md) | aws and gcp check their vCPU quotas as azure does, and name a size they can't check | Accepted | #75 |
 | [0089](0089-a-harnesss-machine-records-its-bootstrap-and-gcp-runs-it-as-the-startup-script.md) | A harness's machine records its own bootstrap, and `gcp` runs it as the startup script | Accepted | #80 |
 | [0090](0090-a-supervisor-reports-its-deployment-setting-whole.md) | A supervisor reports its `Deployment` setting whole, and its deployment sets it | Accepted | #79 |
+| [0091](0091-only-this-repository-gathers-inputs.md) | Only this repository's build gathers inputs, so a fork may version its own variants apart | Accepted | #82 |
