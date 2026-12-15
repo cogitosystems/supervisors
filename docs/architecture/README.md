@@ -99,3 +99,4 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0085](0085-a-redeploy-takes-no-connection-key-and-azure-reads-its-settings-back.md) | A redeploy takes no connection key, and Azure reads its settings back from the running app | Accepted | #72 |
 | [0086](0086-a-template-change-applies-as-an-upgrade-and-a-build-target-checks-it.md) | A template change applies as an upgrade, and a build target checks that no resource goes | Accepted | #72 |
 | [0087](0087-a-deploy-reports-each-wait-it-begins-with-its-limit-in-the-message.md) | A deploy reports each wait it begins, with its limit, in the report's message | Accepted | #73 |
+| [0088](0088-aws-and-gcp-check-their-vcpu-quotas-as-azure-does-and-name-a-size-they-cant-check.md) | aws and gcp check their vCPU quotas as azure does, and name a size they can't check | Accepted | #75 |
