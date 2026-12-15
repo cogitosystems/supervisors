@@ -90,6 +90,17 @@ internal sealed class FakeAwsCloud : IAwsCloud
 
     public List<string> SecretsRead { get; } = [];
 
+    // EC2's quotas by region and code (null: Service Quotas holds none); one not set is QuotaDefault.
+    public Dictionary<(string Region, string Code), double?> Quotas { get; } = [];
+
+    public double QuotaDefault { get; set; } = 64;
+
+    // What QuotaAsync throws, as Service Quotas refusing.
+    public Exception? QuotaFailure { get; set; }
+
+    // The instances counted against quotas, by region.
+    public Dictionary<string, List<RunningInstance>> Running { get; } = [];
+
     public Task AuthenticateAsync(CancellationToken ct) => this.Call(nameof(this.AuthenticateAsync), ct, () => this.AuthenticationFailure is { } failure ? throw failure : 0);
 
     // The account the credentials are in.
@@ -185,6 +196,13 @@ internal sealed class FakeAwsCloud : IAwsCloud
 
     public Task<IReadOnlyList<PermissionProbe>> DeniedAsync(IReadOnlyList<PermissionProbe> probes, CancellationToken ct) =>
         this.Call(nameof(this.DeniedAsync), ct, () => (IReadOnlyList<PermissionProbe>)[.. probes.Where(this.Denied.Contains)]);
+
+    public Task<double?> QuotaAsync(string region, string code, CancellationToken ct) =>
+        this.Call(nameof(this.QuotaAsync), ct, () =>
+            this.QuotaFailure is { } failure ? throw failure : this.Quotas.TryGetValue((region, code), out var value) ? value : this.QuotaDefault);
+
+    public Task<IReadOnlyList<RunningInstance>> RunningAsync(string region, CancellationToken ct) =>
+        this.Call(nameof(this.RunningAsync), ct, () => (IReadOnlyList<RunningInstance>)[.. this.Running.GetValueOrDefault(region) ?? []]);
 
     public Task<SourceImage> DebianImageAsync(string region, string arch, CancellationToken ct) =>
         this.Call(nameof(this.DebianImageAsync), ct, () => this.Debian[(region, arch)]);

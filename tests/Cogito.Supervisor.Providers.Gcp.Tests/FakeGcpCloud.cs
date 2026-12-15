@@ -65,7 +65,34 @@ internal sealed class FakeGcpCloud : IGcpCloud
 
     public int TypeReads { get; private set; }
 
-    public Task<string> ServiceAccountAsync(CancellationToken ct) => Task.FromResult(Account);
+    // What ServiceAccountAsync throws: no credentials.
+    public Exception? IdentityFailure { get; set; }
+
+    public Task<string> ServiceAccountAsync(CancellationToken ct) =>
+        this.IdentityFailure is { } failure ? Task.FromException<string>(failure) : Task.FromResult(Account);
+
+    // Feature 0075: each region's quotas and the project's (none by default), and what reading a region's throws.
+    public Dictionary<string, List<GcpQuota>> RegionQuotas { get; } = new(StringComparer.Ordinal);
+
+    public List<GcpQuota> ProjectQuotas { get; } = [];
+
+    public Exception? QuotaFailure { get; set; }
+
+    public List<string> QuotasRead { get; } = [];
+
+    public Task<IReadOnlyList<GcpQuota>> RegionQuotasAsync(string region, CancellationToken ct)
+    {
+        this.QuotasRead.Add(region);
+        return this.QuotaFailure is { } failure
+            ? Task.FromException<IReadOnlyList<GcpQuota>>(failure)
+            : Task.FromResult<IReadOnlyList<GcpQuota>>([.. this.RegionQuotas.GetValueOrDefault(region) ?? []]);
+    }
+
+    public Task<IReadOnlyList<GcpQuota>> ProjectQuotasAsync(CancellationToken ct)
+    {
+        this.QuotasRead.Add("project");
+        return Task.FromResult<IReadOnlyList<GcpQuota>>([.. this.ProjectQuotas]);
+    }
 
     public Task<string> ProjectNumberAsync(CancellationToken ct) => Task.FromResult(Number);
 

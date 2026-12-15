@@ -62,6 +62,13 @@ internal interface IGcpCloud
     // holds none yet, as OS Login makes it at the first key registered (#67).
     Task<string?> LoginUserAsync(CancellationToken ct);
 
+    // Feature 0075 R4, gcp-quota: the region's quotas (regions.get), each by its metric, with its usage and limit; none for
+    // a region Compute Engine doesn't know.
+    Task<IReadOnlyList<GcpQuota>> RegionQuotasAsync(string region, CancellationToken ct);
+
+    // Feature 0075 R4, gcp-quota: the project's quotas (projects.get), CPUS_ALL_REGIONS among them.
+    Task<IReadOnlyList<GcpQuota>> ProjectQuotasAsync(CancellationToken ct);
+
     // R17, gcp-permissions: of the permissions, those the service account lacks on the project.
     Task<IReadOnlyList<string>> MissingPermissionsAsync(IReadOnlyList<string> permissions, CancellationToken ct);
 
@@ -109,3 +116,6 @@ internal sealed class ZoneCapacityException(string zone, string message) : Excep
 {
     public string Zone => zone;
 }
+
+// A quota of Compute Engine's, by its metric (CPUS, N2_CPUS, CPUS_ALL_REGIONS, …), with its usage and limit (feature 0075).
+internal sealed record GcpQuota(string Metric, double Usage, double Limit);

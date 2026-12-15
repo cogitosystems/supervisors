@@ -73,7 +73,11 @@ key there). Each machine is its VM and a 64 GiB balanced disk; while the platfor
    ```
 
 3. **vCPU quota** for the VMs you'll run: a new project's is low, per region and family (`gcloud compute regions
-   describe <region>`). A quota refusal fails the work with Google's message, and is not tried in another zone.
+   describe <region>`). A type counts against its series' quota where the region has one (`N2_CPUS` for
+   `n2-standard-2`), otherwise the region's `CPUS`, and always the project's `CPUS_ALL_REGIONS` (`gcloud compute
+   project-info describe`). A quota refusal fails the work with Google's message, and is not tried in another zone, so
+   preflight fails `gcp-quota` while a listed type has no room left, and you see it at start rather than when a
+   harness can't be made. Ask for more in the console (*IAM & Admin* → *Quotas & System Limits*).
 4. **A supervisor in the web app**. Copy the connection key it shows.
 5. **The settings**: edit `appsettings.json` beside the template. Each environment is a region (`Region`, as
    `europe-west6`) and the machine types it offers, each by your name (`Key`) and Google's (`Type`, as
@@ -112,8 +116,9 @@ ADR-0596).
 ## Its checks
 
 `gcp-identity`, `gcp-permissions` (the service account's permissions on the project, naming any it lacks),
-`gcp-regions`, `gcp-sizes` and `gcp-oslogin` run when the platform asks for preflight. To run them yourself, run a
-job of the same image and service account with the argument `check`.
+`gcp-regions`, `gcp-sizes`, `gcp-quota` (room under the vCPU quotas for one more VM of each type listed) and
+`gcp-oslogin` run when the platform asks for preflight. To run them yourself, run a job of the same image and service
+account with the argument `check`.
 
 ## Giving it a new key
 

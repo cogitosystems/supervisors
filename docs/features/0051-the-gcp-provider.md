@@ -366,7 +366,9 @@ ADR-0034, ADR-0036, ADR-0043, ADR-0044, ADR-0053, ADR-0056 to ADR-0059, ADR-0063
 - **R17 — Preflight**, each within 10 s and changing nothing: `gcp-identity` (the metadata server's service account,
   and the project's number from Resource Manager), `gcp-permissions` (`projects.testIamPermissions` over Design's
   permissions, naming those missing), `gcp-regions` (each environment is a Compute Engine region), `gcp-sizes` (each
-  listed type is offered in an `UP` zone of its region), `gcp-oslogin` (the login profile is readable).
+  listed type is offered in an `UP` zone of its region), `gcp-quota` (the series' quota or the region's `CPUS`, and the
+  project's `CPUS_ALL_REGIONS`, leave room for one more VM of each listed type; added after the feature by feature
+  0075, ADR-0088), `gcp-oslogin` (the login profile is readable).
 - **R18 — The store** (ADR-0053's twin). `Cogito.Supervisor.Secrets.Gcp`: `SecretManagerStoreKind` (`secretmanager`;
   `StoreUri` `https://secretmanager.googleapis.com/`; the project `Gcp:Project`) and `SecretManagerSecretsStore`, each
   entry the secret `<StoreName>-<entry>` (automatic replication), read at start and written through as a new version,

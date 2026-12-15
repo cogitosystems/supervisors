@@ -324,13 +324,15 @@ Resources:
             Effect: Allow
             Action: ssm:SendCommand
             Resource: !Sub "arn:${AWS::Partition}:ssm:*::document/AWS-RunShellScript"
-          # what IAM can't scope by tag, read-only
+          # what IAM can't scope by tag, read-only; EC2's vCPU quotas for aws-quota (feature 0075)
           - Sid: Read
             Effect: Allow
             Action:
               - ec2:Describe*
               - ssm:GetCommandInvocation
               - ssm:DescribeInstanceInformation
+              - servicequotas:GetServiceQuota
+              - servicequotas:GetAWSDefaultServiceQuota
             Resource: "*"
           - Sid: ReadDebiansImage
             Effect: Allow

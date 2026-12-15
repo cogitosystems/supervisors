@@ -2,7 +2,7 @@
 
 | Field  | Value    |
 |--------|----------|
-| Status | Ready    |
+| Status | Complete |
 | Issue  | #75      |
 | ADRs   | ADR-0088 |
 
@@ -190,7 +190,7 @@ Feature: aws-quota
     When preflight runs
     Then aws-quota passes
 
-  # R1 — Unit, edge
+  # R1 — End to end, manual (Procedure Q): the filter is SdkAwsCloud.RunningAsync's
   Scenario: Stopped and spot instances don't count
     Given L-1216C47A is 5, a stopped m7i.2xlarge and a running spot m7i.2xlarge
     And m7i.large is listed
@@ -420,7 +420,7 @@ One session. Each step is test-first, with a commit per bullet group.
 | R3 | Unit | `AwsQuotasTests`, R3's examples |
 | R4, R6 | Unit | `GcpPreflightTests` against `FakeGcpCloud` |
 | R5 | Unit | `AwsPreflightTests`' R22 template test (every probe's action is in the policy); `GcpPreflight.Needed` is pinned by `gcp-permissions`' tests |
-| `SdkAwsCloud.QuotaAsync`, `RunningAsync`; `GoogleGcpCloud`'s two reads | End to end, manual | Procedure Q |
+| `SdkAwsCloud.QuotaAsync`, `RunningAsync` (stopped and spot instances not counted); `GoogleGcpCloud`'s two reads | End to end, manual | Procedure Q |
 | R7 | Review | the diff |
 
 **Procedure Q (manual, on the next AWS and GCP deployment, or a redeploy of one).**
@@ -430,6 +430,8 @@ One session. Each step is test-first, with a commit per bullet group.
    `aws-quota` or `gcp-quota` fails naming the type, the code or metric, and its use.
 2. List only types with room. The check passes.
 3. On AWS, list `mac2.metal` too, in a region that offers it. `aws-quota` passes and names it as not checked.
+4. On AWS, with a stopped instance and a spot instance of the listed type's group in the region, `aws-quota`'s use
+   counts neither.
 
 ## Non-Development Tasks
 

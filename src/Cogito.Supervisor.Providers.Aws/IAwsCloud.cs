@@ -58,6 +58,16 @@ internal interface IAwsCloud
     // its context).
     Task<IReadOnlyList<PermissionProbe>> DeniedAsync(IReadOnlyList<PermissionProbe> probes, CancellationToken ct);
 
+    // Quotas (feature 0075, aws-quota)
+
+    // The value of EC2's quota of that code in the region, from Service Quotas, or AWS's default where the account has no
+    // value of its own; null: Service Quotas holds neither.
+    Task<double?> QuotaAsync(string region, string code, CancellationToken ct);
+
+    // The region's pending and running instances that aren't spot, of every owner: each one's type, and its vCPUs as
+    // DescribeInstances gives them.
+    Task<IReadOnlyList<RunningInstance>> RunningAsync(string region, CancellationToken ct);
+
     // Images (R25)
 
     // Debian 13's AMI for the architecture (amd64 or arm64) in the region, from Debian's public parameter, and whether it
@@ -164,3 +174,7 @@ internal sealed record RunResult(int ExitCode, string Output, bool TimedOut);
 // asked with the group's tags on the request and the resource when Tagged, as the provider acts on what it made, and with
 // the resource's owner when given, as for Debian's image, which carries no tag of the group's.
 internal sealed record PermissionProbe(string Action, string Resource, bool Tagged = true, string? Owner = null);
+
+// An instance counted against its group's quota (feature 0075 R1): its type, and its vCPUs as DescribeInstances gives
+// them.
+internal sealed record RunningInstance(string Type, int Vcpu);

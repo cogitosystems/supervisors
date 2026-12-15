@@ -693,7 +693,10 @@ command history.
 - **R17 — Preflight**, beside the shared checks, each within 10 s and changing nothing: `aws-identity`
   (`sts:GetCallerIdentity`), `aws-permissions` (`iam:SimulatePrincipalPolicy` for the caller's role over Design's
   actions, R25's included, each on an example of the resource the policy scopes it to, naming those denied), `aws-regions` (each environment is a region enabled for the account),
-  `aws-sizes` (each listed type is offered in its region, R3; one without NitroTPM passes, named as a weak host).
+  `aws-sizes` (each listed type is offered in its region, R3; one without NitroTPM passes, named as a weak host),
+  `aws-quota` (the account's on-demand vCPU quotas, read from Service Quotas, with their use summed from the region's
+  running instances, leave room for one more instance of each listed type; one in no known quota passes, named; added
+  after the feature by feature 0075, ADR-0088).
 - **R18 — The store seam** (ADR-0055). `ProviderRegistration.Stores` (`IReadOnlyList<SecretsStoreKind>`, default
   empty). `StoreOptions.Resolve` answers `file`, or the store's name with `StoreUri` and `StoreName`; the host opens it
   through the registration's kind of that name, or exits 2 naming the stores it has. `azure`'s registration names

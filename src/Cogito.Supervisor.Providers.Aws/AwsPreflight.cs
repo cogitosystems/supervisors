@@ -12,6 +12,8 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
 
     public const string Sizes = "aws-sizes";
 
+    public const string Quota = "aws-quota";
+
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
     // The owner IAM sees for the public AMIs Debian's parameter names (R25): Debian publishes as a verified provider, so
@@ -40,9 +42,9 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
 
     // What the provider does in the account (Design's policy, ADR-0050), each on an example of what it does it to: run,
     // power and terminate its instances, make its regions' networks and its images (copied from Debian's), run commands
-    // on its instances, read Debian's AMI, keep its store and its harnesses' keys, and pass its harnesses' role. The
-    // template's policy allows them all, scoped by resource and the group's tag, so an action asked of no resource looks
-    // denied: each is asked of the kind the policy names.
+    // on its instances, read Debian's AMI, keep its store and its harnesses' keys, pass its harnesses' role, and read EC2's
+    // vCPU quotas (feature 0075). The template's policy allows them all, scoped by resource and the group's tag, so an
+    // action asked of no resource looks denied: each is asked of the kind the policy names.
     public static readonly IReadOnlyList<PermissionProbe> Probes =
     [
         new("ec2:RunInstances", Instance),
@@ -88,6 +90,8 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
         new("secretsmanager:RestoreSecret", Secret),
         new("secretsmanager:DeleteSecret", Secret),
         new("iam:PassRole", "arn:{partition}:iam::{account}:role/cogito-{group}-harness"),
+        new("servicequotas:GetServiceQuota", "*", Tagged: false),
+        new("servicequotas:GetAWSDefaultServiceQuota", "*", Tagged: false),
     ];
 
     public async Task<IReadOnlyList<PreflightCheck>> RunAsync(CancellationToken cancellationToken)
@@ -103,6 +107,7 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
                 PreflightCheck.Failed(Permissions, notChecked),
                 PreflightCheck.Failed(Regions, notChecked),
                 PreflightCheck.Failed(Sizes, notChecked),
+                PreflightCheck.Failed(Quota, notChecked),
             ];
         }
 
@@ -112,6 +117,7 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
             await this.CheckAsync(Permissions, this.PermissionsAsync, cancellationToken),
             await this.CheckAsync(Regions, this.RegionsAsync, cancellationToken),
             await this.CheckAsync(Sizes, this.SizesAsync, cancellationToken),
+            await this.CheckAsync(Quota, this.QuotaAsync, cancellationToken),
         ];
     }
 
@@ -182,6 +188,74 @@ internal sealed class AwsPreflight(IAwsCloud cloud, AwsOptions options, Catalogu
             : PreflightCheck.Passed(
                 Sizes,
                 $"AWS offers every type listed in its region. {string.Join(", ", weak)} {(weak.Count == 1 ? "has" : "have")} no NitroTPM: a harness there is a weak host, whose disk alone opens its store (ADR-0058).");
+    }
+
+    // Feature 0075 R1: room under the account's on-demand vCPU quotas for one more instance of each listed type, each alone.
+    // A type the region doesn't offer is aws-sizes'; one in no group, or whose quota Service Quotas doesn't hold, passes,
+    // named as not checked (ADR-0088).
+    private async Task<PreflightCheck> QuotaAsync(CancellationToken cancellationToken)
+    {
+        var noRoom = new List<string>();
+        var notChecked = new List<string>();
+        foreach (var environment in catalogue.Environments)
+        {
+            var region = environment.Region!;
+            IReadOnlyList<RunningInstance>? running = null;
+            var limits = new Dictionary<string, double?>(StringComparer.Ordinal);
+            foreach (var size in environment.Sizes)
+            {
+                if (await sizes.TypeAsync(region, size.Type, cancellationToken) is not { } offered)
+                {
+                    continue;
+                }
+
+                if (AwsQuotas.Of(offered.Type.Type) is not { } group)
+                {
+                    notChecked.Add($"{size.Type} in {region}");
+                    continue;
+                }
+
+                if (!limits.TryGetValue(group.Code, out var limit))
+                {
+                    limit = await cloud.QuotaAsync(region, group.Code, cancellationToken);
+                    limits[group.Code] = limit;
+                }
+
+                if (limit is not { } value)
+                {
+                    notChecked.Add($"{size.Type} in {region}");
+                    continue;
+                }
+
+                running ??= await cloud.RunningAsync(region, cancellationToken);
+                var used = 0;
+                foreach (var instance in running.Where(instance => AwsQuotas.Of(instance.Type) == group))
+                {
+                    used += (await sizes.TypeAsync(region, instance.Type, cancellationToken))?.Type.Specification.Vcpu ?? instance.Vcpu;
+                }
+
+                var vcpu = offered.Type.Specification.Vcpu;
+                var whole = (long)Math.Floor(value);
+                if (whole - used < vcpu)
+                {
+                    noRoom.Add($"{size.Type} in {region} ({vcpu} vCPUs; {group.Code}: {used} of {whole} used)");
+                }
+            }
+        }
+
+        if (noRoom.Count > 0)
+        {
+            return PreflightCheck.Failed(
+                Quota,
+                $"The account's vCPU quotas leave no room for {string.Join(", ", noRoom)}: ask AWS for more (aws service-quotas request-service-quota-increase --service-code ec2 --quota-code <code> --desired-value <vCPUs> --region <region>), as deploy/aws/README.md says.");
+        }
+
+        var passed = "The account's vCPU quotas leave room for one more instance of every type listed.";
+        return notChecked.Count == 0
+            ? PreflightCheck.Passed(Quota, passed)
+            : PreflightCheck.Passed(
+                Quota,
+                $"{passed} {string.Join(", ", notChecked)} {(notChecked.Count == 1 ? "is" : "are")} in no quota the supervisor knows, and not checked.");
     }
 
     // A check given its 10 seconds; what AWS refused, or its silence, is the check's failure.

@@ -12,14 +12,22 @@ internal sealed class GcpPreflight(IGcpCloud cloud, GcpOptions options, Catalogu
 
     public const string Sizes = "gcp-sizes";
 
+    public const string Quota = "gcp-quota";
+
     public const string OsLogin = "gcp-oslogin";
+
+    // Feature 0075 R4: the quotas every type is held to beside its series' own: the region's total, where its series has
+    // none of its own, and the project's.
+    public const string RegionalQuota = "CPUS";
+
+    public const string ProjectQuota = "CPUS_ALL_REGIONS";
 
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
     // What the provider does in its project (Design, ADR-0069): make, power, read and delete its VMs and their disks in
     // the VPC cogito's subnets, read their host keys and serial ports (#44), make its regions' routers and NAT, list zones
-    // and types, log in to its VMs as root through OS Login, read the project's number, and keep its store and its
-    // harnesses' keys. Debian's image is public, so using it needs nothing of the project.
+    // and types and their quotas (feature 0075), log in to its VMs as root through OS Login, read the project's number, and
+    // keep its store and its harnesses' keys. Debian's image is public, so using it needs nothing of the project.
     public static readonly IReadOnlyList<string> Needed =
     [
         "compute.instances.create",
@@ -40,9 +48,11 @@ internal sealed class GcpPreflight(IGcpCloud cloud, GcpOptions options, Catalogu
         "compute.routers.get",
         "compute.routers.update",
         "compute.networks.get",
+        "compute.regions.get",
         "compute.regions.list",
         "compute.zones.list",
         "compute.machineTypes.list",
+        "compute.projects.get",
         "resourcemanager.projects.get",
         "secretmanager.secrets.create",
         "secretmanager.secrets.get",
@@ -67,6 +77,7 @@ internal sealed class GcpPreflight(IGcpCloud cloud, GcpOptions options, Catalogu
                 PreflightCheck.Failed(Permissions, notChecked),
                 PreflightCheck.Failed(Regions, notChecked),
                 PreflightCheck.Failed(Sizes, notChecked),
+                PreflightCheck.Failed(Quota, notChecked),
                 PreflightCheck.Failed(OsLogin, notChecked),
             ];
         }
@@ -77,6 +88,7 @@ internal sealed class GcpPreflight(IGcpCloud cloud, GcpOptions options, Catalogu
             await this.CheckAsync(Permissions, this.PermissionsAsync, cancellationToken),
             await this.CheckAsync(Regions, this.RegionsAsync, cancellationToken),
             await this.CheckAsync(Sizes, this.SizesAsync, cancellationToken),
+            await this.CheckAsync(Quota, this.QuotaAsync, cancellationToken),
             await this.CheckAsync(OsLogin, this.OsLoginAsync, cancellationToken),
         ];
     }
@@ -137,6 +149,62 @@ internal sealed class GcpPreflight(IGcpCloud cloud, GcpOptions options, Catalogu
                 Sizes,
                 $"No zone offers {string.Join(", ", missing)}: list types a zone of the region offers (gcloud compute machine-types list --filter=\"zone~^<region>-\") (ADR-0034).");
     }
+
+    // Feature 0075 R4: room for one more VM of each listed type, each alone, under its series' own quota where the region
+    // has one, otherwise the region's CPUS, and under the project's CPUS_ALL_REGIONS. A type no zone offers is gcp-sizes'.
+    private async Task<PreflightCheck> QuotaAsync(CancellationToken cancellationToken)
+    {
+        var noRoom = new List<string>();
+        IReadOnlyList<GcpQuota>? project = null;
+        foreach (var environment in catalogue.Environments)
+        {
+            var region = environment.Region!;
+            IReadOnlyList<GcpQuota>? regional = null;
+            foreach (var size in environment.Sizes)
+            {
+                if (await sizes.TypeAsync(region, size.Type, cancellationToken) is not { } offered)
+                {
+                    continue;
+                }
+
+                regional ??= await cloud.RegionQuotasAsync(region, cancellationToken);
+                project ??= await cloud.ProjectQuotasAsync(cancellationToken);
+                var vcpu = offered.Type.Specification.Vcpu;
+                var held = new[]
+                {
+                    Find(regional, SeriesQuotaOf(offered.Type.Type)) ?? Find(regional, RegionalQuota),
+                    Find(project, ProjectQuota),
+                };
+                if (held.FirstOrDefault(quota => quota is not null && quota.Limit - quota.Usage < vcpu) is { } full)
+                {
+                    noRoom.Add($"{size.Type} in {region} ({vcpu} vCPUs; {full.Metric}: {Number(full.Usage)} of {Number(full.Limit)} used)");
+                }
+            }
+        }
+
+        return noRoom.Count == 0
+            ? PreflightCheck.Passed(Quota, "The project's vCPU quotas leave room for one more VM of every type listed.")
+            : PreflightCheck.Failed(
+                Quota,
+                $"The project's vCPU quotas leave no room for {string.Join(", ", noRoom)}: ask Google Cloud for more (IAM & Admin → Quotas & System Limits in the console, or gcloud beta quotas preferences create), as deploy/gcp/README.md says.");
+
+        static GcpQuota? Find(IReadOnlyList<GcpQuota> quotas, string metric) =>
+            quotas.FirstOrDefault(quota => string.Equals(quota.Metric, metric, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Feature 0075 R4: a type's series' quota, its name up to its first '-', as N2_CPUS for n2-standard-2.
+    internal static string SeriesQuotaOf(string type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        var dash = type.IndexOf('-', StringComparison.Ordinal);
+        return $"{(dash < 0 ? type : type[..dash]).ToUpperInvariant()}_CPUS";
+    }
+
+    // A quota's usage or limit: whole where it is whole, as vCPUs always are, otherwise to one decimal.
+    private static string Number(double value) =>
+        value == Math.Floor(value)
+            ? value.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+            : value.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
 
     private async Task<PreflightCheck> OsLoginAsync(CancellationToken cancellationToken)
     {

@@ -50,6 +50,7 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
     private readonly Lazy<ImagesClient> images = new(ImagesClient.Create);
     private readonly Lazy<OsLoginServiceClient> osLogin = new(OsLoginServiceClient.Create);
     private readonly Lazy<ProjectsClient> projects = new(ProjectsClient.Create);
+    private readonly Lazy<Google.Cloud.Compute.V1.ProjectsClient> computeProjects = new(Google.Cloud.Compute.V1.ProjectsClient.Create);
     private readonly Lazy<GoogleSecretManager> secrets = new(GoogleSecretManager.Create);
 
     private string? account;
@@ -99,6 +100,29 @@ internal sealed class GoogleGcpCloud(GcpOptions options, ILogger logger) : IGcpC
             {
                 return false;
             }
+        });
+
+    // Feature 0075 R4: from regions.get; none for a region Compute Engine doesn't know.
+    public Task<IReadOnlyList<GcpQuota>> RegionQuotasAsync(string region, CancellationToken ct) =>
+        Guard($"reading {region}'s quotas", async () =>
+        {
+            try
+            {
+                var read = await this.regions.Value.GetAsync(this.Project, region, ct);
+                return (IReadOnlyList<GcpQuota>)[.. read.Quotas.Select(quota => new GcpQuota(quota.Metric, quota.Usage, quota.Limit))];
+            }
+            catch (RpcException ex) when (ex.StatusCode is StatusCode.NotFound or StatusCode.InvalidArgument)
+            {
+                return [];
+            }
+        });
+
+    // Feature 0075 R4: from projects.get, CPUS_ALL_REGIONS among them.
+    public Task<IReadOnlyList<GcpQuota>> ProjectQuotasAsync(CancellationToken ct) =>
+        Guard("reading the project's quotas", async () =>
+        {
+            var read = await this.computeProjects.Value.GetAsync(this.Project, ct);
+            return (IReadOnlyList<GcpQuota>)[.. read.Quotas.Select(quota => new GcpQuota(quota.Metric, quota.Usage, quota.Limit))];
         });
 
     public Task<IReadOnlyList<GcpZone>> ZonesAsync(string region, CancellationToken ct) =>
