@@ -112,3 +112,5 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0098](0098-protocol-1-15-asks-for-logs-by-an-event-a-take-and-an-answer.md) | Protocol `1.15` asks for logs by an event, a take and an answer, outside work | Accepted | #88 |
 | [0099](0099-a-supervisor-also-writes-its-recent-log-as-json-lines-wherever-it-runs.md) | A supervisor also writes its recent log as JSON lines, wherever it runs (amends ADR-0037) | Accepted | #89 |
 | [0100](0100-protocol-1-16-adds-the-scope-supervisor-answered-from-its-own-recent-log.md) | Protocol `1.16` adds the scope `supervisor`, answered from its own recent log | Accepted | #89 |
+| [0101](0101-the-local-installer-refuses-a-machine-without-the-sandboxs-controllers.md) | The `local` installer refuses a machine without the sandbox's controllers, by its own copy of the rule | Accepted | #86 |
+| [0102](0102-on-a-raspberry-pi-the-installer-offers-to-enable-the-controller-and-then-to-reboot.md) | On a Raspberry Pi the installer offers to enable the controller at the terminal, then to reboot | Accepted | #86 |
