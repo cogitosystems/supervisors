@@ -1,4 +1,4 @@
-# ADR-0097: Launcher contract `2.7` adds `logs`, read-only, which may run beside another target
+# ADR-0097: Launcher contract `2.8` adds `logs`, read-only, which may run beside another target
 
 | Field         | Value      |
 |---------------|------------|
@@ -18,7 +18,7 @@ while another target is stuck.
 
 ## Decision
 
-**The target**, since `2.7`: `logs [--harness <id>] --latest --max-bytes <n>`. One minute allowed.
+**The target**, since `2.8`: `logs [--harness <id>] --latest --max-bytes <n>`. One minute allowed.
 
 - With `--harness`, that harness's `gateway`, `runtime` and `sandbox`; without, the machine's `system`, `updates` and
   `bootstrap` (cogito2 feature 0358 R1, R2). No other log, path, unit or command is ever read.
@@ -39,14 +39,14 @@ while another target is stuck.
   (optional), `log` (one of the six names), `text`, `cut` (whether Setup shortened the line). `missing`: the logs of the
   scope that aren't on the machine. The schema is [`machine-logs`](../../protocol/schemas/machine-logs.schema.json).
 - **Exit codes**: `0` read (even with every log missing); `2` refused, the usage or a harness id of another form, and a
-  Setup before `2.7` for the unknown target; `1` any other failure.
+  Setup before `2.8` for the unknown target; `1` any other failure.
 
 **What a supervisor gives `n`**: what its channel carries less room for the line's newline and the lines before it:
 `azure` 4,000; `aws`, `gcp` and `local` 23,000 (feature 0088, *Size*). It decodes the last line that is base64,
 decompresses it, and reads it as above, ignoring a field it doesn't know.
 
-**Additive**: a Setup before `2.7` refuses the target (`2`), which a supervisor answers `too_old`. `versions.json`
-says `2.7`.
+**Additive** (`2.7` is the sandbox's `unsupported`, cogito2 feature 0343, written by #86): a Setup before `2.8` refuses the target (`2`), which a supervisor answers `too_old`. `versions.json`
+says `2.8`.
 
 ## Consequences
 

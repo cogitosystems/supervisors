@@ -108,7 +108,7 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0094](0094-a-launcher-returns-what-it-read-when-it-runs-out-of-time-and-aws-keeps-the-end.md) | A launcher returns what it read when it runs out of time, and `aws` keeps the end of its output | Accepted | #87 |
 | [0095](0095-a-steps-output-is-redacted-of-the-attempts-secrets-and-address-passwords-then-cut.md) | A step's output is redacted of its attempt's secrets and of passwords in addresses, then cut | Accepted | #87 |
 | [0096](0096-a-machines-logs-are-read-through-an-optional-imachinelogs-outside-its-lock.md) | A machine's logs are read through an optional `IMachineLogs`, outside its lock and on a channel of their own | Accepted | #88 |
-| [0097](0097-launcher-contract-2-7-adds-logs-read-only-and-beside-another-target.md) | Launcher contract `2.7` adds `logs`, read-only, which may run beside another target | Accepted | #88 |
+| [0097](0097-launcher-contract-2-8-adds-logs-read-only-and-beside-another-target.md) | Launcher contract `2.8` adds `logs`, read-only, which may run beside another target | Accepted | #88 |
 | [0098](0098-protocol-1-15-asks-for-logs-by-an-event-a-take-and-an-answer.md) | Protocol `1.15` asks for logs by an event, a take and an answer, outside work | Accepted | #88 |
 | [0099](0099-a-supervisor-also-writes-its-recent-log-as-json-lines-wherever-it-runs.md) | A supervisor also writes its recent log as JSON lines, wherever it runs (amends ADR-0037) | Accepted | #89 |
 | [0100](0100-protocol-1-16-adds-the-scope-supervisor-answered-from-its-own-recent-log.md) | Protocol `1.16` adds the scope `supervisor`, answered from its own recent log | Accepted | #89 |

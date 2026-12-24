@@ -32,7 +32,7 @@ show.
 
 **`POST /supervisors/{id}/logs`**, signed for `cogito2-logs`, body [`logs-answer`](../../protocol/schemas/logs-answer.schema.json):
 `id`, `outcome` (`done`, `failed`, `too_old`, `unreachable`, `unknown`), `message` (for people, on all but `done`), `entries` and
-`missing` (with `done`, as launcher contract `2.7` gives them, redacted). Answers: `204` held; `404` not asked of this
+`missing` (with `done`, as launcher contract `2.8` gives them, redacted). Answers: `204` held; `404` not asked of this
 supervisor, or expired (5 minutes after it was asked for), on which the answer is dropped; `413` over 256 KiB; and the
 answers to any signed request.
 
@@ -41,7 +41,7 @@ answers to any signed request.
 | Outcome | When |
 |---|---|
 | `done` | Setup read the logs (some may be `missing`). |
-| `too_old` | Setup refused the target, exit `2`, other than `local`'s launcher's own refusal: a Setup before `2.7`. |
+| `too_old` | Setup refused the target, exit `2`, other than `local`'s launcher's own refusal: a Setup before `2.8`. |
 | `unreachable` | The machine has no server, or one not running; the channel couldn't run the command, or it ran out of its minute. |
 | `unknown` | The ask's `scope` isn't one this supervisor knows. |
 | `failed` | Anything else, with why: the machine isn't held, the provider can't read logs (ADR-0096), Setup exited `1`, its line didn't decode. |

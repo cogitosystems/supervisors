@@ -35,8 +35,8 @@ its offer to make the fix while the person is there.
     machine with `cgroup_disable=<c>` is told to remove it or add `cgroup_enable=<c>` where its boot loader keeps it; a
     controller otherwise missing, that the kernel doesn't offer it. The exact words are in cogito2's spec.
   - cogito2 ADR-0697: delegation to the sandbox user's manager is Setup's; the installer doesn't touch it.
-  - cogito2 ADR-0698: `status`'s `sandbox` gains `"unsupported"`; cogito2 asks this repository separately for a launcher
-    contract minor version (not this issue).
+  - cogito2 ADR-0698: `status`'s `sandbox` gains `"unsupported"`; launcher contract `2.7` names it and the machine
+    requirement, written by this issue's last step (decided 2026-12-24; #88's `logs` becomes `2.8`).
   - cogitosystems/cogito2#344 (Ready on the same branch): the gateway reports a sandbox `unsupported` to the platform, so
     people without machine access see it. The supervisor reports nothing new for it.
 - **The installer** (`Providers.Local/Installation/Installer.cs`, `supervisor.sh install`, run by `install/install.sh`
@@ -146,15 +146,18 @@ reboot, not offered the edit again.
 - **A new pure type** (`Providers.Local/Installation/SandboxControllers.cs`): the rule and the diagnosis, cogito2
   feature 0343 R5's words.
 - **The host seam** (`IHostCommands`): the terminal, faked in `FakeHost` as the console is.
-- **Nothing else**: no protocol, launcher contract, preflight check or report changes; Setup holds the rule
-  (cogito2 ADR-0695).
+- **The launcher contract `2.7`**: `protocol/launcher.md` and `versions.json` gain `sandbox: "unsupported"` and the
+  machine requirement (`cpu`, `memory`, `pids` delegated), additive, as cogito2 ADR-0698 asks.
+- **Nothing else**: no protocol, preflight check or report changes; Setup holds the rule (cogito2 ADR-0695).
 
 ## Compatibility
 
 - **Install's behaviour**: a machine without the controllers, which installed before, is now refused (exit 2, as for
   every other missing requirement). Such a machine could run no harness with a sandbox.
 - **Exit codes**: none new (`Refused` 2, `Failed` 1, 0).
-- **Command line, store, protocol, launcher contract, provider kinds, package names: none.** `install.sh` passes its
+- **Launcher contract `2.7`, additive**: a `sandbox` value and a stated requirement; the schema already leaves `sandbox`
+  open.
+- **Command line, store, protocol, provider kinds, package names: none.** `install.sh` passes its
   arguments as before; it gains nothing.
 - **Fork-facing types**: `IHostCommands` is internal to `Providers.Local`.
 
@@ -301,8 +304,7 @@ Feature: The local installer says when the machine cannot sandbox an agent
 
 - **In**: the check, the diagnosis, the Pi offer and edit, the reboot question, in `local`'s installer.
 - **Out**: delegation (Setup's, cogito2 ADR-0697); a preflight check or report (rejected, Approach); other machines'
-  boot loaders; any change for the clouds (their images are cogito2's and run Setup); the launcher contract's
-  `unsupported` and machine requirement (a separate issue cogito2 opens here, cogito2 feature 0343 step 9).
+  boot loaders; any change for the clouds (their images are cogito2's and run Setup).
 
 ## Design
 
@@ -360,8 +362,8 @@ requirements → controllers read → all there: on | missing: Pi-fixable? → a
 
 ## Cross-Repository Work
 
-None to open. cogito2 ADR-0695 and ADR-0696 already name this issue as the installer's side; cogito2 feature 0343's
-step 9 opens the launcher contract's request here separately. cogito2 feature 0343 is on cogito2's `subscriptions`
+None to open. cogito2 ADR-0695 and ADR-0696 already name this issue as the installer's side; The launcher contract's
+`2.7` is written here, by this issue's last step, in place of the separate request cogito2 feature 0343 once named. cogito2 feature 0343 is on cogito2's `subscriptions`
 branch: this spec cites its words, which are the same wherever it merges.
 
 ## Implementation Plan
@@ -377,6 +379,10 @@ One session; independent of #87, #88 and #89.
    `InstallTests`/`LocalInstallTests`: every scenario above against `FakeHost`, including that nothing is made before
    the edit, and the order (the edit before the connection key).
 4. **Docs.** Both READMEs; the spec's status and both indexes.
+5. **Launcher contract `2.7`.** `protocol/launcher.md`: `2.7` in the history, `status`'s `sandbox` gains `"unsupported"`
+   (the installed version has a sandbox and `cpu`, `memory` or `pids` is missing or undelegated, cogito2 ADR-0698), and
+   the machine requirement; the status schema's description and sample; `versions.json` `{ "protocol": "1.13", "launcher": "2.7" }`.
+   The protocol tests that pin `versions.json` follow. It lands before #87's `1.14` and #88's `2.8`.
 
 `Cogito.Supervisor.Install.Tests` runs `install.sh` against a stand-in `supervisor.sh` and is unaffected.
 

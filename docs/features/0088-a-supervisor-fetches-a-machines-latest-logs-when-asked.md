@@ -17,7 +17,7 @@
 cogitosystems/cogito2#358 shows a machine's logs in the web app. A running gateway sends them through its tunnel; when
 it is down, or never started, only the supervisor can reach the machine. It fetches **the latest lines alone, and only
 when a person asks**: no search, no filter, nothing sent unasked (cogito2 feature 0358, R5 to R9; cogito2 ADR-0678 to
-ADR-0685). This is the supervisors' side: protocol `1.15`, launcher contract `2.7`, and the read.
+ADR-0685). This is the supervisors' side: protocol `1.15`, launcher contract `2.8`, and the read.
 
 ### Grounding (2026-12-24, `wip` at c030ea5, after #87's refinement)
 
@@ -54,7 +54,7 @@ Decided with the developer, 2026-12-24:
   entries dropped until the answer fits 256 KiB. Rejected: as much as each channel allows (mostly read and thrown
   away), and 4,000 everywhere (a fraction of what three providers can give).
 
-Following from them, with no sensible alternative: launcher contract `2.7`'s `logs` and its output (ADR-0097), and
+Following from them, with no sensible alternative: launcher contract `2.8`'s `logs` and its output (ADR-0097), and
 protocol `1.15`'s event, take and answer (ADR-0098), both as cogito2 feature 0358 R5 and R7 describe them.
 
 ## Acceptance Signals
@@ -63,14 +63,14 @@ protocol `1.15`'s event, take and answer (ADR-0098), both as cogito2 feature 035
   (cogito2 feature 0358's first scenario), on `local`, `azure`, `aws` and `gcp`.
 - A fetch while an install is stuck answers at once, and the install is untouched: it neither waits for the read nor is
   ended by it.
-- With a Setup before `2.7` the page says the harness needs an update; with a supervisor before `1.15`, that the
+- With a Setup before `2.8` the page says the harness needs an update; with a supervisor before `1.15`, that the
   supervisor hasn't picked it up.
 - The supervisor's log says each read's ask, scope, machine, outcome and duration, and never an entry.
 
 ## Architectural Fit
 
 - **The protocol** (`protocol/`): `1.15`'s event, two routes, purposes and schemas (ADR-0098); launcher contract
-  `2.7`'s `logs` and its output schema (ADR-0097).
+  `2.8`'s `logs` and its output schema (ADR-0097).
 - **The client** (`Cogito.Supervisor.Connection`): `ConnectionClient.TakeLogsAsync`, `SendLogsAsync`; the purposes in
   `SignedRequest`; `EventStream.Logs`.
 - **The provider abstractions** (`Cogito.Supervisor.Providers`): `IMachineLogs`, `MachineLogs`;
@@ -83,7 +83,7 @@ protocol `1.15`'s event, take and answer (ADR-0098), both as cogito2 feature 035
 
 - **The protocol: `1.15`, additive.** A new event and two routes with their purposes. A supervisor before it ignores
   `logs` (readers ignore an unknown event); a platform before it never sends `logs`.
-- **The launcher contract: `2.7`, additive.** A new target. A Setup before it refuses it (`2`): `too_old`. It is the one
+- **The launcher contract: `2.8`, additive** (after `2.7`, #86's sandbox `unsupported`). A new target. A Setup before it refuses it (`2`): `too_old`. It is the one
   target that may run beside another; every other target still runs one at a time.
 - **Fork-facing types**: `IMachineLogs` is new and optional; nothing existing changes. `azure`'s `IAzureCloud.RunAsync`
   gains the run command's name, internal to the provider.
@@ -93,9 +93,9 @@ protocol `1.15`'s event, take and answer (ADR-0098), both as cogito2 feature 035
 
 ### Functional
 
-- **R1 — Launcher contract `2.7`** (ADR-0097): `logs [--harness <id>] --latest --max-bytes <n>` written in
+- **R1 — Launcher contract `2.8`** (ADR-0097): `logs [--harness <id>] --latest --max-bytes <n>` written in
   `protocol/launcher.md`, with its output, schema `machine-logs.schema.json` and sample, the exception to one target at
-  a time, and `versions.json` at `2.7`.
+  a time, and `versions.json` at `2.8`.
 - **R2 — Protocol `1.15`** (ADR-0098): the event `logs`, `POST logs/take` (`cogito2-logs-take`) and `POST logs`
   (`cogito2-logs`), written in a new page `protocol/logs.md`, with `signing.md`'s purposes, `README.md`'s `1.15`, the
   schemas `logs-asks` and `logs-answer` and their samples, and `versions.json` at `1.15`.
@@ -141,7 +141,7 @@ Feature: A supervisor fetches a machine's latest logs when it is asked to
   Scenario: The new samples are valid and the versions moved
     Given protocol/samples/logs-asks.json, logs-answer.json and machine-logs.json
     Then each is valid against its schema
-    And versions.json says protocol 1.15 and launcher 2.7, as the prose does
+    And versions.json says protocol 1.15 and launcher 2.8, as the prose does
 
   # R3, R4, R5, R6
   Scenario: A harness's logs are fetched and sent
@@ -183,7 +183,7 @@ Feature: A supervisor fetches a machine's latest logs when it is asked to
     Then the answer's outcome is "unknown", and nothing is read
 
   # R6
-  Scenario: A Setup before 2.7 is too old
+  Scenario: A Setup before 2.8 is too old
     Given Setup exits 2 for logs, saying the target is unknown
     Then the answer's outcome is "too_old" with that line as its message
 
@@ -262,7 +262,7 @@ Feature: A supervisor fetches a machine's latest logs when it is asked to
 
 ### The protocol
 
-- `protocol/launcher.md`: `2.7` in the history; `logs` in *Targets* (time allowed 1 minute); a section *`logs`*
+- `protocol/launcher.md`: `2.8` in the history; `logs` in *Targets* (time allowed 1 minute); a section *`logs`*
   (ADR-0097); *Targets*' "one target at a time" names the exception. `schemas/machine-logs.schema.json` (the decoded
   line: `entries` of `{ time, level?, source?, log, text, cut }`, `log` one of `gateway`, `runtime`, `sandbox`, `system`,
   `updates`, `bootstrap`; `missing` of the same names), `samples/machine-logs.json`.
@@ -270,7 +270,7 @@ Feature: A supervisor fetches a machine's latest logs when it is asked to
   `schemas/logs-answer.schema.json` (`outcome` one of five, `unknown` included; `entries` as `machine-logs`'s),
   samples; `logs-asks`' `scope` an open string. `README.md`: the page, `1.15`, the bodies;
   `work.md`'s event table gains `logs`; `signing.md` gains both purposes; `versions.json` `{ "protocol": "1.15",
-  "launcher": "2.7" }`.
+  "launcher": "2.8" }`.
 
 ### `Cogito.Supervisor.Connection` and `Sealing`
 
@@ -350,7 +350,7 @@ LogService ── IMachineLogs.LatestAsync(M, H) ──▶ provider ── launc
 
 | What cogito2 must do | Issue | Status |
 |---|---|---|
-| Setup's `logs --latest`, launcher contract `2.7`, from this repository's `launcher.md` | cogitosystems/cogito2#358 (phase 1, step 2) | Ready |
+| Setup's `logs --latest`, launcher contract `2.8`, from this repository's `launcher.md` | cogitosystems/cogito2#358 (phase 1, step 2) | Ready |
 | The event, `logs/take` and `logs`, protocol `1.15`, from a copy of `protocol/` at `1.15` | cogitosystems/cogito2#358 (phase 1, steps 3 to 5) | Ready, waiting on these pages |
 
 No new cogito2 issue: #358's spec was written against this issue.
@@ -359,7 +359,7 @@ No new cogito2 issue: #358's spec was written against this issue.
 
 Built after #87 (protocol `1.14`, `StepOutput`, `StepSecrets`).
 
-1. **The pages.** `launcher.md` `2.7` and `machine-logs` schema and sample; `logs.md`, `logs-asks` and `logs-answer`
+1. **The pages.** `launcher.md` `2.8` and `machine-logs` schema and sample; `logs.md`, `logs-asks` and `logs-answer`
    schemas and samples; `README.md`, `work.md`, `signing.md`, `versions.json`. `Cogito.Supervisor.Protocol.Tests`:
    samples valid, versions agree.
 2. **Client.** Purposes, `EventStream.Logs`, `ConnectionClient.Logs.cs`; tests against `FakePlatform` for each answer.
@@ -393,7 +393,7 @@ Built after #87 (protocol `1.14`, `StepOutput`, `StepSecrets`).
 
 | Task | Owner | Status |
 |------|-------|--------|
-| Tell cogito2 that protocol `1.15` and launcher `2.7` are on `main`, for its copy | Cameron Fletcher | To do |
+| Tell cogito2 that protocol `1.15` and launcher `2.8` are on `main`, for its copy | Cameron Fletcher | To do |
 | cogito2 feature 0358's manual procedure 1 on staging, with these supervisors released | Cameron Fletcher | To do, with cogito2's phase 1 |
 
 ## Open Questions
@@ -416,7 +416,7 @@ Built after #87 (protocol `1.14`, `StepOutput`, `StepSecrets`).
 | Out of scope | Met | Scope Boundaries |
 | Design committed | Met | Design, schemas and types |
 | Cross-repository work | Met | cogitosystems/cogito2#358, no new issue |
-| Compatibility surfaces | Met | Protocol `1.15` and launcher `2.7`, additive; `IMachineLogs` new and optional |
+| Compatibility surfaces | Met | Protocol `1.15` and launcher `2.8`, additive; `IMachineLogs` new and optional |
 | Nothing unpublishable | Met | |
 | No private dependency | Met | Brotli is in the .NET base library |
 | ADRs | Met | ADR-0096, ADR-0097, ADR-0098 |

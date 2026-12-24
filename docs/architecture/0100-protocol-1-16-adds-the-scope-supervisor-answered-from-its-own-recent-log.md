@@ -30,8 +30,8 @@ A folder that can't be read is `failed`, with why. It is read without any machin
 time, and is no work (ADR-0098).
 
 **Schemas**: `logs-answer`'s `log` gains `supervisor`; `logs-asks`' `scope` lists `supervisor` among those known (it
-stays an open string). The launcher contract is unchanged at `2.7`: Setup has no part in it. `versions.json`
-`{ "protocol": "1.16", "launcher": "2.7" }`.
+stays an open string). The launcher contract is unchanged at `2.8`: Setup has no part in it. `versions.json`
+`{ "protocol": "1.16", "launcher": "2.8" }`.
 
 **Additive**: a supervisor at `1.15` answers the scope `unknown` (ADR-0098); one before `1.15` ignores `logs` and the ask
 expires. The platform, knowing what the supervisor reported, says which (cogito2 feature 0357 R5's *too old*).

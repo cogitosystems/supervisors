@@ -12,7 +12,7 @@
 
 cogitosystems/cogito2#358 has a supervisor fetch a machine's latest logs when a person asks (feature 0088): the
 platform names a scope (`harness` or `machine`), the harness and the machine; the supervisor runs Setup's `logs`
-(launcher contract `2.7`) on the machine and sends what it read. A read is wanted most when the machine is busy, an
+(launcher contract `2.8`) on the machine and sends what it read. A read is wanted most when the machine is busy, an
 install hung, so it may run beside another target (an exception to *one target at a time*), and it must never delay or
 fail work.
 
@@ -50,7 +50,7 @@ launcher and `SetupActions` privately; the host knows providers only through `IH
 ## Consequences
 
 - A fork's provider keeps compiling; it adds logs by implementing one method, as it added machines.
-- A read can run beside an install on the same machine. Setup's `logs` is read-only (launcher contract `2.7`), so
+- A read can run beside an install on the same machine. Setup's `logs` is read-only (launcher contract `2.8`), so
   nothing on the machine changes under the other target.
 - `azure` can have two run commands on a VM at once, of the 25 it allows.
 

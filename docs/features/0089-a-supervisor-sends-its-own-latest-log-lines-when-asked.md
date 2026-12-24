@@ -110,7 +110,7 @@ The scope `supervisor` is a version of its own (ADR-0100), not folded into `1.15
 - **R6 — Unknown scopes** (ADR-0098 as amended): a scope other than `harness`, `machine` or `supervisor` is `unknown`,
   nothing read.
 - **R7 — The protocol**: `logs.md` gains the scope and its answer; `logs-asks` lists `supervisor`; `logs-answer`'s
-  `log` gains `supervisor`; `README.md` and `versions.json` say `1.16`, launcher `2.7`.
+  `log` gains `supervisor`; `README.md` and `versions.json` say `1.16`, launcher `2.8`.
 
 ### Non-functional
 
@@ -202,7 +202,7 @@ Feature: A supervisor sends its own latest log lines when asked
   # R7
   Scenario: The protocol's samples are valid
     Given protocol/samples/logs-asks.json and logs-answer.json with the scope supervisor
-    Then they are valid against their schemas, and versions.json says 1.16 and 2.7
+    Then they are valid against their schemas, and versions.json says 1.16 and 2.8
 ```
 
 ## Scope Boundaries
@@ -252,7 +252,7 @@ Feature: A supervisor sends its own latest log lines when asked
 - `schemas/logs-asks.schema.json`: `scope` an open string, described as `harness`, `machine` or `supervisor`;
   `schemas/logs-answer.schema.json`: entries' `log` gains `supervisor`; `outcome` already lists `unknown` (#88 as
   amended). Samples: an ask and an answer of the scope.
-- `README.md`: `1.16` in the history. `versions.json` `{ "protocol": "1.16", "launcher": "2.7" }`.
+- `README.md`: `1.16` in the history. `versions.json` `{ "protocol": "1.16", "launcher": "2.8" }`.
 
 ### ADR-0037
 
