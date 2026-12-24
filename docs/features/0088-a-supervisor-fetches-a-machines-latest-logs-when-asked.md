@@ -99,7 +99,8 @@ protocol `1.15`'s event, take and answer (ADR-0098), both as cogito2 feature 035
 - **R2 — Protocol `1.15`** (ADR-0098): the event `logs`, `POST logs/take` (`cogito2-logs-take`) and `POST logs`
   (`cogito2-logs`), written in a new page `protocol/logs.md`, with `signing.md`'s purposes, `README.md`'s `1.15`, the
   schemas `logs-asks` and `logs-answer` and their samples, and `versions.json` at `1.15`.
-- **R3 — Hearing and taking.** On `logs` and on `ready`, the supervisor takes; each ask taken is read once.
+- **R3 — Hearing and taking.** On `logs` and on `ready`, the supervisor takes; each ask taken is read once. An ask
+  whose `scope` it doesn't know is answered `unknown`, with nothing read (ADR-0098).
 - **R4 — Reading** (ADR-0096): the ask's machine, found among those held, is read through the provider's
   `IMachineLogs`, never under the machine's lock; asks for one machine are read one at a time, for different machines at
   once. A machine not held is `failed` (*This supervisor doesn't hold machine {id}.*); a provider without
@@ -109,7 +110,7 @@ protocol `1.15`'s event, take and answer (ADR-0098), both as cogito2 feature 035
   or one not running, is `unreachable` before anything runs.
 - **R6 — Outcomes** as ADR-0098's table: `done` with entries and `missing`; exit `2` but `local`'s launcher's own
   refusal `too_old`; channel failure or the minute passing `unreachable`; anything else `failed` with why, Setup's last
-  line for exit `1`.
+  line for exit `1`; a scope it doesn't know `unknown` (R3).
 - **R7 — Redaction and size.** Each entry's `text` and `source` are redacted of the supervisor's own keys and of
   passwords in addresses, control characters but newline and tab removed (#87's `StepOutput`, ADR-0095); then the oldest entries are
   dropped until the answer is at most 256 KiB.
@@ -174,6 +175,12 @@ Feature: A supervisor fetches a machine's latest logs when it is asked to
       | azure    | 4000  |
       | aws      | 23000 |
       | gcp      | 23000 |
+
+  # R3 edge
+  Scenario: A scope the supervisor doesn't know is unknown
+    Given an ask with scope "cluster"
+    When the supervisor takes it
+    Then the answer's outcome is "unknown", and nothing is read
 
   # R6
   Scenario: A Setup before 2.7 is too old
@@ -260,7 +267,8 @@ Feature: A supervisor fetches a machine's latest logs when it is asked to
   line: `entries` of `{ time, level?, source?, log, text, cut }`, `log` one of `gateway`, `runtime`, `sandbox`, `system`,
   `updates`, `bootstrap`; `missing` of the same names), `samples/machine-logs.json`.
 - `protocol/logs.md` (new): the event, `logs/take`, `logs`, outcomes and the rules (ADR-0098). `schemas/logs-asks.schema.json`,
-  `schemas/logs-answer.schema.json` (`entries` as `machine-logs`'s), samples. `README.md`: the page, `1.15`, the bodies;
+  `schemas/logs-answer.schema.json` (`outcome` one of five, `unknown` included; `entries` as `machine-logs`'s),
+  samples; `logs-asks`' `scope` an open string. `README.md`: the page, `1.15`, the bodies;
   `work.md`'s event table gains `logs`; `signing.md` gains both purposes; `versions.json` `{ "protocol": "1.15",
   "launcher": "2.7" }`.
 
@@ -283,7 +291,7 @@ public interface IMachineLogs
     Task<MachineLogs> LatestAsync(Machine machine, string? harness, CancellationToken cancellationToken);
 }
 
-public static class LogsOutcomes { public const string Done = "done", Failed = "failed", TooOld = "too_old", Unreachable = "unreachable"; }
+public static class LogsOutcomes { public const string Done = "done", Failed = "failed", TooOld = "too_old", Unreachable = "unreachable", Unknown = "unknown"; }
 
 public sealed record MachineLogs(string Outcome, string? Message, IReadOnlyList<LogEntry> Entries, IReadOnlyList<string> Missing)
 {
@@ -320,7 +328,7 @@ A channel exception (`WorkFailedException` from the cloud refusing to run) is `u
 ### `Cogito.Supervisor.Host`
 
 - `Logs/LogSignal.cs`: as `PreflightSignal`, a signal the stream raises on `logs` and `ready`.
-- `Logs/LogService.cs` (`BackgroundService`): on each signal, `TakeLogsAsync`; for each ask, a task: validate ids (32
+- `Logs/LogService.cs` (`BackgroundService`): on each signal, `TakeLogsAsync`; for each ask, a task: a scope other than `harness` or `machine` → `unknown`, nothing read; validate ids (32
   hexadecimal digits; `harness` present exactly when the scope is `harness`), find the machine in `HeldMachines`, wait on that
   machine's own read semaphore (one read a machine), call `IMachineLogs` (or answer `failed`), redact with
   `StepOutput.Redact(text, secrets)` and `StepOutput.Clean(text)` (#87's `Prepare` split into its two halves, made public) and `StepSecrets`, trim to 256 KiB serialised, `SendLogsAsync` with R8's retries;
@@ -361,7 +369,7 @@ Built after #87 (protocol `1.14`, `StepOutput`, `StepSecrets`).
    `IMachineLogs`. Tests in each provider's project: the arguments and size, `unreachable` for no server or a stopped
    one, `azure` never touching `cogito-setup`.
 5. **Host.** `LogSignal`, `LogService`, `WorkService` raising it, `SupervisorProgram` wiring. `Cogito.Supervisor.Host.Tests`:
-   take and answer, a machine not held, a provider without logs, redaction, trimming, retries, a read beside running
+   take and answer, an unknown scope, a machine not held, a provider without logs, redaction, trimming, retries, a read beside running
    work on the same machine.
 6. **End to end.** `StandIn/SupervisorRoutes.cs` gains the event, `logs/take` and `logs`; a `local` supervisor answers
    an ask; an older-Setup fake gives `too_old`.
