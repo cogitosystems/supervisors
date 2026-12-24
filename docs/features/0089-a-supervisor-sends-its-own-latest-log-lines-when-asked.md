@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #89   |
 | ADRs   | ADR-0099, ADR-0100; amends ADR-0037, ADR-0098 |
 
@@ -343,3 +343,28 @@ None.
 - cogitosystems/cogito2#357 and its feature 0357, cogito2 ADR-0686 to ADR-0688; cogitosystems/cogito2#358.
 - Serilog's file sink (`fileSizeLimitBytes`, `rollOnFileSizeLimit`, `retainedFileCountLimit`) and `JsonFormatter`
   (`renderMessage`), from Serilog's repository.
+
+## Amendments at implementation (2026-12-24)
+
+Small choices the spec left open, decided in its spirit:
+
+- **`unknown` was already built by #88**: `LogService` answered a scope it doesn't know `unknown` with nothing read, and
+  `LogsOutcomes.Unknown` and the answer's schema had it, so R6 needed only the new scope ahead of that rule.
+- **`RecentLog` is public**, not internal, because `LogService` (public, and built by tests and forks) takes it as an
+  optional last argument, `RecentLog? recent = null`, as it takes `StepSecrets`; without one the scope is `failed`, "This
+  supervisor keeps no recent log." The host always registers one.
+- **The scope's constant is `LogService.SupervisorScope`**, beside #88's `HarnessScope` and `MachineScope`, rather than
+  a new `LogScopes` class.
+- **The sink is `RecentLog.Writing(configuration, logs)`**, which `SupervisorProgram` and the tests both call, so the
+  tests write through the same file sink, formatter, limits and path.
+- **A file is read whole and its lines walked newest first** (at most 1 MiB and one line a file), rather than read
+  backwards from its end; the files are ordered by last write, then name, and reading stops at the budget.
+- **An entry's size** is its share of an answer's body, `ConnectionClient.LogEntrySize` and its comma, as #88's trim
+  measures it.
+- **A message's string values are quoted**, as Serilog's `JsonFormatter(renderMessage: true)` renders them (the text
+  files' `{Message:lj}` writes them bare); the spec named that formatter and its `RenderedMessage`, so it is kept.
+- **A file is at most 1 MiB and the line that reached it**: the sink rolls once a file has reached its limit.
+- **Samples**: one sample a schema, so `logs-asks.json` gains an ask of the scope, and a `supervisor` answer is checked
+  by `SchemaTests.TheScopeSupervisorIsAskedAndAnswered`, built from `logs-answer.json`, rather than a second sample.
+- **The unreadable folder** is proven with the newest file held open exclusively, which fails the read on Windows and
+  Linux alike.
