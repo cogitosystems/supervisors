@@ -10,9 +10,10 @@ using Microsoft.Extensions.Options;
 
 namespace Cogito.Supervisor.Host.Logs;
 
-// A machine's latest logs, read when the platform asks (feature 0088, protocol 1.15, ADR-0096, ADR-0098). On each signal
-// (the stream's logs or ready) it takes what is asked; each ask is answered once, on a task of its own: a scope it doesn't
-// know is unknown with nothing read; ids not of the protocol's form, a machine not held or a provider that can't read
+// A machine's latest logs, or the supervisor's own, read when the platform asks (feature 0088, protocol 1.15, ADR-0096,
+// ADR-0098; feature 0089, protocol 1.16, ADR-0100). On each signal (the stream's logs or ready) it takes what is asked; each
+// ask is answered once, on a task of its own: a scope it doesn't know is unknown with nothing read; the scope supervisor
+// naming no harness or machine is read from its own RecentLog, one read at a time, beside any work (else failed); ids not of the protocol's form, a machine not held or a provider that can't read
 // logs are failed with nothing run; otherwise the provider's IMachineLogs reads it, one read a machine at a time and
 // different machines at once, never under the machine's lock. Each entry is redacted of the supervisor's own secrets and
 // of passwords in addresses and cleaned of control characters, the oldest are left out until the answer fits 256 KiB,
@@ -26,11 +27,14 @@ public sealed partial class LogService(
     HeldMachines held,
     TimeProvider clock,
     ILogger<LogService> logger,
-    StepSecrets? secrets = null) : BackgroundService
+    StepSecrets? secrets = null,
+    RecentLog? recent = null) : BackgroundService
 {
     public const string HarnessScope = "harness";
 
     public const string MachineScope = "machine";
+
+    public const string SupervisorScope = "supervisor";
 
     // How many times an answer is sent at most while the platform can't be reached, and how long apart (ADR-0098).
     public const int Sends = 3;
@@ -42,6 +46,9 @@ public sealed partial class LogService(
 
     // one read a machine at a time
     private readonly ConcurrentDictionary<string, SemaphoreSlim> machines = new(StringComparer.Ordinal);
+
+    // one read of its own log at a time
+    private readonly SemaphoreSlim own = new(1, 1);
 
     // The asks under way, for the tests and for a graceful stop.
     internal IReadOnlyCollection<Task> Answering => [.. this.answering.Keys];
@@ -93,6 +100,18 @@ public sealed partial class LogService(
         var logs = await this.ReadAsync(ask, cancellationToken);
         var answer = this.Prepare(ask.Id, logs);
 
+        if (ask.Scope == SupervisorScope)
+        {
+            logger.LogInformation(
+                "Logs {Ask} of supervisor: {Outcome} in {Duration} ms, {Count} entries.",
+                ask.Id,
+                answer.Outcome,
+                watch.ElapsedMilliseconds,
+                answer.Entries?.Count ?? 0);
+            await this.SendAsync(nodeId, answer, cancellationToken);
+            return;
+        }
+
         logger.LogInformation(
             "Logs {Ask} of {Scope} {Subject} on machine {Machine}: {Outcome} in {Duration} ms, {Count} entries, {Missing} missing.",
             ask.Id,
@@ -110,6 +129,11 @@ public sealed partial class LogService(
     // What was asked, read: every refusal decided before anything runs (R3, R4).
     private async Task<MachineLogs> ReadAsync(LogsAsk ask, CancellationToken cancellationToken)
     {
+        if (ask.Scope == SupervisorScope)
+        {
+            return await this.ReadOwnAsync(ask, cancellationToken);
+        }
+
         if (ask.Scope is not (HarnessScope or MachineScope))
         {
             return new MachineLogs(LogsOutcomes.Unknown, $"This supervisor doesn't know the scope '{ask.Scope}'.", [], []);
@@ -149,6 +173,37 @@ public sealed partial class LogService(
         finally
         {
             reading.Release();
+        }
+    }
+
+    // Its own recent log (feature 0089 R4, R5, ADR-0100): naming no harness or machine, read one at a time and never under a
+    // machine's lock; a folder or file that can't be read is failed, saying why.
+    private async Task<MachineLogs> ReadOwnAsync(LogsAsk ask, CancellationToken cancellationToken)
+    {
+        if (ask.Harness is not null || ask.Machine is not null)
+        {
+            return MachineLogs.Failed(
+                $"The ask for the supervisor's own logs names {(ask.Harness is null ? "no harness" : $"the harness '{ask.Harness}'")} and {(ask.Machine is null ? "no machine" : $"the machine '{ask.Machine}'")}, which the scope doesn't take: nothing was read.");
+        }
+
+        if (recent is null)
+        {
+            return MachineLogs.Failed("This supervisor keeps no recent log.");
+        }
+
+        await this.own.WaitAsync(cancellationToken);
+        try
+        {
+            return MachineLogs.Done(recent.Latest(RecentLog.ReadBytes), []);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning("Reading the supervisor's own recent log failed: {Reason}", exception.Message);
+            return MachineLogs.Failed($"Reading the supervisor's own recent log failed: {exception.Message}");
+        }
+        finally
+        {
+            this.own.Release();
         }
     }
 

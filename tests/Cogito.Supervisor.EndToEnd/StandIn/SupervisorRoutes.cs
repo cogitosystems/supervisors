@@ -112,6 +112,15 @@ public sealed partial class StandInPlatform
         return id;
     }
 
+    // Asks the supervisor for its own latest log lines (protocol 1.16, feature 0089), raising logs; answers the ask's id.
+    public string AskForSupervisorLogs()
+    {
+        var id = Guid.NewGuid().ToString("N");
+        this.logsAsks.Enqueue(new JsonObject { ["id"] = id, ["scope"] = "supervisor" });
+        this.Supervisor.Raise(EventNames.Logs);
+        return id;
+    }
+
     // The supervisor's answers to asks for logs, in the order they came.
     public IReadOnlyList<JsonElement> LogsAnswers() =>
         [.. this.received.Where(seen => seen.Route == "logs" && seen.Body is not null).Select(seen => seen.Body!.Value)];

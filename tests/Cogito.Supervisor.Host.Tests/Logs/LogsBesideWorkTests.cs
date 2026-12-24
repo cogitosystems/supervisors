@@ -9,9 +9,11 @@ namespace Cogito.Supervisor.Host.Tests.Logs;
 
 // The stream's logs and ready have asks taken (feature 0088 R3), and a read is no work (R4, R9): it is answered while an
 // install on the same machine holds the machine's lock, which neither waits for it nor is ended by it, and it sends no
-// step and no report.
+// step and no report. So is a read of the supervisor's own log (feature 0089 R5).
 public sealed class LogsBesideWorkTests : IAsyncDisposable
 {
+    private readonly string recentLogs = Path.Combine(Path.GetTempPath(), "cogito-supervisor-beside-" + Guid.NewGuid().ToString("N"));
+
     private const string Ask = "5d4c3b2a19084f7e8d6c5b4a39281706";
 
     private static readonly string NodeId = Guid.NewGuid().ToString("N");
@@ -46,6 +48,10 @@ public sealed class LogsBesideWorkTests : IAsyncDisposable
         }
 
         this.identity.Dispose();
+        if (Directory.Exists(this.recentLogs))
+        {
+            Directory.Delete(this.recentLogs, recursive: true);
+        }
     }
 
     // Scenario: A read runs beside a stuck install; Scenario: A read is no work and no step
@@ -70,6 +76,30 @@ public sealed class LogsBesideWorkTests : IAsyncDisposable
         await Assert.That(this.platform.Steps).IsEmpty();
     }
 
+    // Scenario: Its own log is read beside work
+    [Test]
+    public async Task ItsOwnLogIsAnsweredBesideAStuckInstallAndIsNoWork()
+    {
+        using (var logger = RecentLog.Writing(new Serilog.LoggerConfiguration(), this.recentLogs).CreateLogger())
+        {
+            logger.Information("Enrolled as node {Node}", NodeId);
+        }
+
+        await this.StartAsync();
+        this.platform.Assign(new FakeAssignment(Guid.NewGuid().ToString("N"), 1, WorkAssignment.Deploy));
+        await this.provider.Entered.Task;
+
+        this.platform.AskForLogs(new { id = Ask, scope = "supervisor" });
+
+        await Waits.UntilAsync(() => this.platform.LogsAnswers.Count == 1, "the answer, while the install holds the machine");
+        var answer = this.platform.LogsAnswers.Single();
+        await Assert.That(answer.GetProperty("outcome").GetString()).IsEqualTo("done");
+        await Assert.That(answer.GetProperty("entries")[0].GetProperty("text").GetString()).IsEqualTo($"Enrolled as node \"{NodeId}\"");
+        await Assert.That(this.work!.Running.Count).IsEqualTo(1);
+        await Assert.That(this.platform.Steps).IsEmpty();
+        await Assert.That(this.platform.Reports.Where(report => report.Report.TryGetProperty("outcome", out _))).IsEmpty();
+    }
+
     // asks made while the supervisor held no stream are taken at ready
     [Test]
     public async Task AsksMadeBeforeTheStreamAreTakenAtReady()
@@ -88,7 +118,7 @@ public sealed class LogsBesideWorkTests : IAsyncDisposable
         var options = Microsoft.Extensions.Options.Options.Create(new ConnectionOptions { NodeId = NodeId, PlatformBaseUrl = "http://platform.test/" });
         var signal = new LogSignal();
         var held = new HeldMachines();
-        this.logs = new LogService(this.client, this.provider, options, signal, held, TimeProvider.System, NullLogger<LogService>.Instance);
+        this.logs = new LogService(this.client, this.provider, options, signal, held, TimeProvider.System, NullLogger<LogService>.Instance, recent: new RecentLog(this.recentLogs));
         this.work = new WorkService(this.client, this.provider, options, TimeProvider.System, NullLogger<WorkService>.Instance, held: held, logs: signal);
         await this.logs.StartAsync(CancellationToken.None);
         await this.work.StartAsync(CancellationToken.None);

@@ -13,9 +13,12 @@ namespace Cogito.Supervisor.Host.Tests.Logs;
 
 // A machine's logs read when the platform asks (feature 0088 R3, R4, R7, R8, R9; ADR-0096, ADR-0098), against
 // FakePlatform: each ask taken once and answered once, refused before anything runs where it must be, read through the
-// provider's IMachineLogs one at a time a machine, redacted and fitted to 256 KiB, and sent with its retries.
+// provider's IMachineLogs one at a time a machine, redacted and fitted to 256 KiB, and sent with its retries; and the
+// supervisor's own log (feature 0089 R4, R6; ADR-0100), read from its RecentLog in a temporary folder.
 public sealed class LogServiceTests : IAsyncDisposable
 {
+    private readonly string recentLogs = Path.Combine(Path.GetTempPath(), "cogito-supervisor-own-" + Guid.NewGuid().ToString("N"));
+
     private const string Ask = "5d4c3b2a19084f7e8d6c5b4a39281706";
 
     private const string Harness = "a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d";
@@ -51,6 +54,10 @@ public sealed class LogServiceTests : IAsyncDisposable
         }
 
         this.identity.Dispose();
+        if (Directory.Exists(this.recentLogs))
+        {
+            Directory.Delete(this.recentLogs, recursive: true);
+        }
     }
 
     // Scenario: A harness's logs are fetched and sent
@@ -97,6 +104,97 @@ public sealed class LogServiceTests : IAsyncDisposable
         await Assert.That(answer.GetProperty("outcome").GetString()).IsEqualTo("unknown");
         await Assert.That(answer.GetProperty("message").GetString()!).Contains("cluster");
         await Assert.That(provider.Reads).IsEmpty();
+    }
+
+    // Scenario: The supervisor answers with its latest lines
+    [Test]
+    public async Task ItsOwnLogIsAnsweredWithItsLatestEntriesWithin256KiB()
+    {
+        var line = new string('x', 1000);
+        const int Count = 2 * 1024;
+        this.Write(logger =>
+        {
+            for (var at = 0; at < Count; at++)
+            {
+                logger.Information("{At:D4} {Line:l}", at, line);
+            }
+        });
+        var provider = new Reading();
+        await this.StartAsync(provider);
+
+        this.AskFor(new { id = Ask, scope = "supervisor" });
+
+        var answer = await this.AnswerAsync();
+        var texts = answer.GetProperty("entries").EnumerateArray().Select(entry => entry.GetProperty("text").GetString()!).ToList();
+        await Assert.That(answer.GetProperty("outcome").GetString()).IsEqualTo("done");
+        await Assert.That(answer.GetProperty("missing").GetArrayLength()).IsEqualTo(0);
+        await Assert.That(answer.GetProperty("entries").EnumerateArray().Select(entry => entry.GetProperty("log").GetString()!)).All().Satisfy(log => log.IsEqualTo("supervisor"));
+        await Assert.That(texts.Last()).StartsWith($"{Count - 1:D4} ");
+        await Assert.That(texts.First()).StartsWith($"{Count - texts.Count:D4} ");
+        await Assert.That(System.Text.Encoding.UTF8.GetByteCount(answer.GetRawText())).IsLessThanOrEqualTo(ConnectionClient.MaxLogsBody);
+        await Assert.That(provider.Reads).IsEmpty();
+        await Assert.That(this.logged.Information.Single()).IsEqualTo($"Logs {Ask} of supervisor: done in {this.Duration()} ms, {texts.Count} entries.");
+        await Assert.That(this.logged.All).DoesNotContain(line => line.Contains("xxxxxxxx", StringComparison.Ordinal));
+    }
+
+    // Scenario: A new container has nothing yet
+    [Test]
+    public async Task ItsOwnLogWithNoFolderIsDoneWithNoEntries()
+    {
+        await this.StartAsync(new Reading());
+
+        this.AskFor(new { id = Ask, scope = "supervisor" });
+
+        var answer = await this.AnswerAsync();
+        await Assert.That(answer.GetProperty("outcome").GetString()).IsEqualTo("done");
+        await Assert.That(answer.GetProperty("entries").GetArrayLength()).IsEqualTo(0);
+    }
+
+    // Scenario: Entries are redacted
+    [Test]
+    public async Task ItsOwnEntriesAreRedacted()
+    {
+        this.Write(logger => logger.Information("Couldn't reach {Address:l}", "https://user:secret@example.org/"));
+        await this.StartAsync(new Reading());
+
+        this.AskFor(new { id = Ask, scope = "supervisor" });
+
+        var entry = (await this.AnswerAsync()).GetProperty("entries")[0];
+        await Assert.That(entry.GetProperty("text").GetString()).IsEqualTo("Couldn't reach https://user:[redacted]@example.org/");
+    }
+
+    // Scenario: An ask of the scope naming a machine is a failure
+    [Test]
+    [Arguments(null, Machine)]
+    [Arguments(Harness, null)]
+    public async Task ItsOwnLogAskedNamingAHarnessOrMachineIsFailedWithNothingRead(string? harness, string? machine)
+    {
+        this.Write(logger => logger.Information("written"));
+        var provider = new Reading();
+        await this.StartAsync(provider);
+
+        this.AskFor(new { id = Ask, scope = "supervisor", harness, machine });
+
+        var answer = await this.AnswerAsync();
+        await Assert.That(answer.GetProperty("outcome").GetString()).IsEqualTo("failed");
+        await Assert.That(answer.GetProperty("message").GetString()!).Contains("which the scope doesn't take");
+        await Assert.That(answer.TryGetProperty("entries", out _)).IsFalse();
+        await Assert.That(provider.Reads).IsEmpty();
+    }
+
+    // Scenario: An unreadable folder is a failure
+    [Test]
+    public async Task ItsOwnLogThatCannotBeReadIsFailedSayingWhy()
+    {
+        this.Write(logger => logger.Information("written"));
+        await this.StartAsync(new Reading());
+        using var locked = new FileStream(RecentLog.PathIn(this.recentLogs), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        this.AskFor(new { id = Ask, scope = "supervisor" });
+
+        var answer = await this.AnswerAsync();
+        await Assert.That(answer.GetProperty("outcome").GetString()).IsEqualTo("failed");
+        await Assert.That(answer.GetProperty("message").GetString()!).StartsWith("Reading the supervisor's own recent log failed: ");
     }
 
     // Scenario: A machine not held
@@ -305,6 +403,16 @@ public sealed class LogServiceTests : IAsyncDisposable
         await Assert.That(this.platform.LogsAnswers).IsEmpty();
     }
 
+    private void Write(Action<Serilog.ILogger> write)
+    {
+        using var logger = RecentLog.Writing(new Serilog.LoggerConfiguration(), this.recentLogs).CreateLogger();
+        write(logger);
+    }
+
+    // the duration the one Information line names, so that a line is compared whole
+    private string Duration() =>
+        System.Text.RegularExpressions.Regex.Match(this.logged.Information.Single(), @" in (\d+) ms").Groups[1].Value;
+
     private static MachineLogs Logs(params LogEntry[] entries) => MachineLogs.Done(entries, []);
 
     private static LogEntry Entry(string text, string? source = null) =>
@@ -332,7 +440,8 @@ public sealed class LogServiceTests : IAsyncDisposable
             this.held,
             this.time,
             this.logged,
-            secrets);
+            secrets,
+            new RecentLog(this.recentLogs));
         await this.service.StartAsync(CancellationToken.None);
     }
 

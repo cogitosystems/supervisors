@@ -170,6 +170,8 @@ public static class SupervisorProgram
 
         // Logs go to the data folder, a file a day for two weeks, and not to the console, which is the prompt's; or, with
         // Log=console, the same lines to standard output and no file, for a runtime that collects only that (ADR-0037).
+        // Either way they also go to logs/recent as JSON lines, 10 files of 1 MiB, which the supervisor reads back when
+        // the platform asks for its own log (ADR-0099, amending ADR-0037).
         var logs = Path.Combine(dataDirectory, "logs");
 
         // The logger is made here, not by the container, because the key source logs before there is one.
@@ -178,14 +180,14 @@ public static class SupervisorProgram
             .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
             .MinimumLevel.Override("Microsoft.Hosting.Lifetime", LogEventLevel.Information)
             .MinimumLevel.Override("System.Net.Http", LogEventLevel.Warning);
-        using var serilog = (toConsole
+        using var serilog = RecentLog.Writing(toConsole
             ? configuration.WriteTo.Console(outputTemplate: LogTemplate, formatProvider: CultureInfo.InvariantCulture, theme: ConsoleTheme.None)
             : configuration.WriteTo.File(
                 Path.Combine(logs, "supervisor-.log"),
                 outputTemplate: LogTemplate,
                 formatProvider: CultureInfo.InvariantCulture,
                 rollingInterval: RollingInterval.Day,
-                retainedFileCountLimit: 14))
+                retainedFileCountLimit: 14), logs)
             .CreateLogger();
         builder.Logging.ClearProviders();
         builder.Services.AddSerilog(serilog, dispose: false);
@@ -333,6 +335,7 @@ public static class SupervisorProgram
         builder.Services.AddSingleton<MachineReadSignal>();
         builder.Services.AddSingleton<HeldMachines>();
         builder.Services.AddSingleton<LogSignal>();
+        builder.Services.AddSingleton(new RecentLog(logs));
 
         builder.Services.AddHostedService<WorkService>();
         builder.Services.AddHostedService<PreflightService>();

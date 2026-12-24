@@ -26,8 +26,9 @@ gets by adding a supervisor on the account's Supervisors page, in a new environm
 `Connection:InitialKey` (`Connection__InitialKey` in the environment) gives it one only while it holds none, and is
 ignored once it does: for a runtime that starts it with the same settings every time, as a container's does (ADR-0023,
 [deploy/container/](../../deploy/container/README.md)). `--key` wins over it.
-The key, the supervisor's private key and its logs (`logs/supervisor-YYYYMMDD.log`, kept for 14 days) stay in the
-data folder, so later runs need nothing but `--data` and the key source, and each supervisor on one machine needs a
+The key, the supervisor's private key and its logs (`logs/supervisor-YYYYMMDD.log`, kept for 14 days, and
+`logs/recent/`, the same lines as JSON, at most 10 MiB, which it sends when the platform asks for its log, ADR-0099)
+stay in the data folder, so later runs need nothing but `--data` and the key source, and each supervisor on one machine needs a
 folder of its own. Its connection settings bind from the configuration section `Connection` (it was `Platform` before cogito2 ADR-0261): the heartbeat interval,
 and `Connection:Key`, which `--key` sets.
 
