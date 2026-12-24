@@ -1,0 +1,28 @@
+{
+  "entries": [
+    {
+      "time": "2026-12-23T14:02:10.981Z",
+      "level": "information",
+      "source": "Cogito2.Gateway.Host",
+      "log": "gateway",
+      "text": "Opening the store with the key source systemd.",
+      "cut": false
+    },
+    {
+      "time": "2026-12-23T14:02:11.204Z",
+      "level": "error",
+      "source": "Cogito2.Gateway.Host",
+      "log": "gateway",
+      "text": "The store key didn't open the store: the credential store-key was sealed on another machine.",
+      "cut": false
+    },
+    {
+      "time": "2026-12-23T14:02:11.410Z",
+      "log": "runtime",
+      "level": "information",
+      "text": "Waiting for the gateway's configuration.",
+      "cut": false
+    }
+  ],
+  "missing": ["sandbox"]
+}

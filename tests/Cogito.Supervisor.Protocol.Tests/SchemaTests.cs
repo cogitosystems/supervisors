@@ -25,9 +25,9 @@ public sealed class SchemaTests
     /// <summary>The bodies a supervisor sends and reads, one schema each (R2).</summary>
     private static readonly string[] Bodies =
     [
-        "catalogue", "connection-key-request", "enroll-request", "gateway-status", "install-key", "machine-report", "machine-status",
-        "machine-work-report", "preflight-report", "problem", "release-request", "release-response", "signed-beat",
-        "step", "work-assignments", "work-report",
+        "catalogue", "connection-key-request", "enroll-request", "gateway-status", "install-key", "logs-answer", "logs-asks",
+        "machine-logs", "machine-report", "machine-status", "machine-work-report", "preflight-report", "problem",
+        "release-request", "release-response", "signed-beat", "step", "work-assignments", "work-report",
     ];
 
     public static IEnumerable<string> SchemaNames() => Protocol.SchemaNames();
@@ -323,6 +323,33 @@ public sealed class SchemaTests
 
         await Assert.That(platform.Requests.Single().Path).IsEqualTo($"/supervisors/{NodeId}/steps");
         await Assert.That(Protocol.Errors("step", platform.Body)).IsEmpty();
+    }
+
+    // Feature 0088 R1, R2 (protocol 1.15, launcher 2.8): an ask's scope is open, so a later one still parses; an answer's
+    // outcome and an entry's log are not
+    [Test]
+    public async Task AnAskOfAScopeNotYetKnownIsValid()
+    {
+        var asks = JsonNode.Parse(Protocol.Sample("logs-asks"))!.AsObject();
+        asks["asks"]![0]!["scope"] = "cluster";
+
+        await Assert.That(Protocol.Errors("logs-asks", asks.ToJsonString())).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnAnswerOfAnotherOutcomeOrLogIsInvalid()
+    {
+        var answer = JsonNode.Parse(Protocol.Sample("logs-answer"))!.AsObject();
+        answer["outcome"] = "partial";
+        await Assert.That(string.Join("\n", Protocol.Errors("logs-answer", answer.ToJsonString()))).Contains("outcome");
+
+        answer = JsonNode.Parse(Protocol.Sample("logs-answer"))!.AsObject();
+        answer["entries"]![0]!["log"] = "journal";
+        await Assert.That(Protocol.Errors("logs-answer", answer.ToJsonString())).IsNotEmpty();
+
+        var logs = JsonNode.Parse(Protocol.Sample("machine-logs"))!.AsObject();
+        logs["missing"] = new JsonArray("journal");
+        await Assert.That(Protocol.Errors("machine-logs", logs.ToJsonString())).IsNotEmpty();
     }
 
     [Test]

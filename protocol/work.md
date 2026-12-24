@@ -17,6 +17,7 @@ says *when* to read, never *what*, and carries no data a supervisor needs.
 | `ready` | Once, first, when the stream is subscribed. | Reads its work. |
 | `work` | Whenever it is given work, once however many changes were made. | Reads its work. |
 | `preflight` | When an owner asks it to check itself. | Runs its preflight and reports it ([catalogue-and-preflight.md](catalogue-and-preflight.md)). |
+| `logs` | When a machine's or a harness's logs are asked of it. Since `1.15`. | Takes what is asked, reads and answers it ([logs.md](logs.md)). On `ready` too, it takes. |
 
 An event of another name is ignored. A comment line (`:`) is sent when the stream has been quiet (every 20 seconds or
 so) and is ignored. The platform ends the stream after a while (10 minutes); a supervisor opens it again at once. A

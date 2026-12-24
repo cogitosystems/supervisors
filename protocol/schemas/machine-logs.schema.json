@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/machine-logs.schema.json",
+  "title": "Machine logs",
+  "description": "The last line of Setup's logs --latest output, once decoded from base64 and Brotli: a harness's or a machine's latest log entries, and the logs of the scope that aren't on the machine (launcher.md). Launcher contract 2.8 (ADR-0097).",
+  "type": "object",
+  "required": ["entries", "missing"],
+  "properties": {
+    "entries": {
+      "description": "The entries, oldest first, the logs interleaved.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    },
+    "missing": {
+      "description": "The logs of the scope that aren't on the machine.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/log" }
+    }
+  },
+  "$defs": {
+    "log": {
+      "description": "A log: a harness's gateway, runtime or sandbox; the machine's system, updates or bootstrap.",
+      "enum": ["gateway", "runtime", "sandbox", "system", "updates", "bootstrap"]
+    },
+    "entry": {
+      "type": "object",
+      "required": ["time", "log", "text", "cut"],
+      "properties": {
+        "time": {
+          "description": "When it was written; a bootstrap line takes its file's time.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "level": {
+          "description": "Its level; absent for updates and bootstrap.",
+          "enum": ["fatal", "error", "warning", "information", "debug"]
+        },
+        "source": {
+          "description": "What wrote it, where the log says.",
+          "type": "string"
+        },
+        "log": { "$ref": "#/$defs/log" },
+        "text": {
+          "description": "What it says.",
+          "type": "string"
+        },
+        "cut": {
+          "description": "Whether Setup shortened it.",
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

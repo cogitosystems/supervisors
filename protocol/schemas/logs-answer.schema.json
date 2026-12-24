@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/logs-answer.schema.json",
+  "title": "Logs answer",
+  "description": "POST /supervisors/{id}/logs, signed for cogito2-logs: the answer to one ask, with the entries Setup's logs --latest read, redacted. At most 256 KiB. Protocol 1.15 (ADR-0098).",
+  "type": "object",
+  "required": ["id", "outcome"],
+  "properties": {
+    "id": {
+      "description": "The ask's id, as logs/take gave it.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "outcome": {
+      "description": "done: Setup read the logs; too_old: Setup refused the target, a Setup before launcher contract 2.8; unreachable: no server, one not running, or the channel couldn't run the read or ran out of its minute; unknown: the ask's scope isn't one the supervisor knows; failed: anything else, with why.",
+      "enum": ["done", "failed", "too_old", "unreachable", "unknown"]
+    },
+    "message": {
+      "description": "Why, for people: on every outcome but done.",
+      "type": ["string", "null"]
+    },
+    "entries": {
+      "description": "With done: the entries, oldest first, as launcher contract 2.8's machine-logs gives them, redacted; the oldest left out when the answer would be over 256 KiB.",
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/entry" }
+    },
+    "missing": {
+      "description": "With done: the logs of the scope that aren't on the machine.",
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/log" }
+    }
+  },
+  "$defs": {
+    "log": {
+      "description": "A log: a harness's gateway, runtime or sandbox; the machine's system, updates or bootstrap.",
+      "enum": ["gateway", "runtime", "sandbox", "system", "updates", "bootstrap"]
+    },
+    "entry": {
+      "type": "object",
+      "required": ["time", "log", "text", "cut"],
+      "properties": {
+        "time": { "type": "string", "format": "date-time" },
+        "level": { "enum": ["fatal", "error", "warning", "information", "debug", null] },
+        "source": { "type": ["string", "null"] },
+        "log": { "$ref": "#/$defs/log" },
+        "text": { "type": "string" },
+        "cut": { "type": "boolean" }
+      }
+    }
+  }
+}

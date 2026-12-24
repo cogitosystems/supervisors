@@ -67,6 +67,8 @@ be reused with another body.
 | `cogito2-machine-report` | `POST /supervisors/{id}/machines/report` (since `1.5`) |
 | `cogito2-machine-work-report` | `POST /supervisors/{id}/machines/work/report` (since `1.6`) |
 | `cogito2-steps` | `POST /supervisors/{id}/steps` (since `1.14`) |
+| `cogito2-logs-take` | `POST /supervisors/{id}/logs/take` (since `1.15`) |
+| `cogito2-logs` | `POST /supervisors/{id}/logs` (since `1.15`) |
 
 The platform verifies a request with the purpose of the route it arrived at, so a signature made for one purpose fails
 on every other route. A purpose is never reused for another route; a new route gets a purpose of its own. The gateway's

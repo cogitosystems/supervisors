@@ -1,0 +1,15 @@
+{
+  "id": "5d4c3b2a19084f7e8d6c5b4a39281706",
+  "outcome": "done",
+  "entries": [
+    {
+      "time": "2026-12-23T14:02:11.204Z",
+      "level": "error",
+      "source": "Cogito2.Gateway.Host",
+      "log": "gateway",
+      "text": "Couldn't reach https://mirror:[redacted]@mirror.example/: the connection was refused.",
+      "cut": false
+    }
+  ],
+  "missing": ["sandbox"]
+}
