@@ -22,7 +22,8 @@ public sealed class WorkTests : EndToEndTest
         await Assert.That(this.RuntimeOf(harness)).IsNotNull();
     }
 
-    // feature 0087 R1 to R3: each launcher run of the deploy is a step of its attempt, sent signed and numbered from 1
+    // feature 0087 R1 to R3: each program the deploy runs (the echo provider's connect and start, standing for Setup's
+    // targets) is a step of its attempt, sent signed and numbered from 1
     [Test]
     public async Task ADeploySendsItsStepsInOrder()
     {
@@ -30,11 +31,13 @@ public sealed class WorkTests : EndToEndTest
 
         var harness = await this.DeployAsync();
 
-        await this.EventuallyAsync(() => this.Platform.Steps(harness).Any(step => step.Body!.Value.GetProperty("name").GetString()!.EndsWith(" install", StringComparison.Ordinal)), "the install's step");
+        await this.EventuallyAsync(() => this.Platform.Steps(harness).Any(step => step.Body!.Value.GetProperty("name").GetString() == "gateway start"), "the start's step");
         var steps = this.Platform.Steps(harness).Select(step => step.Body!.Value).ToList();
         await Assert.That(steps.Select(step => step.GetProperty("number").GetInt32())).IsEquivalentTo(Enumerable.Range(1, steps.Count), TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(steps.All(step => step.GetProperty("work").GetString() == "harness" && step.GetProperty("kind").GetString() == "program")).IsTrue();
         await Assert.That(steps.All(step => step.GetProperty("outcome").GetString() == "done")).IsTrue();
+        await Assert.That(steps.Select(step => step.GetProperty("name").GetString()!)).IsEquivalentTo(["gateway connect", "gateway start"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(steps[0].GetProperty("arguments").GetString()).EndsWith("/data --key - --key-source cogito2");
         await Assert.That(this.Platform.Steps(harness).All(step => step.Taken)).IsTrue();
     }
 

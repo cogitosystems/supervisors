@@ -29,6 +29,7 @@ public sealed class WorkServiceStepTests : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         this.holding.Release();
+        this.holding.Dispose();
         if (this.service is not null)
         {
             this.platform.EndStreams();
@@ -49,7 +50,7 @@ public sealed class WorkServiceStepTests : IAsyncDisposable
 
         await Waits.UntilAsync(() => this.platform.Steps.Count == 2, "the attempt's two steps");
         var steps = this.platform.Steps.ToList();
-        await Assert.That(steps.Select(step => (step.GetProperty("number").GetInt32(), step.GetProperty("name").GetString()))).IsEquivalentTo(
+        await Assert.That(steps.Select(step => (step.GetProperty("number").GetInt32(), step.GetProperty("name").GetString()!))).IsEquivalentTo(
             [(1, "cogito-launcher status"), (2, "cogito-launcher install")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(steps.All(step => step.GetProperty("work").GetString() == "harness" && step.GetProperty("subject").GetString() == harness && step.GetProperty("epoch").GetInt32() == 3)).IsTrue();
     }

@@ -36,7 +36,7 @@ public sealed class StepSenderTests
         await sender;
 
         await Assert.That(this.platform.Sent.Select(step => step.GetProperty("number").GetInt32())).IsEquivalentTo([1, 2, 3], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(this.platform.Sent.Select(step => step.GetProperty("subject").GetString())).All().Satisfy(subject => subject.IsEqualTo(Subject));
+        await Assert.That(this.platform.Sent.All(step => step.GetProperty("subject").GetString() == Subject)).IsTrue();
         await Assert.That(this.logger.Warnings).IsEmpty();
         await Assert.That(this.logger.Lines).Contains("Debug: Step 1 of harness " + Subject + " at epoch 3: first done");
     }

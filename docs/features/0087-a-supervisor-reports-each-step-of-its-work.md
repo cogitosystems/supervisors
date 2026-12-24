@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #87   |
 | ADRs   | ADR-0092, ADR-0093, ADR-0094, ADR-0095 |
 
@@ -505,6 +505,35 @@ None. Retention, visibility and following output live are cogitosystems/cogito2#
 | Failure modes | Met | Reliability: platform out of reach, older platform, stop, full queue, too large |
 | Non-development tasks | Met | Listed with owners |
 | DoR walked | Met | 2026-12-24 |
+
+## Amendments at implementation (2026-12-24)
+
+Small choices the spec left open, decided in its spirit:
+
+- **The purpose is `Purposes.Steps`** (`cogito2-steps`), beside the others in `Cogito.Supervisor.Sealing`'s `Purposes`;
+  the design's `SignedRequest.Steps` named the file, not the class.
+- **The step types are in the namespace `Cogito.Supervisor.Providers`**, in the folder `Steps/`: a namespace `…Steps`
+  would clash with the class `Steps`. For the same reason the script helper is `Steps.ScriptRan`, and there are two
+  more helpers, `Steps.Threw` (a seam that threw: failed, its message as output, no exit code) and
+  `Steps.CloudReadAsync` (a cloud read whose answer is the step's output: the serial and console logs).
+- **`ILauncher` gains `Machine`**, a default member (`"the machine"`), so that `SetupActions` fails a timed-out target
+  with *Setup's {target} on {machine} did not finish within {timeout}.*: the VM's name for azure, aws and gcp, *this
+  machine* for local. A fork's launcher that still throws on a timeout is recorded failed with its message.
+- **The aws wrapper also enforces the command's timeout** with `timeout -k 10 <seconds>` and a first line `[timed out]`,
+  and SSM's own `executionTimeout` is the command's plus a minute: with the output redirected into the wrapper's file, an
+  SSM timeout would otherwise answer nothing of what was written.
+- **gcp's reboot is a script step `gcp reboot`**, and each wait for its login around it one script step `gcp login`;
+  its polls are not steps. VmBundles' steps are `fetch bundle` and `delete bundle` (the design's *check bundle* is no
+  script of VmBundles').
+- **The supervisor's own keys are redacted in each form a program might print them**: the store key as base64,
+  base64url and hex; the identity's PKCS#8 as base64, base64url and its 64-character PEM lines.
+- **Steps dropped from a full queue are logged once, as a count, when the attempt's sender ends**, beside any left
+  unsent at the drain's limit or at the supervisor's stop.
+- **The launcher contract stays `2.7`**; the spec's Compatibility section, written against `2.6`, is read as *unchanged*.
+- **The end-to-end scenarios** `ADeploySendsItsStepsInOrder` and `APlatformThatKnowsNoStepsIsSentOneAnAttempt` run on
+  Linux, against the stand-in's `steps` route and its 404 mode. The end-to-end variant's echo provider runs no Setup, so
+  it records its own programs as steps (`gateway connect`, its key on standard input and never recorded, and `gateway
+  start`), standing for Setup's targets.
 
 ## References
 
