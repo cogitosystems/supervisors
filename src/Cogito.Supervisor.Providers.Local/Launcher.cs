@@ -18,6 +18,8 @@ public sealed class Launcher(IProcesses processes, string workingDirectory, ILog
 
     public string Path => path;
 
+    public string Machine => "this machine";
+
     public async Task<LauncherResult> RunAsync(IReadOnlyList<string> arguments, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var target = arguments.FirstOrDefault() ?? string.Empty;
@@ -28,17 +30,19 @@ public sealed class Launcher(IProcesses processes, string workingDirectory, ILog
         try
         {
             var ran = await processes.RunAsync(new ProgramFile("sudo", ["-n", path]), arguments, workingDirectory, standardInput, timeout, cancellationToken);
-            result = new LauncherResult(ran.ExitCode, ran.Output);
+            result = new LauncherResult(ran.ExitCode, ran.Output, ran.TimedOut);
         }
         catch (Win32Exception exception) when (exception.NativeErrorCode == 2)
         {
             // there is no sudo on this machine to run it with
             result = new LauncherResult(LauncherResult.NotFound, $"sudo: {exception.Message}");
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+
+        if (result.TimedOut)
         {
+            // what it wrote until then is answered, and SetupActions fails the work (ADR-0094)
             logger.LogWarning("The launcher's {Target} for harness {Harness} did not finish within {Timeout}.", target, harness, timeout);
-            throw new WorkFailedException($"Setup's {target} for harness {harness} did not finish within {timeout}.");
+            return result;
         }
 
         logger.LogInformation(

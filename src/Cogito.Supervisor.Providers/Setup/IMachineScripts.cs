@@ -1,8 +1,8 @@
 namespace Cogito.Supervisor.Providers.Setup;
 
 // What a fixed script run on a harness's machine did: its exit code, what it wrote (both streams), and whether it ran out
-// of its time.
-public sealed record ScriptResult(int ExitCode, string Output, bool TimedOut)
+// of its time; and whether the channel left some of its output out (ADR-0094).
+public sealed record ScriptResult(int ExitCode, string Output, bool TimedOut, bool Cut = false)
 {
     // The last line it wrote, trimmed, or what to say for none.
     public string LastLine => this.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "it said nothing";

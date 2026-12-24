@@ -308,6 +308,39 @@ public sealed class SchemaTests
         await Assert.That(Protocol.Errors("work-assignments", work.ToJsonString())).IsNotEmpty();
     }
 
+    // Feature 0087 R1 (protocol 1.14): a step as the step sender sends it, a program's and a cloud call's
+    [Test]
+    [Arguments("program", "cogito-gateway-setup install", "--bundle /tmp/b --key - --harness a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d", "failed", 1, "E: Unable to locate package podman\n", true)]
+    [Arguments("script", "azure bootstrap wait", null, "timed_out", null, "waiting\n", false)]
+    [Arguments("cloud", "azure make", "machine-3f8e Standard_B2s westeurope", "done", null, null, false)]
+    public async Task AStepIsValid(string kind, string name, string? arguments, string outcome, int? exitCode, string? output, bool cut)
+    {
+        var platform = new Capturing();
+        var at = DateTimeOffset.Parse("2026-12-23T14:02:11Z", System.Globalization.CultureInfo.InvariantCulture);
+
+        await platform.Client(LocalRegistration.Instance.Connector).SendStepAsync(
+            NodeId, new Step("harness", Harness, 3, 1, kind, name, arguments, at, at.AddSeconds(89), outcome, exitCode, output, cut), CancellationToken.None);
+
+        await Assert.That(platform.Requests.Single().Path).IsEqualTo($"/supervisors/{NodeId}/steps");
+        await Assert.That(Protocol.Errors("step", platform.Body)).IsEmpty();
+    }
+
+    [Test]
+    public async Task AStepNamingNoAttemptIsInvalid()
+    {
+        var step = JsonNode.Parse(Protocol.Sample("step"))!.AsObject();
+        step["subject"] = "harness-1";
+        await Assert.That(string.Join("\n", Protocol.Errors("step", step.ToJsonString()))).Contains("subject");
+
+        step = JsonNode.Parse(Protocol.Sample("step"))!.AsObject();
+        step["number"] = 0;
+        await Assert.That(string.Join("\n", Protocol.Errors("step", step.ToJsonString()))).Contains("number");
+
+        step = JsonNode.Parse(Protocol.Sample("step"))!.AsObject();
+        step["outcome"] = "cancelled";
+        await Assert.That(Protocol.Errors("step", step.ToJsonString())).IsNotEmpty();
+    }
+
     [Test]
     public async Task ThePreflightReportIsValid()
     {

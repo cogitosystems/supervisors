@@ -71,15 +71,17 @@ public sealed class RunCommandLauncherTests
         await Assert.That(this.cloud.Sent.Single().Commands).Contains("--key-sealed BHk-_0aZ09 <");
     }
 
+    // feature 0087 R6, ADR-0094: a command that ran out of its time is returned with what it wrote, for SetupActions to
+    // record and fail
     [Test]
-    public async Task ACommandThatTimesOutFailsTheAction()
+    public async Task ACommandThatTimesOutIsReturnedWithWhatItWrote()
     {
-        this.cloud.Runner = _ => new RunResult(-1, string.Empty, true);
+        this.cloud.Runner = _ => new RunResult(-1, "unpacking", true, Cut: true);
         var launcher = new RunCommandLauncher(this.cloud, this.cloud.Add(Assignments.Machine), this.logger);
 
-        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => launcher.RunAsync(["status"], null, SetupActions.ReadTimeout, CancellationToken.None));
+        var result = await launcher.RunAsync(["status"], null, SetupActions.ReadTimeout, CancellationToken.None);
 
-        await Assert.That(failed!.Message).Contains("did not finish within 00:01:00");
+        await Assert.That(result).IsEqualTo(new LauncherResult(-1, "unpacking", TimedOut: true, Cut: true));
     }
 
     [Test]

@@ -127,6 +127,12 @@ public sealed class FakePlatform : HttpMessageHandler
     /// <summary>What a machine report is answered with instead of <c>204</c>, while it answers one.</summary>
     public Func<HttpResponseMessage?>? MachineReportRefusal { get; set; }
 
+    // the steps the node sent, in order: each step's body (protocol 1.14, feature 0087)
+    public ConcurrentQueue<JsonElement> Steps { get; } = new();
+
+    // what a step is answered with instead of 204, while it answers one
+    public Func<HttpResponseMessage?>? StepRefusal { get; set; }
+
     /// <summary>The node's live machine work, by machine id: what <c>/work</c> answers as <c>machines</c>.</summary>
     public ConcurrentDictionary<string, FakeMachineAssignment> MachineAssignments { get; } = new(StringComparer.Ordinal);
 
@@ -292,6 +298,7 @@ public sealed class FakePlatform : HttpMessageHandler
             "configuration" when Signed(request, Purposes.Configuration) => this.FetchConfiguration(),
             "preflight" when Signed(request, Purposes.Preflight) => this.ReportPreflight(body),
             "catalogue" when Signed(request, Purposes.Catalogue) => this.ReportCatalogue(body),
+            "steps" when Signed(request, Purposes.Steps) => this.RecordStep(body),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
     }
@@ -399,6 +406,13 @@ public sealed class FakePlatform : HttpMessageHandler
         using var report = JsonDocument.Parse(body);
         this.Catalogues.Enqueue(report.RootElement.Clone());
         return new HttpResponseMessage(HttpStatusCode.NoContent);
+    }
+
+    private HttpResponseMessage RecordStep(byte[] body)
+    {
+        using var step = JsonDocument.Parse(body);
+        this.Steps.Enqueue(step.RootElement.Clone());
+        return this.StepRefusal?.Invoke() ?? new HttpResponseMessage(HttpStatusCode.NoContent);
     }
 
     private HttpResponseMessage ReportMachine(byte[] body)

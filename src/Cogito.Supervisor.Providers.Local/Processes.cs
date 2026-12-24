@@ -35,8 +35,11 @@ public sealed class Processes : IProcesses
         }
 
         using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException($"'{program.FileName}' did not start.");
-        var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var error = process.StandardError.ReadToEndAsync(cancellationToken);
+
+        // both streams read as they come, so that a process killed at its timeout still answers what it wrote (ADR-0094)
+        var output = new StringBuilder();
+        var error = new StringBuilder();
+        var reading = Task.WhenAll(PumpAsync(process.StandardOutput, output), PumpAsync(process.StandardError, error));
 
         if (input is not null)
         {
@@ -51,22 +54,72 @@ public sealed class Processes : IProcesses
         {
             await process.WaitForExitAsync(limit.Token);
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // a child running as another user (Setup under sudo) may not be signalled from here: the timeout is still
+            // what is reported
+            TryKill(process);
+
+            // what was read until now; a child that could not be killed may hold its streams open, so they are not
+            // waited on for long
+            await Task.WhenAny(reading, Task.Delay(ReadAfterKill, CancellationToken.None));
+            return new ProcessResult(-1, Written(output, error), TimedOut: true);
+        }
         catch (OperationCanceledException)
         {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch (Exception exception) when (exception is AggregateException or Win32Exception or InvalidOperationException)
-            {
-                // a child running as another user (Setup under sudo) cannot be signalled from here: the timeout is still
-                // what is reported
-            }
-
+            // as above: it is the supervisor stopping that is reported
+            TryKill(process);
             throw;
         }
 
-        return new ProcessResult(process.ExitCode, string.Concat(await output, await error).Trim());
+        await reading;
+        return new ProcessResult(process.ExitCode, Written(output, error));
+    }
+
+    // Kills the process and what it started, saying whether it could.
+    private static bool TryKill(System.Diagnostics.Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+            return true;
+        }
+        catch (Exception exception) when (exception is AggregateException or Win32Exception or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    // How long the streams of a process killed at its timeout are read for, before what was read is answered.
+    private static readonly TimeSpan ReadAfterKill = TimeSpan.FromSeconds(2);
+
+    // Reads a stream into its buffer as it comes, until it ends.
+    private static async Task PumpAsync(StreamReader reader, StringBuilder buffer)
+    {
+        var chunk = new char[4096];
+        int read;
+        while ((read = await reader.ReadAsync(chunk.AsMemory(), CancellationToken.None)) > 0)
+        {
+            lock (buffer)
+            {
+                buffer.Append(chunk, 0, read);
+            }
+        }
+    }
+
+    // What the process wrote, its standard output then its error, trimmed.
+    private static string Written(StringBuilder output, StringBuilder error)
+    {
+        string written;
+        lock (output)
+        {
+            written = output.ToString();
+        }
+
+        lock (error)
+        {
+            return string.Concat(written, error.ToString()).Trim();
+        }
     }
 
     public int StartDetached(ProgramFile program, IReadOnlyList<string> arguments, string workingDirectory)

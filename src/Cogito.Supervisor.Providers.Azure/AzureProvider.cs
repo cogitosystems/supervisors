@@ -179,7 +179,7 @@ internal sealed class AzureProvider(
                 }
 
                 await work.ReportAsync(MachinePhases.Stopping, $"Deallocating {vm.Name}.", ct);
-                await cloud.DeallocateAsync(vm.Name, ct);
+                await Steps.CloudAsync("azure stop", vm.Name, () => cloud.DeallocateAsync(vm.Name, ct));
                 logger.LogInformation("Deallocated {Vm} for machine {Machine}: {Size} in {Region}.", vm.Name, work.Machine.Id, vm.Size, vm.Region);
             },
             cancellationToken);
@@ -220,7 +220,7 @@ internal sealed class AzureProvider(
             async (vm, ct) =>
             {
                 await work.ReportAsync(MachinePhases.Rebooting, $"Restarting {vm.Name} through Azure; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent.", ct);
-                await cloud.RestartAsync(vm.Name, ct);
+                await Steps.CloudAsync("azure reboot", vm.Name, () => cloud.RestartAsync(vm.Name, ct));
                 logger.LogInformation("Restarted {Vm} for machine {Machine}: {Size} in {Region}.", vm.Name, work.Machine.Id, vm.Size, vm.Region);
                 if (!await this.AgentAsync(vm, ct))
                 {
@@ -437,14 +437,15 @@ internal sealed class AzureProvider(
         MachineVm vm;
         try
         {
-            vm = await cloud.CreateAsync(new VmRequest(name, machine, region, type, architecture, userData, trustedLaunch), cancellationToken);
+            vm = await Steps.CloudAsync(
+                "azure make", $"{name} {type} {region}", () => cloud.CreateAsync(new VmRequest(name, machine, region, type, architecture, userData, trustedLaunch), cancellationToken));
         }
         catch (WorkFailedException)
         {
             // a VM Azure began and failed (an allocation refused) is not left behind; one refused outright isn't there
             if (await cloud.FindAsync(name, CancellationToken.None) is { } begun && begun.MachineTag == machine)
             {
-                await cloud.DeleteAsync(name, CancellationToken.None);
+                await Steps.CloudAsync("azure delete", name, () => cloud.DeleteAsync(name, CancellationToken.None));
             }
 
             throw;
@@ -468,7 +469,7 @@ internal sealed class AzureProvider(
             return vm;
         }
 
-        await cloud.StartAsync(vm.Name, cancellationToken);
+        await Steps.CloudAsync("azure start", vm.Name, () => cloud.StartAsync(vm.Name, cancellationToken));
         logger.LogInformation("Started {Vm} for machine {Machine}: {Size} in {Region}.", vm.Name, vm.MachineTag, vm.Size, vm.Region);
         return vm with { Power = VmPower.Running };
     }
@@ -489,7 +490,9 @@ internal sealed class AzureProvider(
         logger.LogInformation("{Vm}: {Message}", vm.Name, ready);
         await work.ReportAsync(MachinePhases.Provisioning, ready, cancellationToken);
 
+        var waited = Steps.Now;
         var bootstrap = await cloud.RunAsync(vm.Name, MachineBootstrap.ReadyScript, new Dictionary<string, string>(), new Dictionary<string, string>(), BootstrapTimeout, cancellationToken);
+        Steps.ScriptRan("azure bootstrap wait", null, waited, bootstrap.ExitCode, bootstrap.Output, bootstrap.TimedOut, bootstrap.Cut);
         if (bootstrap.TimedOut)
         {
             var log = await this.BootstrapLogAsync(vm, bootstrap, cancellationToken);
@@ -523,7 +526,7 @@ internal sealed class AzureProvider(
         string output;
         try
         {
-            output = await cloud.SerialLogAsync(vm.Name, cancellationToken);
+            output = await Steps.CloudReadAsync("azure serial log", vm.Name, () => cloud.SerialLogAsync(vm.Name, cancellationToken));
         }
         catch (WorkFailedException failed)
         {
@@ -540,14 +543,17 @@ internal sealed class AzureProvider(
     private async Task<string> BootstrapLogAsync(MachineVm vm, RunResult bootstrap, CancellationToken cancellationToken)
     {
         var log = string.Empty;
+        var started = Steps.Now;
         try
         {
             var read = await cloud.RunAsync(
                 vm.Name, MachineBootstrap.LogScript, new Dictionary<string, string>(), new Dictionary<string, string>(), SetupActions.ReadTimeout, cancellationToken);
+            Steps.ScriptRan("azure bootstrap log", null, started, read.ExitCode, read.Output, read.TimedOut, read.Cut);
             log = read.TimedOut ? string.Empty : read.Output;
         }
         catch (WorkFailedException failed)
         {
+            Steps.Threw(Steps.Script, "azure bootstrap log", null, started, failed);
             logger.LogWarning("{Vm}'s bootstrap log could not be read: {Reason}", vm.Name, failed.Message);
         }
 
@@ -578,7 +584,7 @@ internal sealed class AzureProvider(
 
     private async Task DeleteAsync(MachineVm vm, string? machine, CancellationToken cancellationToken)
     {
-        await cloud.DeleteAsync(vm.Name, cancellationToken);
+        await Steps.CloudAsync("azure delete", vm.Name, () => cloud.DeleteAsync(vm.Name, cancellationToken));
         logger.LogInformation("Deleted {Vm} for machine {Machine}: {Size} in {Region}.", vm.Name, machine, vm.Size, vm.Region);
     }
 

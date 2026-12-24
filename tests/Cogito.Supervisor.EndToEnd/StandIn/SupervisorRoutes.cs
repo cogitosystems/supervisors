@@ -40,6 +40,8 @@ public sealed partial class StandInPlatform
 
     private Answer? CatalogueRefusal { get; set; }
 
+    private bool KnowsNoSteps { get; set; }
+
     /// <summary>A new connection key for its supervisor, as its owner is shown one when it is added.</summary>
     public string IssueSupervisorKey() => this.Supervisor.IssueKey(this.Address);
 
@@ -50,6 +52,13 @@ public sealed partial class StandInPlatform
     /// <summary>Refuses every catalogue of its supervisor from now on, with a problem (refusals.md).</summary>
     public void RefuseCatalogue(HttpStatusCode status, string type, string detail) =>
         this.CatalogueRefusal = new Answer(status, Problem(status, type, detail), Problem: true);
+
+    // Answers every step 404 from now on, as a platform before protocol 1.14 does (work.md).
+    public void KnowNoSteps() => this.KnowsNoSteps = true;
+
+    // The steps the supervisor sent of an attempt on subject, in the order they came, whatever was answered.
+    public IReadOnlyList<Received> Steps(string subject) =>
+        [.. this.received.Where(seen => seen.Route == "steps" && seen.Body is { } body && body.GetProperty("subject").GetString() == subject)];
 
     /// <summary>
     /// Assigns <paramref name="harness"/> to its supervisor at a new epoch, replacing any live assignment of it, and says
@@ -113,6 +122,11 @@ public sealed partial class StandInPlatform
             "machines/work/report" => this.Verified(node, route, Purposes.MachineWorkReport, request, body)
                 ?? this.Checked(node, route, "machine-work-report", body)
                 ?? this.ReportMachineWork(body),
+            "steps" => this.KnowsNoSteps
+                ? new Answer(HttpStatusCode.NotFound)
+                : this.Verified(node, route, Purposes.Steps, request, body)
+                    ?? this.Checked(node, route, "step", body)
+                    ?? new Answer(HttpStatusCode.NoContent),
             _ => new Answer(HttpStatusCode.NotFound),
         };
 

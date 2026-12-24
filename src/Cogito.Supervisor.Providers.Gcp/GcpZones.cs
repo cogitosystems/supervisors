@@ -38,7 +38,8 @@ internal sealed class GcpZones(IGcpCloud cloud, ILogger logger)
             var zone = zones[at];
             try
             {
-                return await cloud.CreateAsync(request, zone, cancellationToken);
+                return await Steps.CloudAsync(
+                    "gcp make", $"{GcpProvider.NameOf(request.Machine)} {request.Type} {zone}", () => cloud.CreateAsync(request, zone, cancellationToken));
             }
             catch (ZoneCapacityException refused)
             {

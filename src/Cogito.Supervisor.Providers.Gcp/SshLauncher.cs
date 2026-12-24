@@ -12,6 +12,8 @@ internal sealed partial class SshLauncher(GcpSsh ssh, MachineVm vm) : ILauncher
 
     public bool CarriesSecretInput => true;
 
+    public string Machine => vm.Name;
+
     // The command a call runs.
     public static string Command(IReadOnlyList<string> arguments) =>
         $"sudo -n {SetupActions.LauncherPath} {string.Join(' ', arguments)}";
@@ -25,13 +27,9 @@ internal sealed partial class SshLauncher(GcpSsh ssh, MachineVm vm) : ILauncher
             throw new WorkFailedException($"Setup's {target} on {vm.Name} was given the argument '{refused}', which the shell would read otherwise: nothing was sent.");
         }
 
+        // one that ran out of its time answers what it wrote until then, and SetupActions fails the work (ADR-0094)
         var result = await ssh.RunAsync(vm, $"Setup's {target}", Command(arguments), standardInput, timeout, cancellationToken);
-        if (result.TimedOut)
-        {
-            throw new WorkFailedException($"Setup's {target} on {vm.Name} did not finish within {timeout}.");
-        }
-
-        return new LauncherResult(result.ExitCode, result.Output);
+        return new LauncherResult(result.ExitCode, result.Output, result.TimedOut);
     }
 
     // Setup's targets and options: letters, digits, '-', '.', '/', ':' and '_' (R7); a sealed value is base64url.

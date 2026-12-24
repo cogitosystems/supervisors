@@ -55,14 +55,16 @@ public sealed class RunCommandLauncherTests
         await Assert.That(result.RefusedBySudo).IsFalse();
     }
 
+    // feature 0087 R6, ADR-0094: a Run Command that ran out of its time is returned with what it wrote, for SetupActions to
+    // record and fail; a stream Azure cut at its 4 KiB is said to be cut
     [Test]
-    public async Task ARunCommandThatDoesNotFinishInItsTimeoutFailsTheAction()
+    public async Task ARunCommandThatDoesNotFinishInItsTimeoutIsReturnedWithWhatItWrote()
     {
-        this.cloud.Runner = _ => new RunResult(-1, string.Empty, true);
+        this.cloud.Runner = _ => new RunResult(-1, "unpacking", true, Cut: true);
 
-        var failed = await Assert.ThrowsAsync<WorkFailedException>(() => this.Launcher().RunAsync(["start", "--harness", Assignments.Harness], null, SetupActions.ReadTimeout, CancellationToken.None));
+        var result = await this.Launcher().RunAsync(["start", "--harness", Assignments.Harness], null, SetupActions.ReadTimeout, CancellationToken.None);
 
-        await Assert.That(failed!.Message).Contains("did not finish within");
+        await Assert.That(result).IsEqualTo(new LauncherResult(-1, "unpacking", TimedOut: true, Cut: true));
     }
 
     [Test]

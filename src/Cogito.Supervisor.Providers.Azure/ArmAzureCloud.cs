@@ -420,9 +420,7 @@ internal sealed class ArmAzureCloud : IAzureCloud
                 }
 
                 var output = string.Join('\n', new[] { view.Output, view.Error }.Where(text => !string.IsNullOrEmpty(text)));
-                return view.ExecutionState == ExecutionState.TimedOut
-                    ? new RunResult(view.ExitCode ?? -1, output, TimedOut: true)
-                    : new RunResult(view.ExitCode ?? -1, output, TimedOut: false);
+                return new RunResult(view.ExitCode ?? -1, output, view.ExecutionState == ExecutionState.TimedOut, Cut: IsCut(view.Output) || IsCut(view.Error));
             });
         }
         finally
@@ -430,6 +428,12 @@ internal sealed class ArmAzureCloud : IAzureCloud
             await this.DeleteRunCommandAsync(commands, name);
         }
     }
+
+    // Managed Run Command answers each stream's last 4 KB: one at that limit has had its start left out (ADR-0094).
+    internal static bool IsCut(string? stream) => stream is not null && System.Text.Encoding.UTF8.GetByteCount(stream) >= RunOutputLimit;
+
+    // What managed Run Command keeps of each stream, from its end.
+    internal const int RunOutputLimit = 4096;
 
     // R13: the identity's permissions on the group, each action allowed by an Actions pattern of a permission and not
     // excluded by that permission's NotActions.

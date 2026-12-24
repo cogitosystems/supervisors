@@ -201,6 +201,10 @@ public static class SupervisorProgram
         // With the key source cogito2 the platform releases the key at every start, so the identity and the connection
         // it is asked with live beside the store, not in it (ADR-0276): the source settles both before the store opens.
         ReleasedStoreKey? released = null;
+
+        // its own keys, which no step of its work ever carries (feature 0087 R9, ADR-0095)
+        var stepSecrets = new StepSecrets();
+        builder.Services.AddSingleton(stepSecrets);
         try
         {
             Func<ISecretsStore> open;
@@ -239,7 +243,7 @@ public static class SupervisorProgram
                             credentialsDirectory: builder.Configuration[SystemdCredentialStoreKey.CredentialsDirectoryVariable]),
                         _ => null,
                     });
-                open = () => SecretStoreComposition.Open(dataDirectory, source);
+                open = () => SecretStoreComposition.Open(dataDirectory, new RememberedStoreKey(source, stepSecrets));
 
                 // It reports the source it was named and what that source says protects the store (ADR-0038).
                 connector = connector with { Host = Reported(builder.Configuration, source, deployment) };
@@ -281,15 +285,17 @@ public static class SupervisorProgram
             connector,
             sp =>
             {
-                if (released?.Identity is { } beside)
+                var identity = released?.Identity;
+                if (identity is null)
                 {
-                    return beside;
+                    var store = sp.GetRequiredService<ISecretsStore>();
+                    identity = IdentityKey.LoadOrCreate(
+                        () => store.Get(connector.IdentityKeyName),
+                        key => store.Set(connector.IdentityKeyName, key));
                 }
 
-                var store = sp.GetRequiredService<ISecretsStore>();
-                return IdentityKey.LoadOrCreate(
-                    () => store.Get(connector.IdentityKeyName),
-                    key => store.Set(connector.IdentityKeyName, key));
+                stepSecrets.AddBase64(identity.ExportPrivateKey());
+                return identity;
             });
 
         // Its work: the assignments the platform gives it, carried out through its provider (ADR-0300, ADR-0305).

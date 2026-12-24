@@ -76,8 +76,8 @@ public sealed partial class VmBundles(IMachineScripts scripts, string rid, ILogg
         ArgumentNullException.ThrowIfNull(work);
         var bundle = Choose(version, work.Assignment.Bundles, rid, work.Assignment.Runtime);
         var vm = scripts.Machine;
-        var result = await scripts.RunAsync(
-            Script,
+        var result = await this.RunAsync(
+            "fetch bundle",
             new Dictionary<string, string> { [ActionParameter] = "fetch", [Sha256Parameter] = bundle.Sha256, [AddressParameter] = bundle.Address },
             SetupActions.ChangeTimeout,
             cancellationToken);
@@ -113,8 +113,8 @@ public sealed partial class VmBundles(IMachineScripts scripts, string rid, ILogg
         var vm = scripts.Machine;
         try
         {
-            var result = await scripts.RunAsync(
-                Script,
+            var result = await this.RunAsync(
+                "delete bundle",
                 new Dictionary<string, string> { [ActionParameter] = "delete", [Sha256Parameter] = sha256 },
                 SetupActions.ReadTimeout,
                 cancellationToken);
@@ -127,6 +127,27 @@ public sealed partial class VmBundles(IMachineScripts scripts, string rid, ILogg
         {
             logger.LogWarning("{Vm} did not delete the bundle {Path}: {Message}", vm, bundle.Path, exception.Message);
         }
+    }
+
+    // The script run, recorded as a script step of the attempt (feature 0087 R4), with its environment as its arguments;
+    // one the cloud refused to run is a failed step, and the exception goes on.
+    private async Task<ScriptResult> RunAsync(string name, Dictionary<string, string> environment, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var arguments = StepOutput.Environment(environment);
+        var started = Steps.Now;
+        ScriptResult result;
+        try
+        {
+            result = await scripts.RunAsync(Script, environment, timeout, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            Steps.Threw(Steps.Script, name, arguments, started, exception);
+            throw;
+        }
+
+        Steps.ScriptRan(name, arguments, started, result.ExitCode, result.Output, result.TimedOut, result.Cut);
+        return result;
     }
 
     [GeneratedRegex("^[0-9a-f]{64}$")]

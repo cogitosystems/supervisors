@@ -26,6 +26,8 @@ internal sealed partial class RunCommandLauncher(IAzureCloud cloud, string vm, I
 
     public string Path => SetupActions.LauncherPath;
 
+    public string Machine => vm;
+
     public async Task<LauncherResult> RunAsync(IReadOnlyList<string> arguments, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(arguments);
@@ -44,14 +46,13 @@ internal sealed partial class RunCommandLauncher(IAzureCloud cloud, string vm, I
             timeout,
             cancellationToken);
 
-        if (result.TimedOut)
+        if (!result.TimedOut)
         {
-            logger.LogWarning("The launcher's {Target} on {Vm} did not finish within {Timeout}.", target, vm, timeout);
-            throw new WorkFailedException($"Setup's {target} on {vm} did not finish within {timeout}.");
+            logger.LogDebug("The launcher's {Target} on {Vm} exited with code {ExitCode} after {Duration} ms.", target, vm, result.ExitCode, watch.ElapsedMilliseconds);
         }
 
-        logger.LogDebug("The launcher's {Target} on {Vm} exited with code {ExitCode} after {Duration} ms.", target, vm, result.ExitCode, watch.ElapsedMilliseconds);
-        return new LauncherResult(result.ExitCode, result.Output);
+        // one that ran out of its time answers what it wrote until then, and SetupActions fails the work (ADR-0094)
+        return new LauncherResult(result.ExitCode, result.Output, result.TimedOut, result.Cut);
     }
 
     // Setup's targets and options: words with no space, quote or pattern character.

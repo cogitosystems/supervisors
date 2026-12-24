@@ -32,7 +32,7 @@ internal sealed partial class AwsScripts(IAwsCloud cloud, MachineInstance instan
     public async Task<ScriptResult> RunAsync(string script, IReadOnlyDictionary<string, string> environment, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var result = await cloud.SendAsync(instance, Command(script, environment), timeout, cancellationToken);
-        return new ScriptResult(result.ExitCode, result.Output, result.TimedOut);
+        return new ScriptResult(result.ExitCode, result.Output, result.TimedOut, result.Cut);
     }
 
     [GeneratedRegex("^[A-Z_][A-Z0-9_]*$")]

@@ -46,11 +46,18 @@ internal sealed class WorkReporter(ConnectionClient client, string nodeId, WorkA
         var released = await client.ReleaseConnectionKeyAsync(nodeId, assignment.Harness, assignment.Epoch, cancellationToken);
         return released.Outcome switch
         {
-            ConnectionKeyOutcome.Released => released.Key!,
+            // never in a step: redacted from the attempt's output, should anything print it (feature 0087 R9, ADR-0095)
+            ConnectionKeyOutcome.Released => Redacted(released.Key!),
             ConnectionKeyOutcome.Lost or ConnectionKeyOutcome.NotFound =>
                 throw new AssignmentLostException($"The assignment of harness {assignment.Harness} at epoch {assignment.Epoch} is no longer this supervisor's ({released.Outcome})."),
             _ => throw new WorkFailedException($"The platform did not release the harness's connection key ({released.Outcome})."),
         };
+    }
+
+    private static string Redacted(string key)
+    {
+        Steps.Redact(key);
+        return key;
     }
 
     /// <summary>Ends the assignment: done with the last phase reached, or failed with why.</summary>

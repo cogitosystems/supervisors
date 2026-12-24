@@ -199,7 +199,7 @@ internal sealed class AwsProvider(
                 }
 
                 await work.ReportAsync(MachinePhases.Stopping, $"Stopping {NameOf(instance)} ({instance.Id}).", ct);
-                await cloud.StopAsync(instance, ct);
+                await Steps.CloudAsync("aws stop", $"{NameOf(instance)} {instance.Id}", () => cloud.StopAsync(instance, ct));
                 logger.LogInformation(
                     "Stopped {Instance} ({InstanceId}) for machine {Machine}: {Type} in {Region}.", NameOf(instance), instance.Id, work.Machine.Id, instance.Type, instance.Region);
             },
@@ -242,7 +242,7 @@ internal sealed class AwsProvider(
             {
                 await work.ReportAsync(MachinePhases.Rebooting, $"Rebooting {NameOf(instance)} ({instance.Id}) through EC2; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent.", ct);
                 var since = this.time.GetUtcNow();
-                await cloud.RebootAsync(instance, ct);
+                await Steps.CloudAsync("aws reboot", $"{NameOf(instance)} {instance.Id}", () => cloud.RebootAsync(instance, ct));
                 logger.LogInformation(
                     "Rebooted {Instance} ({InstanceId}) for machine {Machine}: {Type} in {Region}.", NameOf(instance), instance.Id, work.Machine.Id, instance.Type, instance.Region);
                 if (!await this.AgentAsync(instance, since, ct))
@@ -508,7 +508,8 @@ internal sealed class AwsProvider(
         }
 
         var image = await images.ForAsync(region, architecture, type, cancellationToken, work);
-        var instance = await cloud.RunAsync(new InstanceRequest(machine, region, type.Type.Type, architecture, image.ImageId, userData, network), cancellationToken);
+        var instance = await Steps.CloudAsync(
+            "aws make", $"{name} {type.Type.Type} {region}", () => cloud.RunAsync(new InstanceRequest(machine, region, type.Type.Type, architecture, image.ImageId, userData, network), cancellationToken));
         var tpm = image.Tpm ? "with NitroTPM" : "with no TPM";
         logger.LogInformation(
             "Made {Instance} ({InstanceId}) for machine {Machine}: {Type} in {Region}, from {Image}, {Tpm}.",
@@ -537,7 +538,7 @@ internal sealed class AwsProvider(
             throw new WorkFailedException($"{NameOf(instance)} ({instance.Id}) is {instance.State.ToString().ToLowerInvariant()}: it can't be started.");
         }
 
-        await cloud.StartAsync(instance, cancellationToken);
+        await Steps.CloudAsync("aws start", $"{NameOf(instance)} {instance.Id}", () => cloud.StartAsync(instance, cancellationToken));
         logger.LogInformation(
             "Started {Instance} ({InstanceId}) for machine {Machine}: {Type} in {Region}.", NameOf(instance), instance.Id, instance.Machine, instance.Type, instance.Region);
         return instance with { State = InstanceState.Running };
@@ -572,7 +573,9 @@ internal sealed class AwsProvider(
         logger.LogInformation("{Instance} ({InstanceId}) for machine {Machine}: {Message}", name, instance.Id, instance.Machine, online);
         await work.ReportAsync(MachinePhases.Provisioning, online, cancellationToken);
 
+        var waited = Steps.Now;
         var bootstrap = await cloud.SendAsync(instance, MachineBootstrap.ReadyScript, BootstrapTimeout, cancellationToken);
+        Steps.ScriptRan("aws bootstrap wait", null, waited, bootstrap.ExitCode, bootstrap.Output, bootstrap.TimedOut, bootstrap.Cut);
         if (bootstrap.TimedOut)
         {
             var log = await this.BootstrapLogAsync(instance, bootstrap, cancellationToken);
@@ -610,7 +613,7 @@ internal sealed class AwsProvider(
         string output;
         try
         {
-            output = await cloud.ConsoleOutputAsync(instance, cancellationToken);
+            output = await Steps.CloudReadAsync("aws console output", $"{NameOf(instance)} {instance.Id}", () => cloud.ConsoleOutputAsync(instance, cancellationToken));
         }
         catch (WorkFailedException failed)
         {
@@ -628,13 +631,16 @@ internal sealed class AwsProvider(
     private async Task<string> BootstrapLogAsync(MachineInstance instance, RunResult bootstrap, CancellationToken cancellationToken)
     {
         var log = string.Empty;
+        var started = Steps.Now;
         try
         {
             var read = await cloud.SendAsync(instance, MachineBootstrap.LogScript, SetupActions.ReadTimeout, cancellationToken);
+            Steps.ScriptRan("aws bootstrap log", null, started, read.ExitCode, read.Output, read.TimedOut, read.Cut);
             log = read.TimedOut ? string.Empty : read.Output;
         }
         catch (WorkFailedException failed)
         {
+            Steps.Threw(Steps.Script, "aws bootstrap log", null, started, failed);
             logger.LogWarning("{Instance} ({InstanceId})'s bootstrap log could not be read: {Reason}", NameOf(instance), instance.Id, failed.Message);
         }
 
@@ -667,7 +673,7 @@ internal sealed class AwsProvider(
 
     private async Task TerminateAsync(MachineInstance instance, CancellationToken cancellationToken)
     {
-        await cloud.TerminateAsync(instance, cancellationToken);
+        await Steps.CloudAsync("aws delete", $"{NameOf(instance)} {instance.Id}", () => cloud.TerminateAsync(instance, cancellationToken));
         logger.LogInformation(
             "Terminated {Instance} ({InstanceId}) for machine {Machine}: {Type} in {Region}.", NameOf(instance), instance.Id, instance.Machine, instance.Type, instance.Region);
     }
