@@ -107,3 +107,6 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0093](0093-protocol-1-14-adds-steps-sent-by-each-attempt-without-holding-its-work.md) | Protocol `1.14` adds steps, sent by each attempt's own sender without holding its work | Accepted | #87 |
 | [0094](0094-a-launcher-returns-what-it-read-when-it-runs-out-of-time-and-aws-keeps-the-end.md) | A launcher returns what it read when it runs out of time, and `aws` keeps the end of its output | Accepted | #87 |
 | [0095](0095-a-steps-output-is-redacted-of-the-attempts-secrets-and-address-passwords-then-cut.md) | A step's output is redacted of its attempt's secrets and of passwords in addresses, then cut | Accepted | #87 |
+| [0096](0096-a-machines-logs-are-read-through-an-optional-imachinelogs-outside-its-lock.md) | A machine's logs are read through an optional `IMachineLogs`, outside its lock and on a channel of their own | Accepted | #88 |
+| [0097](0097-launcher-contract-2-7-adds-logs-read-only-and-beside-another-target.md) | Launcher contract `2.7` adds `logs`, read-only, which may run beside another target | Accepted | #88 |
+| [0098](0098-protocol-1-15-asks-for-logs-by-an-event-a-take-and-an-answer.md) | Protocol `1.15` asks for logs by an event, a take and an answer, outside work | Accepted | #88 |
