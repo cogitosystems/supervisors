@@ -103,3 +103,7 @@ Every material choice made in [refinement](../methodology/Refinement.md) is reco
 | [0089](0089-a-harnesss-machine-records-its-bootstrap-and-gcp-runs-it-as-the-startup-script.md) | A harness's machine records its own bootstrap, and `gcp` runs it as the startup script | Accepted | #80 |
 | [0090](0090-a-supervisor-reports-its-deployment-setting-whole.md) | A supervisor reports its `Deployment` setting whole, and its deployment sets it | Accepted | #79 |
 | [0091](0091-only-this-repository-gathers-inputs.md) | Only this repository's build gathers inputs, so a fork may version its own variants apart | Accepted | #82 |
+| [0092](0092-a-step-is-recorded-into-its-attempts-ambient-scope.md) | A step is recorded into its attempt's ambient scope, at the callers of the seams | Accepted | #87 |
+| [0093](0093-protocol-1-14-adds-steps-sent-by-each-attempt-without-holding-its-work.md) | Protocol `1.14` adds steps, sent by each attempt's own sender without holding its work | Accepted | #87 |
+| [0094](0094-a-launcher-returns-what-it-read-when-it-runs-out-of-time-and-aws-keeps-the-end.md) | A launcher returns what it read when it runs out of time, and `aws` keeps the end of its output | Accepted | #87 |
+| [0095](0095-a-steps-output-is-redacted-of-the-attempts-secrets-and-address-passwords-then-cut.md) | A step's output is redacted of its attempt's secrets and of passwords in addresses, then cut | Accepted | #87 |
