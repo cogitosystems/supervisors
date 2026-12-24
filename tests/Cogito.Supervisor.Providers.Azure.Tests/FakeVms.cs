@@ -66,6 +66,9 @@ internal sealed class FakeVms
     // When set, status answers this on a VM from its second run there on, for a harness.
     public RunResult? StatusAgain { get; set; }
 
+    // What logs --latest reads (launcher contract 2.8).
+    public const string LatestLogs = """{"entries":[{"time":"2026-12-23T14:02:11Z","level":"error","log":"gateway","text":"The store didn't open.","cut":false}],"missing":[]}""";
+
     public GatewayStatus Gateway(string vm, string harness) => this.Gateways.GetValueOrDefault((vm, harness)) ?? GatewayStatus.Nothing;
 
     public RunResult Run(RunCall run)
@@ -106,6 +109,12 @@ internal sealed class FakeVms
         lock (this.Targets)
         {
             this.Targets.Add((run.Name, harness, arguments[0]));
+        }
+
+        // logs is read-only, and runs beside a target held (launcher contract 2.8)
+        if (arguments[0] == "logs")
+        {
+            return new RunResult(0, $"Reading.\n{MachineLogsLine.Encode(LatestLogs)}", false);
         }
 
         if (this.Holding is { } holding)

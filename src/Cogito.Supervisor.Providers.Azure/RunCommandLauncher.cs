@@ -9,7 +9,8 @@ namespace Cogito.Supervisor.Providers.Azure;
 // one, in the protected parameter SETUP_INPUT, piped to its standard input. The run command is deleted after each call
 // (IAzureCloud.RunAsync), so no protected parameter outlives its run. Each call is logged at Debug, with its target and
 // exit code and never its input.
-internal sealed partial class RunCommandLauncher(IAzureCloud cloud, string vm, ILogger logger) : ILauncher
+// runCommand: the run command it runs on, cogito-setup for work and cogito-logs for a read of logs (feature 0088, ADR-0096).
+internal sealed partial class RunCommandLauncher(IAzureCloud cloud, string vm, ILogger logger, string runCommand = ArmAzureCloud.RunCommandName) : ILauncher
 {
     public const string ArgumentsParameter = "SETUP_ARGS";
 
@@ -40,6 +41,7 @@ internal sealed partial class RunCommandLauncher(IAzureCloud cloud, string vm, I
         var watch = Stopwatch.StartNew();
         var result = await cloud.RunAsync(
             vm,
+            runCommand,
             Script,
             new Dictionary<string, string> { [ArgumentsParameter] = string.Join(' ', arguments) },
             standardInput is null ? new Dictionary<string, string>() : new Dictionary<string, string> { [InputParameter] = standardInput },

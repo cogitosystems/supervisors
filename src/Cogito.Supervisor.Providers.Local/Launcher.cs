@@ -47,6 +47,12 @@ public sealed class Launcher(IProcesses processes, string workingDirectory, ILog
 
         logger.LogInformation(
             "The launcher's {Target} for harness {Harness} exited with code {ExitCode} after {Duration} ms.", target, harness, result.ExitCode, watch.ElapsedMilliseconds);
+        if (target == "logs")
+        {
+            // its entries may hold traces of conversations: never logged, not even encoded (feature 0088)
+            return result;
+        }
+
         foreach (var line in result.Lines)
         {
             logger.LogDebug("{Target} {Harness}: {Line}", target, harness, line);

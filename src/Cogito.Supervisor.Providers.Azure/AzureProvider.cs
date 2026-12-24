@@ -24,7 +24,7 @@ internal sealed class AzureProvider(
     AzureSizes sizes,
     IHarnessKeys keys,
     ILogger<AzureProvider> logger,
-    TimeProvider? time = null) : IHarnessProvider, IMachineProvider
+    TimeProvider? time = null) : IHarnessProvider, IMachineProvider, IMachineLogs
 {
     public const string MachineTag = "cogito-machine";
 
@@ -40,6 +40,10 @@ internal sealed class AzureProvider(
 
     // R7: how long the bootstrap is waited for.
     public static readonly TimeSpan BootstrapTimeout = TimeSpan.FromMinutes(15);
+
+    // What logs --latest is given (feature 0088, ADR-0097): Run Command keeps the last 4 KB of each stream, less room for
+    // the line's newline and the lines before it.
+    public const int MaxLogBytes = 4_000;
 
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
@@ -120,6 +124,46 @@ internal sealed class AzureProvider(
 
             return await this.Actions(vm).MachineStatusAsync(cancellationToken);
         }, cancellationToken);
+    }
+
+    // Feature 0088 R5, ADR-0096: the machine's latest logs, or a harness's on it, through Run Command on cogito-logs, never
+    // under the machine's lock nor on cogito-setup, so that it answers beside work still running and never ends it. A VM
+    // not there, not running or whose agent isn't ready is unreachable, with nothing run; one tagged for another machine
+    // is failed.
+    public async Task<MachineLogs> LatestAsync(Machine machine, string? harness, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        MachineVm? vm;
+        try
+        {
+            vm = await this.FindAsync(machine.Id, cancellationToken);
+        }
+        catch (WorkFailedException failed)
+        {
+            return MachineLogs.Failed(failed.Message);
+        }
+
+        if (vm is null)
+        {
+            return MachineLogs.Unreachable($"There is no server for machine {machine.Id} in {options.ResourceGroup}.");
+        }
+
+        if (vm.Power is not VmPower.Running)
+        {
+            return MachineLogs.Unreachable($"{vm.Name} is {vm.Power.ToString().ToLowerInvariant()}: it can't be read until it runs.");
+        }
+
+        if (!await cloud.AgentReadyAsync(vm.Name, cancellationToken))
+        {
+            return MachineLogs.Unreachable($"{vm.Name}'s VM agent isn't ready: nothing can be run on it.");
+        }
+
+        var actions = new SetupActions(
+            new RunCommandLauncher(cloud, vm.Name, logger, ArmAzureCloud.LogsRunCommandName),
+            new VmBundles(new AzureScripts(cloud, vm.Name), RidOf(vm.Architecture), logger),
+            logger,
+            sudoRefused: $"There is no launcher on {vm.Name} ({SetupActions.LauncherPath}): its bootstrap didn't place it.");
+        return await actions.LatestLogsAsync(harness, MaxLogBytes, cancellationToken);
     }
 
     // R6, ADR-0077: provision. A VM there and tagged as the machine's is started if it must be, its agent and bootstrap
@@ -491,7 +535,7 @@ internal sealed class AzureProvider(
         await work.ReportAsync(MachinePhases.Provisioning, ready, cancellationToken);
 
         var waited = Steps.Now;
-        var bootstrap = await cloud.RunAsync(vm.Name, MachineBootstrap.ReadyScript, new Dictionary<string, string>(), new Dictionary<string, string>(), BootstrapTimeout, cancellationToken);
+        var bootstrap = await cloud.RunAsync(vm.Name, ArmAzureCloud.RunCommandName, MachineBootstrap.ReadyScript, new Dictionary<string, string>(), new Dictionary<string, string>(), BootstrapTimeout, cancellationToken);
         Steps.ScriptRan("azure bootstrap wait", null, waited, bootstrap.ExitCode, bootstrap.Output, bootstrap.TimedOut, bootstrap.Cut);
         if (bootstrap.TimedOut)
         {
@@ -547,7 +591,7 @@ internal sealed class AzureProvider(
         try
         {
             var read = await cloud.RunAsync(
-                vm.Name, MachineBootstrap.LogScript, new Dictionary<string, string>(), new Dictionary<string, string>(), SetupActions.ReadTimeout, cancellationToken);
+                vm.Name, ArmAzureCloud.RunCommandName, MachineBootstrap.LogScript, new Dictionary<string, string>(), new Dictionary<string, string>(), SetupActions.ReadTimeout, cancellationToken);
             Steps.ScriptRan("azure bootstrap log", null, started, read.ExitCode, read.Output, read.TimedOut, read.Cut);
             log = read.TimedOut ? string.Empty : read.Output;
         }

@@ -34,6 +34,7 @@ public sealed partial class StandInPlatform
 
     private readonly ConcurrentDictionary<string, StandInAssignment> assignments = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, StandInMachineWork> machineWork = new(StringComparer.Ordinal);
+    private readonly ConcurrentQueue<JsonObject> logsAsks = new();
     private int epochs;
 
     private Answer? EnrolmentRefusal { get; set; }
@@ -95,6 +96,26 @@ public sealed partial class StandInPlatform
         return work;
     }
 
+    // Asks its supervisor for its machine's logs, or a harness's on it, and says logs on its stream (logs.md, protocol 1.15);
+    // the ask's id.
+    public string AskForLogs(string? harness = null)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        this.logsAsks.Enqueue(new JsonObject
+        {
+            ["id"] = id,
+            ["scope"] = harness is null ? "machine" : "harness",
+            ["harness"] = harness,
+            ["machine"] = Machine,
+        });
+        this.Supervisor.Raise(EventNames.Logs);
+        return id;
+    }
+
+    // The supervisor's answers to asks for logs, in the order they came.
+    public IReadOnlyList<JsonElement> LogsAnswers() =>
+        [.. this.received.Where(seen => seen.Route == "logs" && seen.Body is not null).Select(seen => seen.Body!.Value)];
+
     /// <summary>The supervisor's reports on its machine work, in order.</summary>
     public IReadOnlyList<JsonElement> MachineWorkReports() =>
         [.. this.received.Where(seen => seen.Route == "machines/work/report" && seen.Body is not null).Select(seen => seen.Body!.Value)];
@@ -127,8 +148,24 @@ public sealed partial class StandInPlatform
                 : this.Verified(node, route, Purposes.Steps, request, body)
                     ?? this.Checked(node, route, "step", body)
                     ?? new Answer(HttpStatusCode.NoContent),
+            "logs/take" => this.Verified(node, route, Purposes.LogsTake, request, body) ?? this.TakeLogs(),
+            "logs" => this.Verified(node, route, Purposes.Logs, request, body)
+                ?? this.Checked(node, route, "logs-answer", body)
+                ?? new Answer(HttpStatusCode.NoContent),
             _ => new Answer(HttpStatusCode.NotFound),
         };
+
+    // each ask is given once (logs.md)
+    private Answer TakeLogs()
+    {
+        var asks = new JsonArray();
+        while (this.logsAsks.TryDequeue(out var ask))
+        {
+            asks.Add(ask);
+        }
+
+        return new Answer(HttpStatusCode.OK, Own("logs-asks", new JsonObject { ["asks"] = asks }));
+    }
 
     private Answer Work()
     {

@@ -27,7 +27,7 @@ public sealed class LocalProvider(
     Func<string>? location = null,
     string? data = null,
     Func<string?>? bootId = null,
-    TimeProvider? time = null) : IHarnessProvider, IMachineProvider
+    TimeProvider? time = null) : IHarnessProvider, IMachineProvider, IMachineLogs
 {
     public const string Name = "local";
 
@@ -42,6 +42,10 @@ public sealed class LocalProvider(
 
     /// <summary>The file in its data folder that remembers the reboot it ran: the work's epoch, and the boot it ran in.</summary>
     public const string RebootFile = "machine-reboot";
+
+    // What logs --latest is given (feature 0088, ADR-0097): the launcher's output is read whole through its pipe, so what
+    // the protocol's answer carries, less room for the lines before the last.
+    public const int MaxLogBytes = 23_000;
 
     /// <summary>
     /// How long after <c>machine-reboot</c> the machine is taken to be going down, and isn't read: the platform fails a
@@ -123,6 +127,25 @@ public sealed class LocalProvider(
         {
             this.acting.Release();
         }
+    }
+
+    // Its one machine's latest logs, or a harness's on it (feature 0088 R5, ADR-0096): Setup's logs through its launcher,
+    // never under the semaphore every action holds, so that a read is answered while an install is stuck. A machine at
+    // another location isn't this one; a machine going down for its reboot can't be read.
+    public async Task<MachineLogs> LatestAsync(Machine machine, string? harness, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        if (machine.Location != this.Location)
+        {
+            return MachineLogs.Failed($"Machine {machine.Id} is held at the location {machine.Location}, and this machine is at {this.Location}: it isn't this one.");
+        }
+
+        if (this.rebooted is { } since && this.time.GetUtcNow() - since < GoingDown)
+        {
+            return MachineLogs.Unreachable("The machine is rebooting.");
+        }
+
+        return await this.actions.LatestLogsAsync(harness, MaxLogBytes, cancellationToken);
     }
 
     /// <summary><c>maintain</c> (ADR-0044): Setup's <c>machine-configure</c> on its one machine, under the semaphore every action holds.</summary>

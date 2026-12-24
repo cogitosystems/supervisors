@@ -27,7 +27,7 @@ internal sealed class AwsProvider(
     AwsImages images,
     SecretsManagerHarnessKeys keys,
     ILogger logger,
-    TimeProvider? time = null) : IHarnessProvider, IMachineProvider
+    TimeProvider? time = null) : IHarnessProvider, IMachineProvider, IMachineLogs
 {
     public const string GroupTag = "cogito-group";
 
@@ -46,6 +46,10 @@ internal sealed class AwsProvider(
 
     // R9: how long the bootstrap is waited for.
     public static readonly TimeSpan BootstrapTimeout = TimeSpan.FromMinutes(15);
+
+    // What logs --latest is given (feature 0088, ADR-0097): the command keeps the last 24,000 bytes of its output
+    // (ADR-0094), less room for the line's newline and the lines before it.
+    public const int MaxLogBytes = 23_000;
 
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
@@ -130,6 +134,40 @@ internal sealed class AwsProvider(
 
             return await this.Actions(instance).MachineStatusAsync(cancellationToken);
         }, cancellationToken);
+    }
+
+    // Feature 0088 R5, ADR-0096: the machine's latest logs, or a harness's on it, by an SSM command of their own, which runs
+    // beside any other, never under the machine's lock. An instance not there, not running or whose agent isn't online is
+    // unreachable, with nothing run; one that can't be found for another reason is failed.
+    public async Task<MachineLogs> LatestAsync(Machine machine, string? harness, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        MachineInstance? instance;
+        try
+        {
+            instance = await this.LocateAsync(machine.Id, await this.RegionOfAsync(machine, cancellationToken), cancellationToken);
+        }
+        catch (WorkFailedException failed)
+        {
+            return MachineLogs.Failed(failed.Message);
+        }
+
+        if (instance is null)
+        {
+            return MachineLogs.Unreachable($"There is no server for machine {machine.Id}.");
+        }
+
+        if (instance.State != InstanceState.Running)
+        {
+            return MachineLogs.Unreachable($"{NameOf(instance)} is {instance.State.ToString().ToLowerInvariant()}: it can't be read until it runs.");
+        }
+
+        if (!await cloud.AgentOnlineAsync(instance, null, cancellationToken))
+        {
+            return MachineLogs.Unreachable($"{NameOf(instance)}'s SSM Agent isn't online: nothing can be run on it.");
+        }
+
+        return await this.Actions(instance).LatestLogsAsync(harness, MaxLogBytes, cancellationToken);
     }
 
     // R11, ADR-0077: provision. An instance there and tagged as the machine's is started if it must be, its agent and

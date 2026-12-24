@@ -1,5 +1,6 @@
 using System.Globalization;
 using Cogito.Supervisor.Host.Catalogue;
+using Cogito.Supervisor.Host.Logs;
 using Cogito.Supervisor.Host.Machines;
 using Cogito.Supervisor.Host.Preflight;
 using Cogito.Supervisor.Host.Work;
@@ -331,11 +332,13 @@ public static class SupervisorProgram
         // after any harness action on it, which the work loop asks for.
         builder.Services.AddSingleton<MachineReadSignal>();
         builder.Services.AddSingleton<HeldMachines>();
+        builder.Services.AddSingleton<LogSignal>();
 
         builder.Services.AddHostedService<WorkService>();
         builder.Services.AddHostedService<PreflightService>();
         builder.Services.AddHostedService<CatalogueService>();
         builder.Services.AddHostedService<MachineReportService>();
+        builder.Services.AddHostedService<LogService>();
 
         // The connection is settled once the store is open, below, and before anything reads the options.
         ConnectionKey? connection = null;

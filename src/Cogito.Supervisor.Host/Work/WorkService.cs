@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Cogito.Supervisor.Host.Catalogue;
+using Cogito.Supervisor.Host.Logs;
 using Cogito.Supervisor.Host.Machines;
 using Cogito.Supervisor.Host.Preflight;
 using Cogito.Supervisor.Connection;
@@ -41,7 +42,8 @@ public sealed class WorkService(
     MachineReadSignal? machines = null,
     CatalogueSource? catalogue = null,
     HeldMachines? held = null,
-    StepSecrets? secrets = null) : BackgroundService
+    StepSecrets? secrets = null,
+    LogSignal? logs = null) : BackgroundService
 {
     // the machines the platform has the supervisor hold, from its latest read of its work (feature 0061 R3, ADR-0076)
     private readonly HeldMachines held = held ?? new HeldMachines();
@@ -164,7 +166,18 @@ public sealed class WorkService(
 
             if (name is EventStream.Ready or EventStream.Work)
             {
+                if (name == EventStream.Ready)
+                {
+                    // asks for logs made while it held no stream are taken too (feature 0088 R3)
+                    logs?.Request();
+                }
+
                 await this.TakeAsync(nodeId, cancellationToken);
+            }
+            else if (name == EventStream.Logs)
+            {
+                // logs were asked of it: taken and answered outside work (feature 0088, ADR-0098)
+                logs?.Request();
             }
             else if (name == EventStream.Preflight)
             {

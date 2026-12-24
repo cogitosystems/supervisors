@@ -25,6 +25,9 @@ public static class EventStream
     /// <summary>An owner asked this supervisor to check itself: run its preflight and report it (ADR-0329).</summary>
     public const string Preflight = "preflight";
 
+    // Logs were asked of this supervisor: take them, read and answer each (protocol 1.15, ADR-0098).
+    public const string Logs = "logs";
+
     public static async IAsyncEnumerable<string> ReadAsync(Stream stream, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);

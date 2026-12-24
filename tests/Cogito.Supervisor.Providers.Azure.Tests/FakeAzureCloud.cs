@@ -4,7 +4,8 @@ namespace Cogito.Supervisor.Providers.Azure.Tests;
 
 // A run command as the fake recorded it: the VM, the script, its parameters and protected parameters, and its timeout.
 internal sealed record RunCall(
-    string Name, string Script, IReadOnlyDictionary<string, string> Parameters, IReadOnlyDictionary<string, string> ProtectedParameters, TimeSpan Timeout);
+    string Name, string Script, IReadOnlyDictionary<string, string> Parameters, IReadOnlyDictionary<string, string> ProtectedParameters, TimeSpan Timeout,
+    string RunCommand = ArmAzureCloud.RunCommandName);
 
 // Azure, as the provider sees it through IAzureCloud: a resource group's VMs, one per machine (feature 0061), and its
 // networks, their power, the run commands run on them (recorded with their parameters, answered by Runner), the sizes of
@@ -163,6 +164,7 @@ internal sealed class FakeAzureCloud : IAzureCloud
 
     public Task<RunResult> RunAsync(
         string name,
+        string runCommand,
         string script,
         IReadOnlyDictionary<string, string> parameters,
         IReadOnlyDictionary<string, string> protectedParameters,
@@ -170,7 +172,7 @@ internal sealed class FakeAzureCloud : IAzureCloud
         CancellationToken ct) =>
         this.Call(nameof(this.RunAsync), ct, () =>
         {
-            var run = new RunCall(name, script, new Dictionary<string, string>(parameters), new Dictionary<string, string>(protectedParameters), timeout);
+            var run = new RunCall(name, script, new Dictionary<string, string>(parameters), new Dictionary<string, string>(protectedParameters), timeout, runCommand);
             lock (this.Runs)
             {
                 this.Runs.Add(run);

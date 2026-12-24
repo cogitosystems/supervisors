@@ -109,6 +109,12 @@ public static class Purposes
 
     // Sending a step of an attempt: POST /supervisors/{id}/steps (protocol 1.14, feature 0087, ADR-0093).
     public const string Steps = "cogito2-steps";
+
+    // Taking the logs asked of a supervisor: POST /supervisors/{id}/logs/take (protocol 1.15, feature 0088, ADR-0098).
+    public const string LogsTake = "cogito2-logs-take";
+
+    // Answering an ask for logs: POST /supervisors/{id}/logs (protocol 1.15, feature 0088, ADR-0098).
+    public const string Logs = "cogito2-logs";
 }
 
 /// <summary>What a sealed value is bound to, its HPKE <c>info</c>, so that it opens for nothing else (ADR-0270, ADR-0273).</summary>

@@ -423,6 +423,46 @@ public sealed partial class LocalProviderTests : IDisposable
         await Assert.That(work.Reports.Single().Message).Contains($"Nothing of harness {Harness}");
     }
 
+    // Feature 0088 R5: a harness's logs are read through the launcher with its id and local's size
+    [Test]
+    public async Task AHarnesssLogsAreReadThroughTheLauncher()
+    {
+        var logs = await this.Provider().LatestAsync(new Machine(FakeReporter.MachineId, FakeReporter.Location), Harness, CancellationToken.None);
+
+        await Assert.That(this.launcher.Runs.Single().Arguments).IsEquivalentTo(
+            ["logs", "--harness", Harness, "--latest", "--max-bytes", "23000"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(logs.Outcome).IsEqualTo(LogsOutcomes.Done);
+        await Assert.That(logs.Entries.Single().Text).IsEqualTo("The store didn't open.");
+        await Assert.That(logs.Missing).IsEquivalentTo(["sandbox"]);
+    }
+
+    // Feature 0088 R4, R9: a read runs beside a stuck install, which neither waits for it nor is ended by it
+    [Test]
+    public async Task AReadRunsBesideAStuckInstall()
+    {
+        var provider = this.Provider();
+        this.launcher.Holding = new TaskCompletionSource();
+        var deploy = provider.DeployAsync(new FakeReporter(Assignment(WorkAssignment.Deploy, version: "1.2.0")), CancellationToken.None);
+        await this.launcher.Entered.Task;
+
+        var logs = await provider.LatestAsync(new Machine(FakeReporter.MachineId, FakeReporter.Location), null, CancellationToken.None);
+
+        await Assert.That(logs.Outcome).IsEqualTo(LogsOutcomes.Done);
+        await Assert.That(deploy.IsCompleted).IsFalse();
+        this.launcher.Holding.SetResult();
+        await deploy;
+        await Assert.That(this.launcher.Targets).IsEquivalentTo(["status", "install", "logs", "status"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+    }
+
+    [Test]
+    public async Task AMachineAtAnotherLocationIsNotRead()
+    {
+        var logs = await this.Provider().LatestAsync(new Machine(FakeReporter.MachineId, "0f0f0f0f0f0f4f0f8f0f0f0f0f0f0f0f"), null, CancellationToken.None);
+
+        await Assert.That(logs.Outcome).IsEqualTo(LogsOutcomes.Failed);
+        await Assert.That(this.launcher.Runs).IsEmpty();
+    }
+
     // #20, R6: one action on the machine at a time, whichever harness it is for.
     [Test]
     public async Task OneActionRunsAtATimeAcrossHarnesses()
@@ -958,6 +998,9 @@ public sealed partial class LocalProviderTests : IDisposable
 
         public string Path { get; }
 
+        // what logs --latest reads
+        public const string LatestLogs = """{"entries":[{"time":"2026-12-23T14:02:11Z","level":"error","log":"gateway","text":"The store didn't open.","cut":false}],"missing":["sandbox"]}""";
+
         /// <summary>What <c>machine-status</c> says of the machine (launcher contract <c>2.2</c>).</summary>
         public static MachineStatus Ubuntu { get; } = new(
             "ubuntu 24.04",
@@ -1012,7 +1055,7 @@ public sealed partial class LocalProviderTests : IDisposable
             }
 
             var target = arguments[0];
-            if (target != "status" && this.Holding is { } holding)
+            if (target is not ("status" or "logs") && this.Holding is { } holding)
             {
                 this.Entered.TrySetResult();
                 await holding.Task;
@@ -1026,6 +1069,12 @@ public sealed partial class LocalProviderTests : IDisposable
             if (this.FailingAgain.TryGetValue(target, out var again) && this.Targets.Count(run => run == target) > 1)
             {
                 return again;
+            }
+
+            // logs --latest (launcher contract 2.8): the harness's or the machine's latest entries
+            if (target == "logs")
+            {
+                return new LauncherResult(0, $"Reading.\n{MachineLogsLine.Encode(LatestLogs)}");
             }
 
             if (target == "check")

@@ -496,5 +496,7 @@ public sealed partial class StandInPlatform : IAsyncDisposable
         public const string Ready = "ready";
 
         public const string Work = "work";
+
+        public const string Logs = "logs";
     }
 }

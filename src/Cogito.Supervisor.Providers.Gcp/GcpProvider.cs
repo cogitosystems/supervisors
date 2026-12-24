@@ -29,7 +29,7 @@ internal sealed class GcpProvider(
     GcpSsh ssh,
     SecretManagerHarnessKeys keys,
     ILogger logger,
-    TimeProvider? time = null) : IHarnessProvider, IMachineProvider
+    TimeProvider? time = null) : IHarnessProvider, IMachineProvider, IMachineLogs
 {
     // Feature 0061 R12: a machine's VM's label and network tag.
     public const string MachineLabel = "cogito-machine";
@@ -54,6 +54,10 @@ internal sealed class GcpProvider(
     // R16: the reboot, as Setup's machine-reboot isn't used: a command cut off by its own reboot couldn't be told from one
     // that failed.
     public const string RebootScript = "sudo -n systemctl reboot";
+
+    // What logs --latest is given (feature 0088, ADR-0097): an SSH session carries the whole output, so what the protocol's
+    // answer carries, less room for the lines before the last.
+    public const int MaxLogBytes = 23_000;
 
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
@@ -107,6 +111,45 @@ internal sealed class GcpProvider(
     public Task StopAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ServiceAsync(work, "stop", cancellationToken);
 
     public Task RemoveAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, this.RemoveOnVmAsync, cancellationToken);
+
+    // Feature 0088 R5, ADR-0096: the machine's latest logs, or a harness's on it, over an SSH session of their own, which
+    // runs beside any other, never under the machine's lock. A VM not there, not running or publishing no host key yet is
+    // unreachable, with nothing run; one held at a location no environment is, or that can't be found, is failed.
+    public async Task<MachineLogs> LatestAsync(Machine machine, string? harness, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        if (await this.RegionOfAsync(machine, cancellationToken) is not { } region)
+        {
+            return MachineLogs.Failed($"Machine {machine.Id} is held at the location {machine.Location}, which is none of this supervisor's environments.");
+        }
+
+        MachineVm? vm;
+        try
+        {
+            vm = await this.FindAsync(region, machine.Id, cancellationToken);
+        }
+        catch (WorkFailedException failed)
+        {
+            return MachineLogs.Failed(failed.Message);
+        }
+
+        if (vm is null)
+        {
+            return MachineLogs.Unreachable($"There is no server for machine {machine.Id} in {region}.");
+        }
+
+        if (vm.State != VmState.Running)
+        {
+            return MachineLogs.Unreachable($"{vm.Name} is {vm.State.ToString().ToLowerInvariant()}: it can't be read until it runs.");
+        }
+
+        if (await cloud.HostKeyAsync(vm, cancellationToken) is null)
+        {
+            return MachineLogs.Unreachable($"{vm.Name} publishes no host key yet: nothing can be run on it.");
+        }
+
+        return await this.Actions(vm).LatestLogsAsync(harness, MaxLogBytes, cancellationToken);
+    }
 
     // R16: what Setup's machine-status says the machine's VM is, under the machine's lock; none for a VM that isn't there
     // or isn't running, or that publishes no host key yet, which can't be reached. Its region is the one whose location
