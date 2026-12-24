@@ -31,6 +31,11 @@ and runs its `supervisor.sh install`, with `--data` (by default `/var/lib/cogito
 gave it, such as `--name`. It needs `curl`, `tar`, `openssl` and `sha256sum`, and refuses, having changed nothing, if a
 check fails or anything it needs is missing. Installing a newer version is an upgrade.
 
+A machine whose kernel doesn't give a harness's sandbox the cgroup controllers it needs is refused, with why and the
+fix. On a Raspberry Pi, whose firmware disables the memory controller, the installer offers at the terminal to make
+the fix in `/boot/firmware/cmdline.txt`, then to reboot
+([Installing on Linux](src/Cogito.Supervisor.Local/README.md#installing-on-linux)).
+
 ### Checking an archive by hand
 
 An official archive is signed as a harness bundle is (ADR-0015), and checked with the same `openssl` steps. Take the

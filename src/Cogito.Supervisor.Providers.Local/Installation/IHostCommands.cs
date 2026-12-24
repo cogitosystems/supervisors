@@ -34,6 +34,9 @@ internal interface IHostCommands
     /// <summary>A line from standard input, or <see langword="null"/> at its end.</summary>
     string? ReadLine();
 
+    // the controlling terminal, /dev/tty, whatever standard input is (ADR-0102); null when there is none
+    ITerminal? OpenTerminal();
+
     bool FileExists(string path);
 
     string ReadFile(string path);
@@ -56,4 +59,13 @@ internal interface IHostCommands
     void CreateDirectory(string path, UnixFileMode mode);
 
     void DeleteDirectory(string path);
+}
+
+// a question asked and answered at the person's terminal
+internal interface ITerminal : IDisposable
+{
+    void Write(string text);
+
+    // a line answered, or null at its end
+    string? ReadLine();
 }

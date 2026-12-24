@@ -54,6 +54,19 @@ internal sealed class HostCommands : IHostCommands
 
     public string? ReadLine() => Console.ReadLine();
 
+    // ENXIO, an IOException, when the process has no controlling terminal
+    public ITerminal? OpenTerminal()
+    {
+        try
+        {
+            return new Terminal(new FileStream("/dev/tty", FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, bufferSize: 0));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     public bool FileExists(string path) => File.Exists(path);
 
     public string ReadFile(string path) => File.ReadAllText(path);
@@ -66,8 +79,14 @@ internal sealed class HostCommands : IHostCommands
             options.UnixCreateMode = mode;
         }
 
-        using var writer = new StreamWriter(path, options);
-        writer.Write(contents);
+        using var stream = new FileStream(path, options);
+        using (var writer = new StreamWriter(stream, leaveOpen: true))
+        {
+            writer.Write(contents);
+        }
+
+        // on the disk before it is renamed over another (ADR-0102)
+        stream.Flush(flushToDisk: true);
     }
 
     public void DeleteFile(string path) => File.Delete(path);
@@ -100,4 +119,22 @@ internal sealed class HostCommands : IHostCommands
     }
 
     public void DeleteDirectory(string path) => Directory.Delete(path, recursive: true);
+
+    private sealed class Terminal(FileStream stream) : ITerminal
+    {
+        private readonly StreamReader reader = new(stream, leaveOpen: true);
+
+        private readonly StreamWriter writer = new(stream, leaveOpen: true) { AutoFlush = true };
+
+        public void Write(string text) => this.writer.Write(text);
+
+        public string? ReadLine() => this.reader.ReadLine();
+
+        public void Dispose()
+        {
+            this.reader.Dispose();
+            this.writer.Dispose();
+            stream.Dispose();
+        }
+    }
 }

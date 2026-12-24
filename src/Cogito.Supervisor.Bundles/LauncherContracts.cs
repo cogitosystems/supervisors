@@ -14,7 +14,7 @@ public static partial class LauncherContracts
     /// The launcher contract this supervisor and its launcher speak: <c>protocol/versions.json</c>'s <c>launcher</c>
     /// (ADR-0042), which a test holds them to.
     /// </summary>
-    public const string Current = "2.6";
+    public const string Current = "2.7";
 
     /// <summary>
     /// What <c>local</c>'s launcher says, refusing every target but <c>status</c>, on a machine where no bundle has been

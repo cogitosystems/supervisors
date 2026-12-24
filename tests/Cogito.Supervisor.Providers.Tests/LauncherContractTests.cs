@@ -16,7 +16,7 @@ public sealed class LauncherContractTests
     [Test]
     public async Task TheSupervisorSpeaksTheContractVersionsJsonNames()
     {
-        await Assert.That(SetupActions.LauncherContract).IsEqualTo("2.6");
+        await Assert.That(SetupActions.LauncherContract).IsEqualTo("2.7");
     }
 
     // Scenario: a Setup of another major
@@ -29,7 +29,7 @@ public sealed class LauncherContractTests
         var failure = await Assert.ThrowsAsync<WorkFailedException>(() => this.Actions().DeployAsync(work, GatewayStatus.Nothing, CancellationToken.None));
 
         await Assert.That(failure!.Message).IsEqualTo(
-            "Harness release echo 1.4.0's Setup speaks launcher contract 3.0, and this supervisor speaks 2.6: a supervisor release that speaks 3 installs it.");
+            "Harness release echo 1.4.0's Setup speaks launcher contract 3.0, and this supervisor speaks 2.7: a supervisor release that speaks 3 installs it.");
         await Assert.That(this.launcher.Runs).IsEmpty();
         await Assert.That(work.KeysAsked).IsEqualTo(0);
         await Assert.That(this.bundles.Deleted).IsEquivalentTo(["/bundles/1.4.0.tar.gz"]);

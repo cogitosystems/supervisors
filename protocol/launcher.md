@@ -5,7 +5,7 @@ gateway itself: it runs **Setup**, the program released with every harness versi
 (cogito2 ADR-0277), through the one path a sudoers rule lets it run as root (cogito2 ADR-0278). This page is what a
 supervisor expects of Setup. It is owned here, on the same terms as the platform protocol
 ([ADR-0010](../docs/architecture/0010-the-protocol-is-written-down-here.md)): Setup, which is cogito2's, checks itself
-against a copy. It is version `2.6`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
+against a copy. It is version `2.7`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
 and no target or option is removed or changes meaning within a major version. Its version, and the supervisor
 protocol's, are also in [`versions.json`](versions.json)
 ([ADR-0042](../docs/architecture/0042-the-contracts-versions-are-in-protocol-versions-json.md)).
@@ -53,6 +53,12 @@ work (protocol `1.12`, [ADR-0075](../docs/architecture/0075-the-platform-runs-ea
 which then brings back only the gateways meant to run. It is additive: `status`'s `active` is unchanged, and a Setup
 before `2.6` stops as before, its stopped gateways starting again at the next boot until a newer version is installed
 on the machine.
+
+`2.7` (cogito2 ADR-0698, [ADR-0101](../docs/architecture/0101-the-local-installer-refuses-a-machine-without-the-sandboxs-controllers.md))
+adds `"unsupported"` to `status`'s `sandbox`: the version installed has a sandbox, and the machine lacks a cgroup
+controller it needs to limit each agent. It also states that [machine requirement](#the-sandboxs-controllers), which
+Setup holds (cogito2 ADR-0695). It is additive: `sandbox` was never an enum, a supervisor shows a value it doesn't know
+as it is, and a Setup before `2.7` reads such a machine `ready` or `unavailable`.
 
 ## The launcher
 
@@ -126,6 +132,17 @@ version stays while any gateway runs it. While a gateway is installed, Setup's s
 `local`'s, what it keeps) while any such file exists.
 
 `<id>` is the harness's id as the platform gives it, 32 hexadecimal digits.
+
+### The sandbox's controllers
+
+Since `2.7`, a machine running a version with a sandbox has the cgroup v2 controllers `cpu`, `memory` and `pids`: in
+`/sys/fs/cgroup/cgroup.controllers`, and delegated to the manager of each harness's sandbox user, which Setup arranges
+(cogito2 ADR-0695, ADR-0697). There is no mode without them. Setup refuses such a version on a machine without them,
+saying what is missing and the fix; it never edits the machine's boot configuration or reboots it (cogito2 ADR-0696).
+`status` says a machine that has lost one since `unsupported`. `local`'s installer checks its own copy of the rule
+before it installs a supervisor, and offers a Raspberry Pi the fix
+([ADR-0101](../docs/architecture/0101-the-local-installer-refuses-a-machine-without-the-sandboxs-controllers.md),
+[ADR-0102](../docs/architecture/0102-on-a-raspberry-pi-the-installer-offers-to-enable-the-controller-and-then-to-reboot.md)).
 
 ## Targets
 
@@ -226,7 +243,7 @@ written, nulls too:
 | `connected` | Whether the harness's data folder holds a connection: an identity, and its data. True for a gateway uninstalled with its data kept. |
 | `active` | Whether the harness's gateway's service is active. |
 | `runtime` | The agent runtime of the version installed for the harness: `running` (its service is active), `waiting` (its path unit is active and its service not: the gateway hasn't written its configuration yet), `failed` (its service failed), `stopped` (neither is active), or `null` (the version has no runtime, or none is installed). Since `2.1`. |
-| `sandbox` | The sandbox engine of the version installed for the harness: `ready` (the harness's Podman socket answers and its image is there), `unavailable` (the version has a sandbox that isn't ready), or `null` (the version has none, or none is installed). Since `2.1`. |
+| `sandbox` | The sandbox engine of the version installed for the harness: `ready` (the harness's Podman socket answers and its image is there), `unavailable` (the version has a sandbox that isn't ready), `unsupported` (the version has a sandbox, and `cpu`, `memory` or `pids` is missing from the machine's controllers or from its sandbox user's manager's: [the sandbox's controllers](#the-sandboxs-controllers); decided before the engine is asked, with a line before the JSON saying what is missing and the fix; since `2.7`), or `null` (the version has none, or none is installed). Since `2.1`. |
 
 A harness Setup holds nothing of is
 `{"installed":null,"key_source":null,"connected":false,"active":false,"runtime":null,"sandbox":null}`. `1.0`'s

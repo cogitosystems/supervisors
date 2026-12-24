@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #86   |
 | ADRs   | ADR-0101, ADR-0102 |
 
@@ -408,6 +408,29 @@ without `-t`: refused with the recipe, `cmdline.txt` unchanged.
 ## Open Questions
 
 None.
+
+## Amendments at implementation (2026-12-24)
+
+Small choices the spec left open, decided in its spirit:
+
+- **Several controllers make one sentence per kind, as cogito2's implementation does.** R2's "the sentence for each" is
+  cogito2's `SandboxControllerDiagnosis` grouping: the disabled ones in one sentence (`This machine's memory and pids
+  controllers are disabled … (cgroup_disable=memory,pids). Add cgroup_enable=memory cgroup_enable=pids …`), the ones the
+  kernel doesn't offer in another, so that the two copies say the same words. R3's refusal and the questions follow
+  (`already enables the memory and pids controllers`).
+- **A line that already enables some missing controllers and not others** is offered only those it doesn't enable;
+  the refusal to reboot is for a line enabling all of them (R3).
+- **When `cmdline.txt.before-cogito` already exists**, the line said is *Added … (the copy made before,
+  cmdline.txt.before-cogito, is kept).*
+- **The refusal with no terminal** puts *Run the install at a terminal …* on the line after the diagnosis; the question
+  is written to the terminal after the diagnosis, and *Added …*, *Rebooting.* and the reboot line to the installer's
+  output.
+- **A refused reboot** prints *'systemctl reboot' failed with exit code N: …* before the reboot line.
+- **The installer's methods are synchronous** (`RequireSandboxControllers`, `OfferPiFix`): nothing they do awaits.
+- **`IHostCommands.WriteFile` flushes to disk** before it returns, for every file it writes, so that the edit renamed
+  over `cmdline.txt` is on the disk first (Reliability).
+- **The status sample stays `ready`**: the schema's description names `unsupported`, and a protocol test validates and
+  reads a `2.7` line saying it.
 
 ## Definition of Ready
 

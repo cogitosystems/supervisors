@@ -159,8 +159,10 @@ versioned by its rules, not on the wire.
 - Version 1 is today's routes, at today's paths: no prefix.
 
 The [launcher contract](launcher.md) is versioned by the same rules: `status` only ever gains fields, a target or option
-is never removed or changed in meaning within a major version. Its version is `2.6`, whose `stop` disables a gateway's units
-and whose `start` and `restart` enable them, so that a stopped gateway stays stopped when its machine starts or reboots
+is never removed or changed in meaning within a major version. Its version is `2.7`, whose `status` says a sandbox is
+`unsupported` on a machine without the cgroup controllers `cpu`, `memory` and `pids`, which it states as a machine
+requirement (cogito2 ADR-0698); `2.6`'s `stop` disables a gateway's units and its `start` and `restart` enable them, so
+that a stopped gateway stays stopped when its machine starts or reboots
 ([ADR-0078](../docs/architecture/0078-launcher-contract-2-6-a-stopped-gateway-stays-stopped-across-boots.md)); [launcher.md](launcher.md) says
 what each minor added. `2.3` added the targets `machine-configure`, `machine-update` and `machine-reboot`
 ([ADR-0044](../docs/architecture/0044-machine-work-is-carried-out-through-the-machine-provider.md)); `2.2` added the

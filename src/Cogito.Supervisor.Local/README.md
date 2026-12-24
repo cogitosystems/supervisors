@@ -51,7 +51,7 @@ released with every harness version (cogito2's `gateway/README.md`, *Setting up 
 (`cogito-gateway-<harness>`), user, data folder (`/var/lib/cogito/gateway/<harness>`), sealed credential and loopback
 ports. The supervisor reaches root only by running its **launcher**, `/usr/local/sbin/cogito-launcher`, with
 `sudo -n`, through the one sudoers rule its install writes, and names the assignment's harness to every target
-(`--harness <id>`, 32 hexadecimal digits; [launcher contract `2.6`](../../protocol/launcher.md)). The launcher is the
+(`--harness <id>`, 32 hexadecimal digits; [launcher contract `2.7`](../../protocol/launcher.md)). The launcher is the
 supervisor's own, not a gateway's Setup
 ([ADR-0061](../../docs/architecture/0061-local-runs-bundles-through-a-launcher-of-its-own.md)): given a bundle, it
 verifies its signature against the supervisor's bundle keys and runs that bundle's own Setup, and it keeps the newest
@@ -222,6 +222,19 @@ first.
 Without `--key` it asks for the connection key. It first refuses (exit 2, nothing written) a machine without `sudo`,
 `visudo` or `/etc/sudoers.d`, a folder without `cogito-launcher` beside `cogito-supervisor`, and a machine set up by
 local 0.1.x ([above](#the-provider-local)).
+
+**A machine that can't sandbox an agent is refused too**
+([ADR-0101](../../docs/architecture/0101-the-local-installer-refuses-a-machine-without-the-sandboxs-controllers.md)):
+one without cgroups v2, or whose `/sys/fs/cgroup/cgroup.controllers` lacks `cpu`, `memory` or `pids`, which a harness's
+sandbox needs to limit each agent ([launcher contract](../../protocol/launcher.md#the-sandboxs-controllers)). It says
+why, from `/proc/cmdline` and `/proc/device-tree/model`: a controller the kernel doesn't offer, or one the kernel
+command line disables (`cgroup_disable=<c>`), with the fix. On a **Raspberry Pi**, whose firmware disables the memory
+controller, it offers at the terminal (`/dev/tty`, even under `curl … | sh`) to add `cgroup_enable=<c>` to the one line
+of `/boot/firmware/cmdline.txt`, copying the file first to `cmdline.txt.before-cogito`
+([ADR-0102](../../docs/architecture/0102-on-a-raspberry-pi-the-installer-offers-to-enable-the-controller-and-then-to-reboot.md)).
+Accepted, it makes the change, installs, and at the end asks whether to reboot now; a harness can be deployed only
+after the reboot. With no terminal, or declined, it is refused with the line to add by hand. Setup holds the same rule,
+and refuses a deployment on such a machine (cogito2 ADR-0695).
 
 **The key source is `cogito2` unless you name `systemd`**
 ([ADR-0045](../../docs/architecture/0045-a-weak-hosts-identity-is-sealed-and-cogito2-is-the-default.md), superseding

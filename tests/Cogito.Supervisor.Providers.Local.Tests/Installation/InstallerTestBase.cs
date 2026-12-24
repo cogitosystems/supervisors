@@ -54,7 +54,8 @@ public abstract class InstallerTestBase : IDisposable
     protected string StorePath => Path.Combine(this.Data, "secrets.dat");
 
     /// <summary>The files on the machine besides the archive's launcher, which every test starts with.</summary>
-    private protected IEnumerable<string> Written => this.Host.Files.Keys.Where(path => path != LauncherBeside);
+    private protected IEnumerable<string> Written => this.Host.Files.Keys.Where(path =>
+        path != LauncherBeside && !path.StartsWith("/sys/", StringComparison.Ordinal) && !path.StartsWith("/proc/", StringComparison.Ordinal));
 
     /// <summary>
     /// A connection key as the web app shows one. Its id is a GUID by default, as the platform's routes take it, so that a

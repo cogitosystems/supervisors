@@ -58,6 +58,19 @@ public sealed class GatewayStatusTests
         await Assert.That(status.Sandbox).IsEqualTo("ready");
     }
 
+    // #86, launcher contract 2.7 (cogito2 ADR-0698): a machine without a sandbox's controllers, valid and read as it is
+    [Test]
+    public async Task ALineOfA27SetupSayingTheSandboxIsUnsupportedIsValidAndRead()
+    {
+        const string line = """{"installed":"1.4.0","key_source":"cogito2","connected":true,"active":true,"runtime":"running","sandbox":"unsupported"}""";
+
+        var status = GatewayStatus.Parse(["This machine's memory controller is disabled by its kernel command line (cgroup_disable=memory).", line]);
+
+        await Assert.That(Protocol.Errors("gateway-status", line)).IsEmpty();
+        await Assert.That(status!.Sandbox).IsEqualTo("unsupported");
+        await Assert.That(status.Parts).IsEqualTo("its runtime is running, and its sandbox is unsupported");
+    }
+
     [Test]
     [Arguments(null, null, null)]
     [Arguments("running", null, "its runtime is running")]
@@ -67,6 +80,7 @@ public sealed class GatewayStatusTests
     [Arguments("restarting", null, "its runtime is restarting")]
     [Arguments(null, "ready", "its sandbox is ready")]
     [Arguments(null, "unavailable", "its sandbox is unavailable")]
+    [Arguments(null, "unsupported", "its sandbox is unsupported")]
     [Arguments(null, "pulling", "its sandbox is pulling")]
     [Arguments("running", "ready", "its runtime is running, and its sandbox is ready")]
     [Arguments("failed", "ready", "its runtime failed, and its sandbox is ready")]
