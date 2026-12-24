@@ -27,7 +27,7 @@ public sealed class SchemaTests
     [
         "catalogue", "connection-key-request", "enroll-request", "gateway-status", "install-key", "machine-report", "machine-status",
         "machine-work-report", "preflight-report", "problem", "release-request", "release-response", "signed-beat",
-        "work-assignments", "work-report",
+        "step", "work-assignments", "work-report",
     ];
 
     public static IEnumerable<string> SchemaNames() => Protocol.SchemaNames();

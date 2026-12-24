@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/step.schema.json",
+  "title": "Step",
+  "description": "POST /supervisors/{id}/steps, signed for cogito2-steps: one step of an attempt, a harness's assignment or a machine's work at its epoch, as it ended. Protocol 1.14 (ADR-0093).",
+  "type": "object",
+  "required": ["work", "subject", "epoch", "number", "kind", "name", "started_at", "ended_at", "outcome"],
+  "properties": {
+    "work": {
+      "description": "The attempt's kind of work: a harness's assignment or a machine's work.",
+      "enum": ["harness", "machine"]
+    },
+    "subject": {
+      "description": "The harness's or the machine's id, 32 lower-case hexadecimal digits, as the work names it.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "epoch": {
+      "description": "The attempt's epoch: the assignment's or the machine work's.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "number": {
+      "description": "The step's number within its attempt, from 1, in the order steps end. A repeat of a number is the same step sent again.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "kind": {
+      "description": "program: one of Setup's targets, through its launcher; script: a fixed script the supervisor runs on the machine; cloud: a call to a cloud's API.",
+      "enum": ["program", "script", "cloud"]
+    },
+    "name": {
+      "description": "What was run, for people: a program's file name and target, a script's or a cloud call's name.",
+      "type": "string",
+      "maxLength": 200
+    },
+    "arguments": {
+      "description": "What it was given: a program's arguments, sealed values written [sealed]; a script's environment as NAME=value; a cloud call's subject. Never its standard input.",
+      "type": "string",
+      "maxLength": 4096
+    },
+    "started_at": {
+      "description": "When it started.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "ended_at": {
+      "description": "When it ended.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "outcome": {
+      "description": "done: it succeeded (a program or script exited 0); failed: it did not; timed_out: it ran out of time.",
+      "enum": ["done", "failed", "timed_out"]
+    },
+    "exit_code": {
+      "description": "A program's or script's exit code. Absent for a cloud call, for one that timed out, and for one that never ran to an exit.",
+      "type": "integer"
+    },
+    "output": {
+      "description": "What it wrote, both streams, redacted, without control characters other than newline and tab, at most its last 64 KiB of UTF-8; a cloud call's error, if any.",
+      "type": "string"
+    },
+    "cut": {
+      "description": "Whether any of the output was left out, by the supervisor or by the channel it came through. Absent: false.",
+      "type": "boolean"
+    }
+  }
+}

@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.13
+# The supervisor protocol, version 1.14
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -14,7 +14,7 @@ served.
 | Page | What it covers |
 |---|---|
 | [enrolment-and-presence.md](enrolment-and-presence.md) | The connection key; `enroll`, `heartbeat`, `goodbye`; the host report; `machine_bound`; `build`; `key_source`, `key_protection`; `deployment` |
-| [work.md](work.md) | The event stream (`ready`, `work`, `preflight`); `work`; `work/{harness}/report`; `work/{harness}/key` |
+| [work.md](work.md) | The event stream (`ready`, `work`, `preflight`); `work`; `work/{harness}/report`; `work/{harness}/key`; `steps`, each step of an attempt |
 | [catalogue-and-preflight.md](catalogue-and-preflight.md) | `catalogue`; `preflight` |
 | [machines.md](machines.md) | `held`, the machines a supervisor holds; `machines/report`: what each is, and when it is reported; machine work, its lifecycle and upkeep, `GET work`'s `machines` and `machines/work/report` |
 | [store-key.md](store-key.md) | `storekey`: the store key the platform holds and releases at every start |
@@ -39,6 +39,7 @@ against.
 | Catalogue | [`catalogue`](schemas/catalogue.schema.json) | `POST catalogue` |
 | A machine | [`machine-report`](schemas/machine-report.schema.json) | `POST machines/report` |
 | A report on machine work | [`machine-work-report`](schemas/machine-work-report.schema.json) | `POST machines/work/report` |
+| A step of an attempt | [`step`](schemas/step.schema.json) | `POST steps` |
 | A refusal | [`problem`](schemas/problem.schema.json) | any `4xx` that names a reason |
 | What a harness's gateway is | [`gateway-status`](schemas/gateway-status.schema.json) | Setup's `status --harness` (not the platform's) |
 | What a machine is | [`machine-status`](schemas/machine-status.schema.json) | Setup's `machine-status` (not the platform's) |
@@ -68,7 +69,12 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.13`.** Nothing in a request names a version. `1.13` adds where a supervisor is
+- **This document is version `1.14`.** Nothing in a request names a version. `1.14` adds the route
+  `POST /supervisors/{id}/steps`, signed for `cogito2-steps`: each step of an attempt (a harness's assignment or a
+  machine's work at its epoch), what was run, how it ended and what it wrote, redacted and cut
+  ([work.md](work.md#post-supervisorsidsteps),
+  [ADR-0093](../docs/architecture/0093-protocol-1-14-adds-steps-sent-by-each-attempt-without-holding-its-work.md)); a
+  platform before `1.14` answers `404`, on which a supervisor sends nothing more for that attempt. `1.13` added where a supervisor is
   deployed, `deployment`, to enrolment and the host report: a flat object of names the platform keeps unread and its
   owners' wizard reads, with the keys each kind reports
   ([enrolment-and-presence.md](enrolment-and-presence.md#where-it-is-deployed-deployment),
