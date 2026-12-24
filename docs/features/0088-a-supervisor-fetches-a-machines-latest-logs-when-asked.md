@@ -2,7 +2,7 @@
 
 | Field  | Value |
 |--------|-------|
-| Status | Ready |
+| Status | Complete |
 | Issue  | #88   |
 | ADRs   | ADR-0096, ADR-0097, ADR-0098 |
 
@@ -434,3 +434,29 @@ Built after #87 (protocol `1.14`, `StepOutput`, `StepSecrets`).
   ADR-0061 (`local`'s launcher).
 - cogitosystems/cogito2#358 and its feature 0358, cogito2 ADR-0678 to ADR-0685; cogitosystems/cogito2#333, #357.
 - Microsoft Learn, *Run scripts in your VM by using Run Command* (managed Run Command: several in parallel, up to 25).
+
+## Amendments at implementation (2026-12-24)
+
+Small choices the spec left open, decided in its spirit:
+
+- **The purposes are `Purposes.LogsTake` and `Purposes.Logs`**, beside the others in `Cogito.Supervisor.Sealing`'s
+  `Purposes`; the design's `SignedRequest.X` named the file, not the class.
+- **`LogEntry` is the client's** (`Cogito.Supervisor.Connection`), so that a provider's `MachineLogs` and the answer
+  carry one type; the answer's schema allows an entry's `level` and `source` to be absent, as `machine-logs` does.
+- **`StepOutput.Redact` and `Clean` were already public**, so `LogService` redacts each entry's text and source with
+  them and the supervisor's `StepSecrets`, and `StepOutput.Prepare` was left as it is.
+- **A read is no step**: `SetupActions.LatestLogsAsync` runs the launcher directly, not through the recording path, and
+  `local`'s launcher never writes a `logs` target's output to its Debug log, since it holds the entries.
+- **`too_old`'s and the launcher's refusal's messages are Setup's last line, verbatim**; any other exit is `failed`,
+  naming the code and its meaning. A read that times out, or a channel that fails, is `unreachable`.
+- **A provider's own lookup failing** (a VM that can't be found for a reason other than its absence, a machine held at
+  a location none of its environments is) is `failed`; no server, a server not running, or an agent not ready is
+  `unreachable`, with nothing run.
+- **The order of `LogService`'s refusals** is: the scope, the ids, the provider's `IMachineLogs`, then the machine held,
+  so that a provider without logs says so whatever is held. A provider that throws is `failed` with its message; a stop
+  cancels the read, which is never answered.
+- **`MachineLogsLine.Encode`** (Brotli and base64 of a JSON) exists for the providers' fakes and the end-to-end variant;
+  the supervisor only decodes. Decoding stops at 4 MiB of JSON.
+- **End to end**, the variant's machine implements `IMachineLogs` with fixed entries, and the stand-in asks and checks
+  the answer against its schema; the *older Setup* case (`too_old`) is proven at `SetupActions` and in each provider's
+  tests, where a fake launcher can be older, rather than end to end, where the variant has no Setup.
