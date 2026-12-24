@@ -10,6 +10,10 @@
       "id": "6e5d4c3b2a19484f7e8d6c5b4a392817",
       "scope": "machine",
       "machine": "3f8e7d6c5b4a49388271605f4e3d2c1b"
+    },
+    {
+      "id": "7f6e5d4c3b2a49588d7c6b5a49382716",
+      "scope": "supervisor"
     }
   ]
 }

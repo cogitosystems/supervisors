@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.15
+# The supervisor protocol, version 1.16
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -17,7 +17,7 @@ served.
 | [work.md](work.md) | The event stream (`ready`, `work`, `preflight`, `logs`); `work`; `work/{harness}/report`; `work/{harness}/key`; `steps`, each step of an attempt |
 | [catalogue-and-preflight.md](catalogue-and-preflight.md) | `catalogue`; `preflight` |
 | [machines.md](machines.md) | `held`, the machines a supervisor holds; `machines/report`: what each is, and when it is reported; machine work, its lifecycle and upkeep, `GET work`'s `machines` and `machines/work/report` |
-| [logs.md](logs.md) | The event `logs`; `logs/take` and `logs`: a machine's or a harness's latest logs, read when a person asks |
+| [logs.md](logs.md) | The event `logs`; `logs/take` and `logs`: a machine's, a harness's or the supervisor's own latest logs, read when a person asks |
 | [store-key.md](store-key.md) | `storekey`: the store key the platform holds and releases at every start |
 | [signing.md](signing.md) | The identity key; a beat's signature; a signed request's headers and purposes |
 | [sealing.md](sealing.md) | HPKE (RFC 9180): the suite, and what each `info` binds |
@@ -73,7 +73,12 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.15`.** Nothing in a request names a version. `1.15` adds asking a supervisor for a
+- **This document is version `1.16`.** Nothing in a request names a version. `1.16` adds the scope `supervisor` to
+  asking for logs: the supervisor's own latest log lines, read from the JSON lines it now writes wherever it runs
+  ([logs.md](logs.md#the-scope-supervisor),
+  [ADR-0100](../docs/architecture/0100-protocol-1-16-adds-the-scope-supervisor-answered-from-its-own-recent-log.md)), and
+  `supervisor` to an entry's `log`; a supervisor at `1.15` answers the scope `unknown`, one before it ignores the
+  event, and a platform before `1.16` never asks it. `1.15` added asking a supervisor for a
   machine's or a harness's latest logs: the event `logs`, `POST /supervisors/{id}/logs/take`, signed for
   `cogito2-logs-take`, which gives each ask once, and `POST /supervisors/{id}/logs`, signed for `cogito2-logs`, its
   answer, read with the launcher's `logs` and redacted ([logs.md](logs.md),

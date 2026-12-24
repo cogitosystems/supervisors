@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/logs-asks.schema.json",
   "title": "Logs asks",
-  "description": "POST /supervisors/{id}/logs/take's 200, signed for cogito2-logs-take: the logs asked of the supervisor since it last took, each given once. Protocol 1.15 (ADR-0098).",
+  "description": "POST /supervisors/{id}/logs/take's 200, signed for cogito2-logs-take: the logs asked of the supervisor since it last took, each given once. Protocol 1.16 (ADR-0098, ADR-0100).",
   "type": "object",
   "required": ["asks"],
   "properties": {
@@ -18,7 +18,7 @@
             "pattern": "^[0-9a-f]{32}$"
           },
           "scope": {
-            "description": "What is asked for: harness (a harness's logs on its machine) or machine (the machine's own). Open, so that a later scope still parses; a supervisor answers one it doesn't know unknown.",
+            "description": "What is asked for: harness (a harness's logs on its machine), machine (the machine's own) or, since 1.16, supervisor (the supervisor's own log). Open, so that a later scope still parses; a supervisor answers one it doesn't know unknown.",
             "type": "string",
             "minLength": 1,
             "maxLength": 64
@@ -29,7 +29,7 @@
             "pattern": "^[0-9a-f]{32}$"
           },
           "machine": {
-            "description": "The machine, 32 lower-case hexadecimal digits, which held lists: with the scopes harness and machine.",
+            "description": "The machine, 32 lower-case hexadecimal digits, which held lists: with the scopes harness and machine, never with supervisor.",
             "type": ["string", "null"],
             "pattern": "^[0-9a-f]{32}$"
           }

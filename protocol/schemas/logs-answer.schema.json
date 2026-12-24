@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cogitosystems/supervisors/blob/main/protocol/schemas/logs-answer.schema.json",
   "title": "Logs answer",
-  "description": "POST /supervisors/{id}/logs, signed for cogito2-logs: the answer to one ask, with the entries Setup's logs --latest read, redacted. At most 256 KiB. Protocol 1.15 (ADR-0098).",
+  "description": "POST /supervisors/{id}/logs, signed for cogito2-logs: the answer to one ask, with the entries Setup's logs --latest read or, for the scope supervisor, the supervisor's own recent log, redacted. At most 256 KiB. Protocol 1.16 (ADR-0098, ADR-0100).",
   "type": "object",
   "required": ["id", "outcome"],
   "properties": {
@@ -12,7 +12,7 @@
       "pattern": "^[0-9a-f]{32}$"
     },
     "outcome": {
-      "description": "done: Setup read the logs; too_old: Setup refused the target, a Setup before launcher contract 2.8; unreachable: no server, one not running, or the channel couldn't run the read or ran out of its minute; unknown: the ask's scope isn't one the supervisor knows; failed: anything else, with why.",
+      "description": "done: Setup read the logs, or the supervisor read its own; too_old: Setup refused the target, a Setup before launcher contract 2.8; unreachable: no server, one not running, or the channel couldn't run the read or ran out of its minute; unknown: the ask's scope isn't one the supervisor knows; failed: anything else, with why.",
       "enum": ["done", "failed", "too_old", "unreachable", "unknown"]
     },
     "message": {
@@ -20,20 +20,20 @@
       "type": ["string", "null"]
     },
     "entries": {
-      "description": "With done: the entries, oldest first, as launcher contract 2.8's machine-logs gives them, redacted; the oldest left out when the answer would be over 256 KiB.",
+      "description": "With done: the entries, oldest first, as launcher contract 2.8's machine-logs gives them or, for the scope supervisor, from its own recent log, redacted; the oldest left out when the answer would be over 256 KiB.",
       "type": ["array", "null"],
       "items": { "$ref": "#/$defs/entry" }
     },
     "missing": {
-      "description": "With done: the logs of the scope that aren't on the machine.",
+      "description": "With done: the logs of the scope that aren't on the machine; empty for the scope supervisor.",
       "type": ["array", "null"],
       "items": { "$ref": "#/$defs/log" }
     }
   },
   "$defs": {
     "log": {
-      "description": "A log: a harness's gateway, runtime or sandbox; the machine's system, updates or bootstrap.",
-      "enum": ["gateway", "runtime", "sandbox", "system", "updates", "bootstrap"]
+      "description": "A log: a harness's gateway, runtime or sandbox; the machine's system, updates or bootstrap; since 1.16, the supervisor's own.",
+      "enum": ["gateway", "runtime", "sandbox", "system", "updates", "bootstrap", "supervisor"]
     },
     "entry": {
       "type": "object",

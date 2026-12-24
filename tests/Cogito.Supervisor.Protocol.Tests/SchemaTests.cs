@@ -336,6 +336,23 @@ public sealed class SchemaTests
         await Assert.That(Protocol.Errors("logs-asks", asks.ToJsonString())).IsEmpty();
     }
 
+    // Feature 0089 R7 (protocol 1.16, ADR-0100): the sample asks the scope supervisor, naming no harness or machine, and
+    // its answer's entries are of the log supervisor, with nothing missing
+    [Test]
+    public async Task TheScopeSupervisorIsAskedAndAnswered()
+    {
+        var asks = JsonNode.Parse(Protocol.Sample("logs-asks"))!["asks"]!.AsArray();
+        var ask = asks.Single(ask => (string?)ask!["scope"] == "supervisor")!.AsObject();
+        await Assert.That(ask.ContainsKey("harness") || ask.ContainsKey("machine")).IsFalse();
+
+        var answer = JsonNode.Parse(Protocol.Sample("logs-answer"))!.AsObject();
+        answer["id"] = (string)ask["id"]!;
+        answer["entries"]![0]!["log"] = "supervisor";
+        answer["entries"]![0]!["source"] = "Cogito.Supervisor.Host.Work.WorkService";
+        answer["missing"] = new JsonArray();
+        await Assert.That(Protocol.Errors("logs-answer", answer.ToJsonString())).IsEmpty();
+    }
+
     [Test]
     public async Task AnAnswerOfAnotherOutcomeOrLogIsInvalid()
     {
