@@ -182,7 +182,7 @@ public sealed class LauncherProgramTests : LauncherTest
 
         await Assert.That(exitCode).IsEqualTo(2);
         await Assert.That(this.LastLine).IsEqualTo(
-            "cogito-launcher: Harness release 1.4.0's Setup speaks launcher contract 3.0, and this supervisor speaks 2.6: a supervisor release that speaks 3 installs it.");
+            "cogito-launcher: Harness release 1.4.0's Setup speaks launcher contract 3.0, and this supervisor speaks 2.8: a supervisor release that speaks 3 installs it.");
         await this.RanNothingAsync();
     }
 

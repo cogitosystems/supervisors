@@ -49,9 +49,12 @@ internal interface IAzureCloud
     Task<string> SerialLogAsync(string name, CancellationToken ct);
 
     // Runs a script on the VM through managed Run Command, as root, synchronously, and deletes the run command after it:
-    // its parameters are the script's environment, its protected parameters too, and never returned by a read.
+    // its parameters are the script's environment, its protected parameters too, and never returned by a read. runCommand
+    // names the run command, which each call replaces and deletes: ArmAzureCloud.RunCommandName for work, and
+    // ArmAzureCloud.LogsRunCommandName for a read of logs, so that a read never touches a run still going (ADR-0096).
     Task<RunResult> RunAsync(
         string name,
+        string runCommand,
         string script,
         IReadOnlyDictionary<string, string> parameters,
         IReadOnlyDictionary<string, string> protectedParameters,
@@ -97,4 +100,4 @@ internal enum VmPower
 internal sealed record VmRequest(string Name, string Machine, string Region, string Size, string Architecture, string UserData, bool TrustedLaunch = true);
 
 // What a run command's script did: its exit code, what it wrote (both streams), and whether it ran out of its time.
-internal sealed record RunResult(int ExitCode, string Output, bool TimedOut);
+internal sealed record RunResult(int ExitCode, string Output, bool TimedOut, bool Cut = false);

@@ -2,7 +2,8 @@
 
 The platform decides what each harness should be; a supervisor carries out what it is assigned, reports what it
 observes, and decides nothing (cogito2 ADR-0300). It learns there is work from its event stream, reads its assignments,
-acts on each through its provider, and reports until the assignment ends.
+acts on each through its provider, and reports until the assignment ends. Since `1.14` it also sends each *step* of its
+work, what it ran and how that ended ([below](#post-supervisorsidsteps)).
 
 Every route here is a signed request ([signing.md](signing.md)), each for its own purpose.
 
@@ -16,6 +17,7 @@ says *when* to read, never *what*, and carries no data a supervisor needs.
 | `ready` | Once, first, when the stream is subscribed. | Reads its work. |
 | `work` | Whenever it is given work, once however many changes were made. | Reads its work. |
 | `preflight` | When an owner asks it to check itself. | Runs its preflight and reports it ([catalogue-and-preflight.md](catalogue-and-preflight.md)). |
+| `logs` | When a machine's or a harness's logs are asked of it. Since `1.15`. | Takes what is asked, reads and answers it ([logs.md](logs.md)). On `ready` too, it takes. |
 
 An event of another name is ignored. A comment line (`:`) is sent when the stream has been quiet (every 20 seconds or
 so) and is ignored. The platform ends the stream after a while (10 minutes); a supervisor opens it again at once. A
@@ -150,3 +152,67 @@ an argument.
 | `403` | Refused ([refusals.md](refusals.md)). |
 | `400`, `401` | The body (an epoch or point missing, a point not on the curve), the signature or the clock was refused. |
 | `503`, `5xx`, no answer | Try again shortly. |
+
+## `POST /supervisors/{id}/steps`
+
+Since `1.14` ([ADR-0093](../docs/architecture/0093-protocol-1-14-adds-steps-sent-by-each-attempt-without-holding-its-work.md)).
+Signed for `cogito2-steps`. Body: [`step`](schemas/step.schema.json).
+
+An *attempt* is one harness assignment or one piece of machine work ([machines.md](machines.md#machine-work)) carried out
+at its epoch. A *step* is one thing the supervisor ran within it, sent once it has ended, so that what happened on a
+machine can be seen without signing in to it, even after the machine is deleted.
+
+```json
+{
+  "work": "harness", "subject": "a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d", "epoch": 7, "number": 3,
+  "kind": "program", "name": "cogito-gateway-setup install",
+  "arguments": "--bundle /var/lib/cogito/bundles/gateway-1.4.0-linux-x64.tar.gz --key-sealed [sealed] --harness a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d",
+  "started_at": "2026-12-23T14:02:11Z", "ended_at": "2026-12-23T14:03:40Z",
+  "outcome": "failed", "exit_code": 1, "output": "…\nE: Unable to locate package podman\n", "cut": true
+}
+```
+
+| Property | |
+|---|---|
+| `work` | `harness` for an assignment, `machine` for machine work. Required. |
+| `subject` | The harness's or the machine's id, 32 lower-case hexadecimal digits, as the work names it. Required. |
+| `epoch` | The assignment's or the machine work's epoch. Required. |
+| `number` | The step's number within the attempt, from 1, in the order its steps end. Required. A repeat of a number is the same step sent again; a missing number is a step that was not sent. |
+| `kind` | Required. `program`: one of Setup's targets, run through its launcher ([launcher.md](launcher.md)); `script`: a fixed script the supervisor runs on the machine (fetching a bundle, the bootstrap's wait and log, a probe); `cloud`: a call to a cloud's API. |
+| `name` | Required, at most 200 characters, for people. A program's launcher file name and target (`cogito-gateway-setup install`, `cogito-launcher status`); a script's or cloud call's name, the provider's kind first (`azure make`, `gcp bootstrap wait`, `fetch bundle`). |
+| `arguments` | Optional, at most 4,096 characters. A program's arguments after its target, the value after `--key-sealed` and `--store-key-sealed` written `[sealed]`; a script's environment as `NAME=value`, space-separated; what a cloud call names (a server's name, size and region). **Standard input is never recorded**, not even whether there was any. |
+| `started_at`, `ended_at` | When it started and ended. Required. |
+| `outcome` | Required. `done`: it succeeded (a program or script exited `0`, a cloud call returned); `failed`: it did not; `timed_out`: it ran out of the time it was given. |
+| `exit_code` | Optional. A program's or script's exit code; absent for a cloud call, and for a step that timed out or never ran to an exit. |
+| `output` | Optional. What it wrote, both streams together; a cloud call's error, if any. Redacted, then without control characters other than newline and tab, then cut to its last 64 KiB of UTF-8 (below). |
+| `cut` | Optional. `true` when any of the output was left out, by the supervisor or by the channel it came through (a cloud's own limit). Absent: `false`. |
+
+**What is a step.** Within an attempt, and only there: every run of Setup's launcher, `status` reads included; every
+fixed script; and each cloud call that makes, starts, stops, reboots or deletes a server, with the read of its serial or
+console output that stands in for a bootstrap's log. Polls (waiting for an agent or a login, an image's copy), reads of
+the cloud (finding a server, quotas, sizes) and network creation are not. Nothing outside an attempt is a step: not the
+daily machine read, nor preflight, the catalogue or enrolment.
+
+**What output holds.** Before anything leaves the supervisor, the output and arguments are redacted of every secret it
+knows in the attempt (its own store key and identity key, the harness's connection key and a store key it holds), each
+replaced by `[redacted]`, and of the password in any `scheme://user:password@host`, which becomes `[redacted]`
+([ADR-0095](../docs/architecture/0095-a-steps-output-is-redacted-of-the-attempts-secrets-and-address-passwords-then-cut.md));
+only then is it cut from its start, so that a secret is never cut in half and left. Redaction is a safeguard: nothing
+this repository runs writes a secret.
+
+| Answer | Meaning | What a supervisor does |
+|---|---|---|
+| `204` | Recorded, or held already (a repeat of its `number`). | Send the next. |
+| `404` | No such attempt of this supervisor's; a platform before `1.14` answers it for the route. | Send nothing more for the attempt. |
+| `413` | Too large. | Send it once more with the last half of its output and `cut` set; refused again, give it up. |
+| `400`, `401`, `403`, `409` | The body, the signature or the clock was refused, or the supervisor is ([refusals.md](refusals.md)). | Give up that step, logging it; send the next. |
+| `5xx`, no answer | | Try again twice more, two seconds apart, then give it up, logging it. |
+
+**A step is evidence, not work.** None of its answers affects the attempt, a step never renews an assignment nor ends
+it, and sending one never holds the work: steps are queued (at most 64 an attempt; a step that finds the queue full is
+dropped and logged) and sent in order by the attempt's own sender. The report that ends the attempt is not held for
+them; the steps still queued are sent after it, for at most 30 seconds more, and whatever is left then, or when the
+supervisor stops, is lost and logged as a count. A step can so arrive after its attempt's ending report: the platform
+keys it by its attempt, not by when it arrives.
+
+The refusals of a signed request apply ([signing.md](signing.md#answers-to-any-signed-request)).

@@ -16,7 +16,8 @@ public sealed record ProgramFile(string FileName, IReadOnlyList<string> Prefix)
 }
 
 /// <summary>A program run to its end: its exit code and what it wrote, both streams together.</summary>
-public sealed record ProcessResult(int ExitCode, string Output);
+// TimedOut: it ran out of its time and was killed, and Output is what it wrote until then (ADR-0094).
+public sealed record ProcessResult(int ExitCode, string Output, bool TimedOut = false);
 
 /// <summary>
 /// The processes a provider starts and ends (ADR-0305), <c>local</c>'s launcher among them, behind an interface so that

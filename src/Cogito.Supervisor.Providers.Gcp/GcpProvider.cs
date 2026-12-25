@@ -29,7 +29,7 @@ internal sealed class GcpProvider(
     GcpSsh ssh,
     SecretManagerHarnessKeys keys,
     ILogger logger,
-    TimeProvider? time = null) : IHarnessProvider, IMachineProvider
+    TimeProvider? time = null) : IHarnessProvider, IMachineProvider, IMachineLogs
 {
     // Feature 0061 R12: a machine's VM's label and network tag.
     public const string MachineLabel = "cogito-machine";
@@ -54,6 +54,10 @@ internal sealed class GcpProvider(
     // R16: the reboot, as Setup's machine-reboot isn't used: a command cut off by its own reboot couldn't be told from one
     // that failed.
     public const string RebootScript = "sudo -n systemctl reboot";
+
+    // What logs --latest is given (feature 0088, ADR-0097): an SSH session carries the whole output, so what the protocol's
+    // answer carries, less room for the lines before the last.
+    public const int MaxLogBytes = 23_000;
 
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
@@ -107,6 +111,45 @@ internal sealed class GcpProvider(
     public Task StopAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ServiceAsync(work, "stop", cancellationToken);
 
     public Task RemoveAsync(IWorkReporter work, CancellationToken cancellationToken) => this.ActAsync(work, this.RemoveOnVmAsync, cancellationToken);
+
+    // Feature 0088 R5, ADR-0096: the machine's latest logs, or a harness's on it, over an SSH session of their own, which
+    // runs beside any other, never under the machine's lock. A VM not there, not running or publishing no host key yet is
+    // unreachable, with nothing run; one held at a location no environment is, or that can't be found, is failed.
+    public async Task<MachineLogs> LatestAsync(Machine machine, string? harness, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        if (await this.RegionOfAsync(machine, cancellationToken) is not { } region)
+        {
+            return MachineLogs.Failed($"Machine {machine.Id} is held at the location {machine.Location}, which is none of this supervisor's environments.");
+        }
+
+        MachineVm? vm;
+        try
+        {
+            vm = await this.FindAsync(region, machine.Id, cancellationToken);
+        }
+        catch (WorkFailedException failed)
+        {
+            return MachineLogs.Failed(failed.Message);
+        }
+
+        if (vm is null)
+        {
+            return MachineLogs.Unreachable($"There is no server for machine {machine.Id} in {region}.");
+        }
+
+        if (vm.State != VmState.Running)
+        {
+            return MachineLogs.Unreachable($"{vm.Name} is {vm.State.ToString().ToLowerInvariant()}: it can't be read until it runs.");
+        }
+
+        if (await cloud.HostKeyAsync(vm, cancellationToken) is null)
+        {
+            return MachineLogs.Unreachable($"{vm.Name} publishes no host key yet: nothing can be run on it.");
+        }
+
+        return await this.Actions(vm).LatestLogsAsync(harness, MaxLogBytes, cancellationToken);
+    }
 
     // R16: what Setup's machine-status says the machine's VM is, under the machine's lock; none for a VM that isn't there
     // or isn't running, or that publishes no host key yet, which can't be reached. Its region is the one whose location
@@ -202,7 +245,7 @@ internal sealed class GcpProvider(
                 }
 
                 await work.ReportAsync(MachinePhases.Stopping, $"Stopping {vm.Name} in {vm.Zone}.", ct);
-                await cloud.StopAsync(vm, ct);
+                await Steps.CloudAsync("gcp stop", $"{vm.Name} {vm.Zone}", () => cloud.StopAsync(vm, ct));
                 logger.LogInformation("Stopped {Vm} for machine {Machine}: {Type} in {Zone}.", vm.Name, work.Machine.Id, vm.Type, vm.Zone);
             },
             cancellationToken);
@@ -242,19 +285,23 @@ internal sealed class GcpProvider(
             async (vm, ct) =>
             {
                 await work.ReportAsync(MachinePhases.Rebooting, $"Rebooting {vm.Name} in {vm.Zone}; waiting up to {LoginTimeout.TotalMinutes:0} minutes for its login.", ct);
-                var before = await this.BootAsync(vm, ct);
+                var before = await this.LoginStepAsync(vm, null, ct)
+                    ?? throw await this.NoLoginAsync(vm, $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.", ct);
+                var started = Steps.Now;
                 try
                 {
-                    await ssh.RunAsync(vm, "the reboot", RebootScript, null, ProbeTimeout, ct);
+                    var reboot = await ssh.RunAsync(vm, "the reboot", RebootScript, null, ProbeTimeout, ct);
+                    Steps.ScriptRan("gcp reboot", vm.Name, started, reboot.ExitCode, reboot.Output, reboot.TimedOut, false);
                 }
                 catch (WorkFailedException cut)
                 {
                     // the session ends with the machine
+                    Steps.Threw(Steps.Script, "gcp reboot", vm.Name, started, cut);
                     logger.LogDebug("{Vm}'s reboot ended its session: {Message}", vm.Name, cut.Message);
                 }
 
                 logger.LogInformation("Rebooted {Vm} for machine {Machine}: {Type} in {Zone}.", vm.Name, work.Machine.Id, vm.Type, vm.Zone);
-                if (await this.LoginAsync(vm, before, ct) is null)
+                if (await this.LoginStepAsync(vm, before, ct) is null)
                 {
                     logger.LogWarning(
                         "{Vm} could not be logged in to within {Minutes} minutes of its reboot: machine {Machine} is read at its next read.", vm.Name, LoginTimeout.TotalMinutes, work.Machine.Id);
@@ -526,7 +573,7 @@ internal sealed class GcpProvider(
             throw new WorkFailedException($"{vm.Name} in {vm.Zone} is {vm.State.ToString().ToLowerInvariant()}: it can't be started.");
         }
 
-        await cloud.StartAsync(vm, cancellationToken);
+        await Steps.CloudAsync("gcp start", $"{vm.Name} {vm.Zone}", () => cloud.StartAsync(vm, cancellationToken));
         logger.LogInformation("Started {Vm} for machine {Machine}: {Type} in {Zone}.", vm.Name, vm.Machine, vm.Type, vm.Zone);
         return vm with { State = VmState.Running };
     }
@@ -558,7 +605,9 @@ internal sealed class GcpProvider(
         logger.LogInformation("{Vm}: {Message}", vm.Name, reached);
         await work.ReportAsync(MachinePhases.Provisioning, reached, cancellationToken);
 
+        var waited = Steps.Now;
         var bootstrap = await ssh.RunAsync(vm, "the bootstrap's wait", MachineBootstrap.ReadyScript, null, BootstrapTimeout, cancellationToken);
+        Steps.ScriptRan("gcp bootstrap wait", null, waited, bootstrap.ExitCode, bootstrap.Output, bootstrap.TimedOut, false);
         if (bootstrap.TimedOut)
         {
             var log = await this.BootstrapLogAsync(vm, bootstrap, cancellationToken);
@@ -591,7 +640,7 @@ internal sealed class GcpProvider(
         string output;
         try
         {
-            output = await cloud.SerialPortOutputAsync(vm, cancellationToken);
+            output = await Steps.CloudReadAsync("gcp serial port output", $"{vm.Name} {vm.Zone}", () => cloud.SerialPortOutputAsync(vm, cancellationToken));
         }
         catch (WorkFailedException failed)
         {
@@ -608,13 +657,16 @@ internal sealed class GcpProvider(
     private async Task<string> BootstrapLogAsync(MachineVm vm, SshResult bootstrap, CancellationToken cancellationToken)
     {
         var log = string.Empty;
+        var started = Steps.Now;
         try
         {
             var read = await ssh.RunAsync(vm, "the bootstrap's log", MachineBootstrap.LogScript, null, SetupActions.ReadTimeout, cancellationToken);
+            Steps.ScriptRan("gcp bootstrap log", null, started, read.ExitCode, read.Output, read.TimedOut, false);
             log = read.TimedOut ? string.Empty : read.Output;
         }
         catch (WorkFailedException failed)
         {
+            Steps.Threw(Steps.Script, "gcp bootstrap log", null, started, failed);
             logger.LogWarning("{Vm}'s bootstrap log could not be read: {Reason}", vm.Name, failed.Message);
         }
 
@@ -659,14 +711,28 @@ internal sealed class GcpProvider(
         }
     }
 
-    // The VM's boot now, which a reboot must change.
-    private async Task<string> BootAsync(MachineVm vm, CancellationToken cancellationToken) =>
-        await this.LoginAsync(vm, null, cancellationToken)
-            ?? throw await this.NoLoginAsync(vm, $"{vm.Name} could not be logged in to within {LoginTimeout.TotalMinutes:0} minutes.", cancellationToken);
+    // A reboot's login probe over SSH, waited for as LoginAsync does, recorded as one script step (feature 0087 R5): done
+    // with the boot id it found, or timed out. Its polls are not steps.
+    private async Task<string?> LoginStepAsync(MachineVm vm, string? notBoot, CancellationToken cancellationToken)
+    {
+        var started = Steps.Now;
+        var boot = await this.LoginAsync(vm, notBoot, cancellationToken);
+        Steps.Record(new StepEntry(
+            Steps.Script,
+            "gcp login",
+            vm.Name,
+            started,
+            Steps.Now,
+            boot is null ? Steps.TimedOut : Steps.Done,
+            boot is null ? null : 0,
+            boot ?? $"{vm.Name} could not be logged in to{(notBoot is null ? string.Empty : " in a new boot")} within {LoginTimeout.TotalMinutes:0} minutes.",
+            false));
+        return boot;
+    }
 
     private async Task DeleteAsync(MachineVm vm, CancellationToken cancellationToken)
     {
-        await cloud.DeleteAsync(vm, cancellationToken);
+        await Steps.CloudAsync("gcp delete", $"{vm.Name} {vm.Zone}", () => cloud.DeleteAsync(vm, cancellationToken));
         logger.LogInformation("Deleted {Vm} for machine {Machine}: {Type} in {Zone}.", vm.Name, vm.Machine, vm.Type, vm.Zone);
     }
 

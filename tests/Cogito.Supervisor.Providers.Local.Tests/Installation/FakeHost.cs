@@ -15,6 +15,17 @@ internal sealed record Command(string File, IReadOnlyList<string> Arguments, str
 /// </summary>
 internal sealed class FakeHost : IHostCommands
 {
+    // a machine whose kernel offers the sandbox's controllers (ADR-0101), as most do
+    public FakeHost() => this.Files[SandboxControllers.ControllersPath] = "cpuset cpu io memory pids";
+
+    // the person's terminal, /dev/tty (ADR-0102); none by default, as under automation
+    public FakeTerminal? Terminal { get; set; }
+
+    public int TerminalsOpened { get; private set; }
+
+    // files the machine refuses to write, as a read-only /boot/firmware does
+    public HashSet<string> Unwritable { get; } = [];
+
     public bool IsLinux { get; set; } = true;
 
     public bool IsRoot { get; set; } = true;
@@ -71,12 +82,19 @@ internal sealed class FakeHost : IHostCommands
 
     public string? ReadLine() => this.Input.TryDequeue(out var line) ? line : null;
 
+    public ITerminal? OpenTerminal()
+    {
+        this.TerminalsOpened++;
+        return this.Terminal;
+    }
+
     public bool FileExists(string path) => this.Files.ContainsKey(path);
 
     public string ReadFile(string path) => this.Files[path];
 
     public void WriteFile(string path, string contents, UnixFileMode mode)
     {
+        this.RefuseUnwritable(path);
         this.Files[path] = contents;
         this.Modes[path] = mode;
     }
@@ -85,6 +103,7 @@ internal sealed class FakeHost : IHostCommands
 
     public void CopyFile(string from, string to, UnixFileMode mode)
     {
+        this.RefuseUnwritable(to);
         this.Files[to] = this.Files[from];
         this.Modes[to] = mode;
     }
@@ -131,6 +150,14 @@ internal sealed class FakeHost : IHostCommands
         }
     }
 
+    private void RefuseUnwritable(string path)
+    {
+        if (this.Unwritable.Contains(path))
+        {
+            throw new IOException($"Read-only file system : '{path}'");
+        }
+    }
+
     private CommandResult Answer(Command command)
     {
         if (this.Failing is not null && command.Line.StartsWith(this.Failing, StringComparison.Ordinal))
@@ -169,4 +196,24 @@ internal sealed class FakeHost : IHostCommands
                 return new CommandResult(0, string.Empty);
         }
     }
+}
+
+// a terminal that answers what the test scripts, and keeps what was written to it
+internal sealed class FakeTerminal : ITerminal
+{
+    private readonly System.Text.StringBuilder written = new();
+
+    private readonly Queue<string> answers;
+
+    public FakeTerminal(params string[] answers) => this.answers = new(answers);
+
+    public string Written => this.written.ToString();
+
+    public bool Disposed { get; private set; }
+
+    public void Write(string text) => this.written.Append(text);
+
+    public string? ReadLine() => this.answers.TryDequeue(out var answer) ? answer : null;
+
+    public void Dispose() => this.Disposed = true;
 }

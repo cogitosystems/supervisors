@@ -1,4 +1,4 @@
-# The supervisor protocol, version 1.13
+# The supervisor protocol, version 1.16
 
 What a supervisor and the Cogito² platform say to each other, and what a supervisor expects of the Setup it drives on a
 harness's machine. It is written down here, owned here, and public with this repository
@@ -14,9 +14,10 @@ served.
 | Page | What it covers |
 |---|---|
 | [enrolment-and-presence.md](enrolment-and-presence.md) | The connection key; `enroll`, `heartbeat`, `goodbye`; the host report; `machine_bound`; `build`; `key_source`, `key_protection`; `deployment` |
-| [work.md](work.md) | The event stream (`ready`, `work`, `preflight`); `work`; `work/{harness}/report`; `work/{harness}/key` |
+| [work.md](work.md) | The event stream (`ready`, `work`, `preflight`, `logs`); `work`; `work/{harness}/report`; `work/{harness}/key`; `steps`, each step of an attempt |
 | [catalogue-and-preflight.md](catalogue-and-preflight.md) | `catalogue`; `preflight` |
 | [machines.md](machines.md) | `held`, the machines a supervisor holds; `machines/report`: what each is, and when it is reported; machine work, its lifecycle and upkeep, `GET work`'s `machines` and `machines/work/report` |
+| [logs.md](logs.md) | The event `logs`; `logs/take` and `logs`: a machine's, a harness's or the supervisor's own latest logs, read when a person asks |
 | [store-key.md](store-key.md) | `storekey`: the store key the platform holds and releases at every start |
 | [signing.md](signing.md) | The identity key; a beat's signature; a signed request's headers and purposes |
 | [sealing.md](sealing.md) | HPKE (RFC 9180): the suite, and what each `info` binds |
@@ -39,9 +40,13 @@ against.
 | Catalogue | [`catalogue`](schemas/catalogue.schema.json) | `POST catalogue` |
 | A machine | [`machine-report`](schemas/machine-report.schema.json) | `POST machines/report` |
 | A report on machine work | [`machine-work-report`](schemas/machine-work-report.schema.json) | `POST machines/work/report` |
+| A step of an attempt | [`step`](schemas/step.schema.json) | `POST steps` |
+| The logs asked for | [`logs-asks`](schemas/logs-asks.schema.json) | `POST logs/take`'s `200` |
+| An answer to an ask for logs | [`logs-answer`](schemas/logs-answer.schema.json) | `POST logs` |
 | A refusal | [`problem`](schemas/problem.schema.json) | any `4xx` that names a reason |
 | What a harness's gateway is | [`gateway-status`](schemas/gateway-status.schema.json) | Setup's `status --harness` (not the platform's) |
 | What a machine is | [`machine-status`](schemas/machine-status.schema.json) | Setup's `machine-status` (not the platform's) |
+| A machine's latest logs | [`machine-logs`](schemas/machine-logs.schema.json) | Setup's `logs --latest`, decoded (not the platform's) |
 
 ## Conventions
 
@@ -68,7 +73,22 @@ against.
 [ADR-0011](../docs/architecture/0011-the-protocol-is-versioned-by-its-rules-not-on-the-wire.md): the protocol is
 versioned by its rules, not on the wire.
 
-- **This document is version `1.13`.** Nothing in a request names a version. `1.13` adds where a supervisor is
+- **This document is version `1.16`.** Nothing in a request names a version. `1.16` adds the scope `supervisor` to
+  asking for logs: the supervisor's own latest log lines, read from the JSON lines it now writes wherever it runs
+  ([logs.md](logs.md#the-scope-supervisor),
+  [ADR-0100](../docs/architecture/0100-protocol-1-16-adds-the-scope-supervisor-answered-from-its-own-recent-log.md)), and
+  `supervisor` to an entry's `log`; a supervisor at `1.15` answers the scope `unknown`, one before it ignores the
+  event, and a platform before `1.16` never asks it. `1.15` added asking a supervisor for a
+  machine's or a harness's latest logs: the event `logs`, `POST /supervisors/{id}/logs/take`, signed for
+  `cogito2-logs-take`, which gives each ask once, and `POST /supervisors/{id}/logs`, signed for `cogito2-logs`, its
+  answer, read with the launcher's `logs` and redacted ([logs.md](logs.md),
+  [ADR-0098](../docs/architecture/0098-protocol-1-15-asks-for-logs-by-an-event-a-take-and-an-answer.md)); a supervisor
+  before `1.15` ignores the event, and a platform before it never sends it. `1.14` added the route
+  `POST /supervisors/{id}/steps`, signed for `cogito2-steps`: each step of an attempt (a harness's assignment or a
+  machine's work at its epoch), what was run, how it ended and what it wrote, redacted and cut
+  ([work.md](work.md#post-supervisorsidsteps),
+  [ADR-0093](../docs/architecture/0093-protocol-1-14-adds-steps-sent-by-each-attempt-without-holding-its-work.md)); a
+  platform before `1.14` answers `404`, on which a supervisor sends nothing more for that attempt. `1.13` added where a supervisor is
   deployed, `deployment`, to enrolment and the host report: a flat object of names the platform keeps unread and its
   owners' wizard reads, with the keys each kind reports
   ([enrolment-and-presence.md](enrolment-and-presence.md#where-it-is-deployed-deployment),
@@ -159,8 +179,13 @@ versioned by its rules, not on the wire.
 - Version 1 is today's routes, at today's paths: no prefix.
 
 The [launcher contract](launcher.md) is versioned by the same rules: `status` only ever gains fields, a target or option
-is never removed or changed in meaning within a major version. Its version is `2.6`, whose `stop` disables a gateway's units
-and whose `start` and `restart` enable them, so that a stopped gateway stays stopped when its machine starts or reboots
+is never removed or changed in meaning within a major version. Its version is `2.8`, which adds the target `logs`,
+read-only, the one target that may run beside another
+([ADR-0097](../docs/architecture/0097-launcher-contract-2-8-adds-logs-read-only-and-beside-another-target.md)); `2.7`'s
+`status` says a sandbox is
+`unsupported` on a machine without the cgroup controllers `cpu`, `memory` and `pids`, which it states as a machine
+requirement (cogito2 ADR-0698); `2.6`'s `stop` disables a gateway's units and its `start` and `restart` enable them, so
+that a stopped gateway stays stopped when its machine starts or reboots
 ([ADR-0078](../docs/architecture/0078-launcher-contract-2-6-a-stopped-gateway-stays-stopped-across-boots.md)); [launcher.md](launcher.md) says
 what each minor added. `2.3` added the targets `machine-configure`, `machine-update` and `machine-reboot`
 ([ADR-0044](../docs/architecture/0044-machine-work-is-carried-out-through-the-machine-provider.md)); `2.2` added the

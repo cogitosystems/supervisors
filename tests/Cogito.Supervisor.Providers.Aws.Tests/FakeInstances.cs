@@ -59,6 +59,9 @@ internal sealed partial class FakeInstances
             ? command[Launch.Length..^NoInput.Length].Split(' ')
             : null;
 
+    // What logs --latest reads (launcher contract 2.8).
+    public const string LatestLogs = """{"entries":[{"time":"2026-12-23T14:02:11Z","level":"error","log":"gateway","text":"The store didn't open.","cut":false}],"missing":[]}""";
+
     public RunResult Run(SentCommand sent)
     {
         if (sent.Commands == MachineBootstrap.ReadyScript)
@@ -94,6 +97,12 @@ internal sealed partial class FakeInstances
         lock (this.Targets)
         {
             this.Targets.Add((instance, harness, arguments[0]));
+        }
+
+        // logs --latest (launcher contract 2.8)
+        if (arguments[0] == "logs")
+        {
+            return new RunResult(0, $"Reading.\n{MachineLogsLine.Encode(LatestLogs)}", false);
         }
 
         if (arguments[0] == "machine-status")

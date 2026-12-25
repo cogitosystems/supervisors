@@ -68,6 +68,9 @@ internal sealed partial class FakeSsh : ISshClient
 
     public GatewayStatus Gateway(string vm, string harness) => this.Gateways.GetValueOrDefault(GatewayOf(vm, harness)) ?? GatewayStatus.Nothing;
 
+    // What logs --latest reads (launcher contract 2.8).
+    public const string LatestLogs = """{"entries":[{"time":"2026-12-23T14:02:11Z","level":"error","log":"gateway","text":"The store didn't open.","cut":false}],"missing":[]}""";
+
     public Task<SshResult> RunAsync(SshTarget target, string command, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken)
     {
         if (this.Unreachable.Contains(target.Name))
@@ -128,6 +131,12 @@ internal sealed partial class FakeSsh : ISshClient
         lock (this.Targets)
         {
             this.Targets.Add((vm, arguments[0]));
+        }
+
+        // logs --latest (launcher contract 2.8)
+        if (arguments[0] == "logs")
+        {
+            return new SshResult(0, $"Reading.\n{MachineLogsLine.Encode(LatestLogs)}", false);
         }
 
         if (arguments[0] == "machine-status")

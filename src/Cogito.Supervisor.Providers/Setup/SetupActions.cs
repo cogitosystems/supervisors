@@ -30,6 +30,10 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
     // The launcher contract that added install-key, and install's --key-sealed and --store-key-sealed (ADR-0056).
     public const string SealingContract = "2.4";
 
+    // The launcher contract that added logs, read-only and the one target that may run beside another (feature 0088,
+    // ADR-0097).
+    public const string LogsContract = "2.8";
+
     // The launcher contract this supervisor speaks (protocol/versions.json's launcher): a bundle whose manifest states
     // none of its major is refused before the launcher is run (ADR-0062, launcher contract 2.5).
     public const string LauncherContract = LauncherContracts.Current;
@@ -45,6 +49,9 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
 
     // How long a target that changes the machine may take: staging a bundle, and connect, which enrols.
     public static readonly TimeSpan ChangeTimeout = TimeSpan.FromMinutes(15);
+
+    // How long a read of the logs may take: past it, the channel is taken to be unreachable (ADR-0098).
+    public static readonly TimeSpan LogsTimeout = TimeSpan.FromMinutes(1);
 
     // How long machine-update may take: every pending package downloaded and installed.
     public static readonly TimeSpan UpdateTimeout = TimeSpan.FromMinutes(60);
@@ -170,6 +177,7 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
 
             if (storeKey is not null)
             {
+                Steps.Redact(storeKey.Value);
                 options.AddRange(["--store-key-sealed", this.Sealed(installKey!, harness, "--store-key-sealed", InstallKey.StoreInfo(harness), storeKey.Value)]);
             }
         }
@@ -188,7 +196,7 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
     private async Task<InstallKey> InstallKeyAsync(IWorkReporter work, string harness, string version, CancellationToken cancellationToken)
     {
         var release = $"{work.Assignment.Runtime ?? "The release"} {version}";
-        var result = await launcher.RunAsync(["install-key", HarnessOption, harness], null, ReadTimeout, cancellationToken);
+        var result = await this.RunLauncherAsync(["install-key", HarnessOption, harness], null, ReadTimeout, cancellationToken);
         if (!result.Succeeded)
         {
             this.LogFailed("install-key", harness, result);
@@ -295,6 +303,73 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
             ?? throw new WorkFailedException($"Setup's machine-status said nothing this supervisor can read: {result.Lines.LastOrDefault() ?? "no output"}");
     }
 
+    // The machine's latest logs, or with harness (32 hexadecimal digits) that harness's, as Setup's logs --latest reads them
+    // within maxBytes (feature 0088, launcher contract 2.8, ADR-0096, ADR-0097). It changes nothing and isn't work: it is
+    // never recorded as a step, and takes no lock, which is the provider's and which a provider doesn't take for it. Its
+    // output is never logged, its length and exit code at Debug alone, since its entries may hold traces of conversations.
+    // Each way it can end is an outcome (ADR-0098): exit 0 decoded is done; exit 2 is too old, but for local's launcher's
+    // own refusal, which is failed; a channel that refused or ran out of its minute is unreachable; else failed.
+    public async Task<MachineLogs> LatestLogsAsync(string? harness, int maxBytes, CancellationToken cancellationToken)
+    {
+        List<string> arguments = ["logs"];
+        if (harness is not null)
+        {
+            arguments.AddRange([HarnessOption, harness]);
+        }
+
+        arguments.AddRange(["--latest", "--max-bytes", maxBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+
+        LauncherResult result;
+        try
+        {
+            result = await launcher.RunAsync(arguments, null, LogsTimeout, cancellationToken);
+        }
+        catch (WorkFailedException failed)
+        {
+            // the channel couldn't run it: a cloud's refusal, a host key not yet published
+            return MachineLogs.Unreachable(failed.Message);
+        }
+
+        logger.LogDebug(
+            "Setup's logs on {Machine} exited with code {ExitCode}, having written {Length} characters.", launcher.Machine, result.ExitCode, result.Output.Length);
+
+        if (result.TimedOut)
+        {
+            return MachineLogs.Unreachable($"Setup's logs on {launcher.Machine} did not finish within {LogsTimeout.TotalMinutes:0} minute.");
+        }
+
+        if (result.RefusedBySudo)
+        {
+            return MachineLogs.Failed(sudoRefused);
+        }
+
+        if (result.Succeeded)
+        {
+            if (MachineLogsLine.Find(result.Lines) is not { } line)
+            {
+                return MachineLogs.Failed($"Setup's logs on {launcher.Machine} wrote no line this supervisor can decode.");
+            }
+
+            try
+            {
+                return MachineLogsLine.Decode(line);
+            }
+            catch (FormatException undecodable)
+            {
+                return MachineLogs.Failed($"Setup's logs on {launcher.Machine} wrote a last line that couldn't be decoded: {undecodable.Message}.");
+            }
+        }
+
+        var said = result.Lines.LastOrDefault() ?? "it said nothing";
+        if (result.ExitCode == 2)
+        {
+            // local's launcher refusing before any Setup ran (no bundle run through it yet) isn't a Setup too old
+            return said.StartsWith(LauncherPrefix, StringComparison.Ordinal) ? MachineLogs.Failed(said) : MachineLogs.TooOld(said);
+        }
+
+        return MachineLogs.Failed($"Setup's logs exited with code {result.ExitCode}: {said} ({Meaning(result.ExitCode)})");
+    }
+
     // configure (ADR-0044, launcher contract 2.3): the machine's updates configured to the assignment's level with
     // machine-configure --maintenance <level>, which converges, so is safe to repeat. A level Setup doesn't take fails
     // before anything is run.
@@ -333,7 +408,7 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
         string target, IReadOnlyList<string> options, TimeSpan timeout, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
-        var result = await launcher.RunAsync([target, .. options], null, timeout, cancellationToken);
+        var result = await this.RunLauncherAsync([target, .. options], null, timeout, cancellationToken);
         if (result.Succeeded)
         {
             return result;
@@ -369,7 +444,7 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
         string harness, string target, IReadOnlyList<string> options, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
-        var result = await launcher.RunAsync([target, .. options, HarnessOption, harness], standardInput, timeout, cancellationToken);
+        var result = await this.RunLauncherAsync([target, .. options, HarnessOption, harness], standardInput, timeout, cancellationToken);
         if (result.Succeeded)
         {
             return result;
@@ -384,6 +459,48 @@ public sealed class SetupActions(ILauncher launcher, IBundleSource bundles, ILog
 
         throw new WorkFailedException(
             $"Setup's {target} for harness {harness} exited with code {result.ExitCode}: {result.Lines.LastOrDefault() ?? "it said nothing"} ({Meaning(result.ExitCode)})");
+    }
+
+    // Every run of the launcher, recorded as a program step of the attempt (feature 0087 R3, ADR-0092): named by the
+    // launcher's file name and target, with the rest of its arguments, sealed values left out, and never its standard
+    // input. A launcher that throws is a failed step, and the exception goes on; one that ran out of its time is a
+    // timed_out step with what it wrote, and fails the work (R6, ADR-0094).
+    private async Task<LauncherResult> RunLauncherAsync(
+        IReadOnlyList<string> arguments, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var target = arguments[0];
+        var name = $"{launcher.Path[(launcher.Path.LastIndexOf('/') + 1)..]} {target}";
+        var recorded = StepOutput.Arguments([.. arguments.Skip(1)]);
+        var started = Steps.Now;
+        LauncherResult result;
+        try
+        {
+            result = await launcher.RunAsync(arguments, standardInput, timeout, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            Steps.Threw(Steps.Program, name, recorded, started, exception);
+            throw;
+        }
+
+        Steps.Record(new StepEntry(
+            Steps.Program,
+            name,
+            recorded,
+            started,
+            Steps.Now,
+            result.TimedOut ? Steps.TimedOut : result.Succeeded ? Steps.Done : Steps.Failed,
+            result.TimedOut ? null : result.ExitCode,
+            result.Output,
+            result.Cut));
+
+        if (result.TimedOut)
+        {
+            logger.LogWarning("The launcher's {Target} on {Machine} did not finish within {Timeout}.", target, launcher.Machine, timeout);
+            throw new WorkFailedException($"Setup's {target} on {launcher.Machine} did not finish within {timeout}.");
+        }
+
+        return result;
     }
 
     // A target that failed, with all that Setup and sudo wrote (#44): the failure says its last line alone, and the cause

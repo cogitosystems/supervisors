@@ -1,7 +1,9 @@
 namespace Cogito.Supervisor.Providers.Setup;
 
 /// <summary>What a run of the launcher answered: Setup's exit code, and what it and <c>sudo</c> wrote, both streams together.</summary>
-public sealed record LauncherResult(int ExitCode, string Output)
+// TimedOut: it ran out of its time, and Output is what it wrote until then (ADR-0094). Cut: the channel left some of the
+// output out.
+public sealed record LauncherResult(int ExitCode, string Output, bool TimedOut = false, bool Cut = false)
 {
     /// <summary>The exit code reported when <c>sudo</c> itself cannot be run, as a shell reports a program it cannot find.</summary>
     public const int NotFound = 127;
@@ -38,6 +40,10 @@ public interface ILauncher
     /// key instead.
     /// </summary>
     bool CarriesSecretInput => true;
+
+    // The machine it runs on, as a failure names it (feature 0087): a VM's or instance's name; a launcher that doesn't say
+    // is "the machine".
+    string Machine => "the machine";
 
     /// <summary>Runs the launcher with <paramref name="arguments"/>, <paramref name="standardInput"/> on its standard input.</summary>
     Task<LauncherResult> RunAsync(IReadOnlyList<string> arguments, string? standardInput, TimeSpan timeout, CancellationToken cancellationToken);

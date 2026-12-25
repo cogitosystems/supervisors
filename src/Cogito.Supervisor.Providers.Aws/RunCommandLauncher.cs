@@ -16,6 +16,8 @@ internal sealed partial class RunCommandLauncher(IAwsCloud cloud, MachineInstanc
 
     public bool CarriesSecretInput => false;
 
+    public string Machine => AwsProvider.NameOf(instance);
+
     // The command a call sends: Setup with its arguments, its standard input empty.
     public static string Command(IReadOnlyList<string> arguments) =>
         $"exec {SetupActions.LauncherPath} {string.Join(' ', arguments)} < /dev/null";
@@ -38,15 +40,14 @@ internal sealed partial class RunCommandLauncher(IAwsCloud cloud, MachineInstanc
 
         var watch = Stopwatch.StartNew();
         var result = await cloud.SendAsync(instance, Command(arguments), timeout, cancellationToken);
-        if (result.TimedOut)
+        if (!result.TimedOut)
         {
-            logger.LogWarning("The launcher's {Target} on {Instance} did not finish within {Timeout}.", target, name, timeout);
-            throw new WorkFailedException($"Setup's {target} on {name} did not finish within {timeout}.");
+            logger.LogDebug(
+                "The launcher's {Target} on {Instance} exited with code {ExitCode} after {Duration} ms.", target, name, result.ExitCode, watch.ElapsedMilliseconds);
         }
 
-        logger.LogDebug(
-            "The launcher's {Target} on {Instance} exited with code {ExitCode} after {Duration} ms.", target, name, result.ExitCode, watch.ElapsedMilliseconds);
-        return new LauncherResult(result.ExitCode, result.Output);
+        // one that ran out of its time answers what it wrote until then, and SetupActions fails the work (ADR-0094)
+        return new LauncherResult(result.ExitCode, result.Output, result.TimedOut, result.Cut);
     }
 
     // Setup's targets and options: letters, digits, '-', '.', '/', ':' and '_' (R7); a sealed value is base64url.

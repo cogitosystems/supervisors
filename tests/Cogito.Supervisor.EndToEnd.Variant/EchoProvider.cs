@@ -157,6 +157,10 @@ internal sealed class EchoProvider(string folder, HttpClient http, string? heart
             start.ArgumentList.Add(argument);
         }
 
+        // the gateway's connect is a step of the attempt, as Setup's install is elsewhere (feature 0087): its key on
+        // standard input, never recorded
+        var startedAt = Steps.Now;
+        var arguments = StepOutput.Arguments([.. start.ArgumentList.Skip(1)]);
         using var process = Process.Start(start) ?? throw new WorkFailedException("The gateway's connect did not start.");
         var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
         var error = process.StandardError.ReadToEndAsync(cancellationToken);
@@ -172,9 +176,13 @@ internal sealed class EchoProvider(string folder, HttpClient http, string? heart
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             process.Kill(entireProcessTree: true);
+            Steps.Record(new StepEntry(Steps.Program, "gateway connect", arguments, startedAt, Steps.Now, Steps.TimedOut, null, null, false));
             throw new WorkFailedException($"The gateway's connect did not finish within {ConnectTimeout.TotalMinutes:0} minutes.");
         }
 
+        var written = $"{await output}{await error}";
+        Steps.Record(new StepEntry(
+            Steps.Program, "gateway connect", arguments, startedAt, Steps.Now, process.ExitCode == 0 ? Steps.Done : Steps.Failed, process.ExitCode, written, false));
         if (process.ExitCode != 0)
         {
             var said = $"{await output}\n{await error}".Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "it said nothing";
@@ -308,7 +316,9 @@ internal sealed class EchoProvider(string folder, HttpClient http, string? heart
 
     private async Task StartAsync(IWorkReporter work, EchoHarness harness, CancellationToken cancellationToken)
     {
+        var startedAt = Steps.Now;
         var started = await harness.StartAsync(cancellationToken);
+        Steps.Record(new StepEntry(Steps.Program, "gateway start", null, startedAt, Steps.Now, Steps.Done, 0, started ? "started" : "running already", false));
         logger.LogInformation("Harness {Harness}'s gateway {Was} at version {Version}.", work.Assignment.Harness, started ? "was started" : "runs already", harness.Version);
         await work.ReportAsync(WorkPhases.Started, $"The gateway is started at version {harness.Version}.", cancellationToken: cancellationToken);
     }

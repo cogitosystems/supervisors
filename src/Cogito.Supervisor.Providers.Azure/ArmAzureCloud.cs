@@ -24,8 +24,12 @@ namespace Cogito.Supervisor.Providers.Azure;
 // Azure's code and message. Proven in a real subscription (feature 0009, Procedure A), not by unit tests.
 internal sealed class ArmAzureCloud : IAzureCloud
 {
-    // The one run command a VM ever has (smaller choice 4): replaced for each call and deleted after it.
+    // The run command a VM's work runs on (smaller choice 4): replaced for each call and deleted after it.
     public const string RunCommandName = "cogito-setup";
+
+    // The run command a read of its logs runs on (feature 0088, ADR-0096), beside one of work's that may still be going:
+    // replaced and deleted as that one is, and never touching it.
+    public const string LogsRunCommandName = "cogito-logs";
 
     public const string AdminUser = "cogito";
 
@@ -367,11 +371,12 @@ internal sealed class ArmAzureCloud : IAzureCloud
             }
         });
 
-    // R8, smaller choice 4: the run command cogito-setup put on the VM synchronously (asyncExecution false), its script's
+    // R8, smaller choice 4: the run command named (cogito-setup, or cogito-logs for a read of logs) put on the VM synchronously (asyncExecution false), its script's
     // parameters its environment, run as root (Run Command's default on Linux, runAsUser unset), its instance view read
     // for the exit code and output, and deleted after, whatever happened, so no protected parameter outlives its run.
     public async Task<RunResult> RunAsync(
         string name,
+        string runCommand,
         string script,
         IReadOnlyDictionary<string, string> parameters,
         IReadOnlyDictionary<string, string> protectedParameters,
@@ -406,30 +411,34 @@ internal sealed class ArmAzureCloud : IAzureCloud
             {
                 try
                 {
-                    await commands.CreateOrUpdateAsync(WaitUntil.Completed, RunCommandName, data, limit.Token);
+                    await commands.CreateOrUpdateAsync(WaitUntil.Completed, runCommand, data, limit.Token);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
                     return new RunResult(-1, string.Empty, TimedOut: true);
                 }
 
-                var view = (await commands.GetAsync(RunCommandName, "instanceView", limit.Token)).Value.Data.InstanceView;
+                var view = (await commands.GetAsync(runCommand, "instanceView", limit.Token)).Value.Data.InstanceView;
                 if (view is null)
                 {
                     throw new WorkFailedException($"Azure gave no result for the run command on {name}.");
                 }
 
                 var output = string.Join('\n', new[] { view.Output, view.Error }.Where(text => !string.IsNullOrEmpty(text)));
-                return view.ExecutionState == ExecutionState.TimedOut
-                    ? new RunResult(view.ExitCode ?? -1, output, TimedOut: true)
-                    : new RunResult(view.ExitCode ?? -1, output, TimedOut: false);
+                return new RunResult(view.ExitCode ?? -1, output, view.ExecutionState == ExecutionState.TimedOut, Cut: IsCut(view.Output) || IsCut(view.Error));
             });
         }
         finally
         {
-            await this.DeleteRunCommandAsync(commands, name);
+            await this.DeleteRunCommandAsync(commands, name, runCommand);
         }
     }
+
+    // Managed Run Command answers each stream's last 4 KB: one at that limit has had its start left out (ADR-0094).
+    internal static bool IsCut(string? stream) => stream is not null && System.Text.Encoding.UTF8.GetByteCount(stream) >= RunOutputLimit;
+
+    // What managed Run Command keeps of each stream, from its end.
+    internal const int RunOutputLimit = 4096;
 
     // R13: the identity's permissions on the group, each action allowed by an Actions pattern of a permission and not
     // excluded by that permission's NotActions.
@@ -626,11 +635,11 @@ internal sealed class ArmAzureCloud : IAzureCloud
     private async Task<VirtualMachineResource> VmAsync(string name, CancellationToken ct) =>
         (await this.Group.GetVirtualMachines().GetAsync(name, cancellationToken: ct)).Value;
 
-    private async Task DeleteRunCommandAsync(VirtualMachineRunCommandCollection commands, string name)
+    private async Task DeleteRunCommandAsync(VirtualMachineRunCommandCollection commands, string name, string runCommand)
     {
         try
         {
-            var found = await commands.GetIfExistsAsync(RunCommandName, cancellationToken: CancellationToken.None);
+            var found = await commands.GetIfExistsAsync(runCommand, cancellationToken: CancellationToken.None);
             if (found.HasValue && found.Value is { } command)
             {
                 await command.DeleteAsync(WaitUntil.Completed, CancellationToken.None);
@@ -639,7 +648,7 @@ internal sealed class ArmAzureCloud : IAzureCloud
         catch (RequestFailedException exception)
         {
             // the next call replaces it, and deletes it after
-            this.logger.LogWarning("The run command {RunCommand} on {Vm} was not deleted: {Message}", RunCommandName, name, FirstLine(exception.Message));
+            this.logger.LogWarning("The run command {RunCommand} on {Vm} was not deleted: {Message}", runCommand, name, FirstLine(exception.Message));
         }
     }
 }

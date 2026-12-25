@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Cogito.Supervisor.Host.Catalogue;
+using Cogito.Supervisor.Host.Logs;
 using Cogito.Supervisor.Host.Machines;
 using Cogito.Supervisor.Host.Preflight;
 using Cogito.Supervisor.Connection;
@@ -40,7 +41,9 @@ public sealed class WorkService(
     IRefusalState? refusals = null,
     MachineReadSignal? machines = null,
     CatalogueSource? catalogue = null,
-    HeldMachines? held = null) : BackgroundService
+    HeldMachines? held = null,
+    StepSecrets? secrets = null,
+    LogSignal? logs = null) : BackgroundService
 {
     // the machines the platform has the supervisor hold, from its latest read of its work (feature 0061 R3, ADR-0076)
     private readonly HeldMachines held = held ?? new HeldMachines();
@@ -62,10 +65,17 @@ public sealed class WorkService(
     // carried out again
     private readonly ConcurrentDictionary<string, int> rebooted = new(StringComparer.Ordinal);
 
+    // each attempt's step sender, which may outlive its attempt by its drain (feature 0087, ADR-0093): kept apart from what
+    // is running, so that taking the next attempt of the same key isn't held by it
+    private readonly ConcurrentDictionary<Task, bool> draining = new();
+
     private readonly SemaphoreSlim taking = new(1, 1);
 
     /// <summary>The work under way, for the tests and for a graceful stop.</summary>
     internal IReadOnlyCollection<Task> Running => [.. this.running.Values];
+
+    // the attempts' step senders still sending, for the tests and for a graceful stop
+    internal IReadOnlyCollection<Task> Draining => [.. this.draining.Keys];
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -118,6 +128,20 @@ public sealed class WorkService(
 
         // what is under way finishes its step, or is cut short by the stop, and its assignment lapses (ADR-0295)
         await Task.WhenAll(this.running.Values.Select(work => work.ContinueWith(_ => { }, TaskScheduler.Default)));
+
+        // and each attempt's steps still queued are counted as lost
+        await Task.WhenAll(this.draining.Keys.Select(sender => sender.ContinueWith(_ => { }, TaskScheduler.Default)));
+    }
+
+    // Opens the attempt's step scope, current for the rest of the attempt's flow, and starts its sender beside the work
+    // (feature 0087 R2, ADR-0092, ADR-0093).
+    private StepScope OpenSteps(string nodeId, string work, string subject, int epoch, CancellationToken cancellationToken)
+    {
+        var scope = StepScope.Open(work, subject, epoch, secrets?.Values ?? [], clock);
+        var sender = Task.Run(() => StepSender.RunAsync(client, nodeId, scope, logger, clock, cancellationToken), CancellationToken.None);
+        this.draining[sender] = true;
+        _ = sender.ContinueWith(ended => this.draining.TryRemove(ended, out _), TaskScheduler.Default);
+        return scope;
     }
 
     /// <summary>Holds the stream until it ends, and answers whether it was opened.</summary>
@@ -142,7 +166,18 @@ public sealed class WorkService(
 
             if (name is EventStream.Ready or EventStream.Work)
             {
+                if (name == EventStream.Ready)
+                {
+                    // asks for logs made while it held no stream are taken too (feature 0088 R3)
+                    logs?.Request();
+                }
+
                 await this.TakeAsync(nodeId, cancellationToken);
+            }
+            else if (name == EventStream.Logs)
+            {
+                // logs were asked of it: taken and answered outside work (feature 0088, ADR-0098)
+                logs?.Request();
             }
             else if (name == EventStream.Preflight)
             {
@@ -255,6 +290,7 @@ public sealed class WorkService(
     private async Task CarryOutAsync(string nodeId, WorkAssignment assignment, CancellationToken cancellationToken)
     {
         var reporter = new WorkReporter(client, nodeId, assignment);
+        using var steps = this.OpenSteps(nodeId, StepScope.HarnessWork, assignment.Harness, assignment.Epoch, cancellationToken);
         logger.LogInformation(
             "Carrying out {Action} of harness {Harness} on machine {Machine} at epoch {Epoch} (generation {Generation}, {Run}).",
             assignment.Action,
@@ -301,6 +337,9 @@ public sealed class WorkService(
 
         var ended = await reporter.EndAsync(outcome, message, cancellationToken);
 
+        // the attempt has ended: its sender sends what is still queued, after the ending report (ADR-0093)
+        steps.Dispose();
+
         // the action changed its machine, or tried to: it is read and reported again (R3, ADR-0043)
         if (machine is not null)
         {
@@ -328,6 +367,7 @@ public sealed class WorkService(
     private async Task CarryOutAsync(string nodeId, MachineAssignment assignment, CancellationToken cancellationToken)
     {
         var reporter = new MachineWorkReporter(client, nodeId, assignment);
+        using var steps = this.OpenSteps(nodeId, StepScope.MachineWork, assignment.Machine, assignment.Epoch, cancellationToken);
         logger.LogInformation(
             "Carrying out {Action} of machine {Machine} at epoch {Epoch}{Detail}.",
             assignment.Action,
@@ -395,6 +435,7 @@ public sealed class WorkService(
         }
 
         var ended = await reporter.EndAsync(outcome, message, cancellationToken);
+        steps.Dispose();
 
         if (outcome == "failed")
         {

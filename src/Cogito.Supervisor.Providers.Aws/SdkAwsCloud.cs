@@ -336,8 +336,9 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
                 && (since is null || (agent.LastPingDateTime is { } pinged && new DateTimeOffset(DateTime.SpecifyKind(pinged, DateTimeKind.Utc)) >= since));
         });
 
-    // R7: AWS-RunShellScript, one line per element of commands, its execution timed out by SSM; then the invocation asked
-    // every 2 seconds until it ends.
+    // R7: AWS-RunShellScript, one line per element of commands, wrapped to keep the end of its output and its own time
+    // (feature 0087, ADR-0094, SsmCommand), its execution timed out by SSM a margin later; then the invocation asked every
+    // 2 seconds until it ends.
     public Task<RunResult> SendAsync(MachineInstance instance, string commands, TimeSpan timeout, CancellationToken ct) =>
         AskAsync($"run a command on {AwsProvider.NameOf(instance)} ({instance.Id})", async () =>
         {
@@ -349,8 +350,8 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
                     InstanceIds = [instance.Id],
                     Parameters = new Dictionary<string, List<string>>
                     {
-                        ["commands"] = [.. commands.ReplaceLineEndings("\n").Split('\n')],
-                        ["executionTimeout"] = [((int)Math.Ceiling(timeout.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture)],
+                        ["commands"] = [.. SsmCommand.Wrap(commands, timeout).Split('\n')],
+                        ["executionTimeout"] = [((int)Math.Ceiling((timeout + SsmCommand.Margin).TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture)],
                     },
                     TimeoutSeconds = 120,
                 },
@@ -358,7 +359,7 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
             var id = sent.Command.CommandId;
             logger.LogDebug("Sent command {CommandId} to {Instance} ({InstanceId}).", id, AwsProvider.NameOf(instance), instance.Id);
 
-            var deadline = DateTimeOffset.UtcNow + timeout + TimeSpan.FromMinutes(3);
+            var deadline = DateTimeOffset.UtcNow + timeout + SsmCommand.Margin + TimeSpan.FromMinutes(3);
             while (true)
             {
                 await Task.Delay(CommandPoll, ct);
@@ -383,11 +384,12 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
                     continue;
                 }
 
-                var output = string.Join('\n', new[] { invocation.StandardOutputContent, invocation.StandardErrorContent }.Where(text => !string.IsNullOrEmpty(text)));
+                var (written, cut, timedOut) = SsmCommand.Unwrap(invocation.StandardOutputContent ?? string.Empty);
+                var output = string.Join('\n', new[] { written, invocation.StandardErrorContent }.Where(text => !string.IsNullOrEmpty(text)));
                 logger.LogDebug("Command {CommandId} on {InstanceId} ended {Status}, exit code {ExitCode}.", id, instance.Id, status.Value, invocation.ResponseCode);
-                if (status == CommandInvocationStatus.TimedOut)
+                if (status == CommandInvocationStatus.TimedOut || timedOut)
                 {
-                    return new RunResult(invocation.ResponseCode ?? -1, output, TimedOut: true);
+                    return new RunResult(invocation.ResponseCode ?? -1, output, TimedOut: true, cut);
                 }
 
                 if (invocation.ResponseCode is not { } code || code < 0)
@@ -396,7 +398,7 @@ internal sealed class SdkAwsCloud(AwsOptions options, string keysRegion, ILogger
                         $"SSM didn't run command {id} on {AwsProvider.NameOf(instance)} ({instance.Id}): {status.Value} ({invocation.StatusDetails}).");
                 }
 
-                return new RunResult(code, output, TimedOut: false);
+                return new RunResult(code, output, TimedOut: false, cut);
             }
         });
 

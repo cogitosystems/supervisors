@@ -5,7 +5,7 @@ gateway itself: it runs **Setup**, the program released with every harness versi
 (cogito2 ADR-0277), through the one path a sudoers rule lets it run as root (cogito2 ADR-0278). This page is what a
 supervisor expects of Setup. It is owned here, on the same terms as the platform protocol
 ([ADR-0010](../docs/architecture/0010-the-protocol-is-written-down-here.md)): Setup, which is cogito2's, checks itself
-against a copy. It is version `2.6`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
+against a copy. It is version `2.8`, and changes by the [same rules](README.md#versioning): `status` only gains fields,
 and no target or option is removed or changes meaning within a major version. Its version, and the supervisor
 protocol's, are also in [`versions.json`](versions.json)
 ([ADR-0042](../docs/architecture/0042-the-contracts-versions-are-in-protocol-versions-json.md)).
@@ -53,6 +53,18 @@ work (protocol `1.12`, [ADR-0075](../docs/architecture/0075-the-platform-runs-ea
 which then brings back only the gateways meant to run. It is additive: `status`'s `active` is unchanged, and a Setup
 before `2.6` stops as before, its stopped gateways starting again at the next boot until a newer version is installed
 on the machine.
+
+`2.7` (cogito2 ADR-0698, [ADR-0101](../docs/architecture/0101-the-local-installer-refuses-a-machine-without-the-sandboxs-controllers.md))
+adds `"unsupported"` to `status`'s `sandbox`: the version installed has a sandbox, and the machine lacks a cgroup
+controller it needs to limit each agent. It also states that [machine requirement](#the-sandboxs-controllers), which
+Setup holds (cogito2 ADR-0695). It is additive: `sandbox` was never an enum, a supervisor shows a value it doesn't know
+as it is, and a Setup before `2.7` reads such a machine `ready` or `unavailable`.
+
+`2.8` ([ADR-0097](../docs/architecture/0097-launcher-contract-2-8-adds-logs-read-only-and-beside-another-target.md))
+adds the target [`logs`](#logs): a harness's or the machine's latest log entries, which a supervisor reads when a
+person asks (protocol `1.15`, [logs.md](logs.md)). It changes nothing, and is the one target that may run while another
+runs. It is additive: a Setup before `2.8` refuses it as an unknown target (exit `2`), which a supervisor answers
+`too_old`.
 
 ## The launcher
 
@@ -127,9 +139,20 @@ version stays while any gateway runs it. While a gateway is installed, Setup's s
 
 `<id>` is the harness's id as the platform gives it, 32 hexadecimal digits.
 
+### The sandbox's controllers
+
+Since `2.7`, a machine running a version with a sandbox has the cgroup v2 controllers `cpu`, `memory` and `pids`: in
+`/sys/fs/cgroup/cgroup.controllers`, and delegated to the manager of each harness's sandbox user, which Setup arranges
+(cogito2 ADR-0695, ADR-0697). There is no mode without them. Setup refuses such a version on a machine without them,
+saying what is missing and the fix; it never edits the machine's boot configuration or reboots it (cogito2 ADR-0696).
+`status` says a machine that has lost one since `unsupported`. `local`'s installer checks its own copy of the rule
+before it installs a supervisor, and offers a Raspberry Pi the fix
+([ADR-0101](../docs/architecture/0101-the-local-installer-refuses-a-machine-without-the-sandboxs-controllers.md),
+[ADR-0102](../docs/architecture/0102-on-a-raspberry-pi-the-installer-offers-to-enable-the-controller-and-then-to-reboot.md)).
+
 ## Targets
 
-The targets a supervisor runs. Every one but `status` and `machine-status` changes the machine, and converges it to the
+The targets a supervisor runs. Every one but `status`, `machine-status` and `logs` changes the machine, and converges it to the
 end state, so each is safe to repeat. Each but the machine's acts on the gateway of the harness `--harness` names, and on
 nothing of another harness's; the machine's (`machine-status`, `machine-configure`, `machine-update`, `machine-reboot`)
 act on the machine, under every harness on it, and name no harness.
@@ -147,19 +170,22 @@ act on the machine, under every harness on it, and name no harness.
 | `machine-configure` | `--maintenance off\|security\|managed` | Converges the machine's own updates to the level, with files of Setup's own, and records it for `machine-status`'s `maintenance` (below). Since `2.3`. | 15 minutes |
 | `machine-update` | | Installs the machine's pending updates, leaving every harness running, then prints `machine-status`'s line (below). Since `2.3`. | 60 minutes |
 | `machine-reboot` | | Prints `machine-status`'s line, then reboots the machine, exiting `0` before the reboot takes it (below). Since `2.3`. | 1 minute |
+| `logs` | `[--harness <id>]` `--latest` `--max-bytes <n>` | Prints the latest entries of the harness's logs, or without `--harness` the machine's, as one encoded line (below). Changes nothing, and may run beside another target. Since `2.8`. | 1 minute |
 
 Setup has other targets (`check`, which reads the machine and takes no `--harness`; `reconnect`; `windows-dev`) and
 options (`--key-source`, `--folder`) that a supervisor doesn't use. The key source is Setup's default, unless the
 supervisor gives the store key (`--store-key-sealed`, since `2.4`): then it is `systemd`.
 
 Setup may assume that one target runs at a time on a machine: a supervisor runs one, whichever harness it names, and
-waits for it to end before the next.
+waits for it to end before the next. The one exception is `logs` (since `2.8`), which a supervisor may run while any
+other target runs, whichever harness either names: it takes no lock Setup's other targets take, and writes nothing.
 
 ### Options
 
 - **`--harness <id>`**: the harness whose gateway the target acts on, 32 hexadecimal digits. Every target but `check`
-  and the machine's takes it. Setup refuses (`2`) a target without it, or with any other form, before changing anything; and an install
-  whose key on standard input names another harness.
+  and the machine's takes it; `logs` takes it for a harness's logs, and not for the machine's. Setup refuses (`2`) a
+  target without it, or with any other form, before changing anything; and an install whose key on standard input names
+  another harness.
 - **`--bundle <path>`**: a harness bundle (`.tar.gz`) on the machine, downloaded by the supervisor and checked against
   the assignment's `sha256` ([work.md](work.md)). Setup verifies the bundle's signature, stages it, and runs that
   version's Setup with the target. `local`'s launcher verifies it first, and runs the bundle's own Setup without the
@@ -226,7 +252,7 @@ written, nulls too:
 | `connected` | Whether the harness's data folder holds a connection: an identity, and its data. True for a gateway uninstalled with its data kept. |
 | `active` | Whether the harness's gateway's service is active. |
 | `runtime` | The agent runtime of the version installed for the harness: `running` (its service is active), `waiting` (its path unit is active and its service not: the gateway hasn't written its configuration yet), `failed` (its service failed), `stopped` (neither is active), or `null` (the version has no runtime, or none is installed). Since `2.1`. |
-| `sandbox` | The sandbox engine of the version installed for the harness: `ready` (the harness's Podman socket answers and its image is there), `unavailable` (the version has a sandbox that isn't ready), or `null` (the version has none, or none is installed). Since `2.1`. |
+| `sandbox` | The sandbox engine of the version installed for the harness: `ready` (the harness's Podman socket answers and its image is there), `unavailable` (the version has a sandbox that isn't ready), `unsupported` (the version has a sandbox, and `cpu`, `memory` or `pids` is missing from the machine's controllers or from its sandbox user's manager's: [the sandbox's controllers](#the-sandboxs-controllers); decided before the engine is asked, with a line before the JSON saying what is missing and the fix; since `2.7`), or `null` (the version has none, or none is installed). Since `2.1`. |
 
 A harness Setup holds nothing of is
 `{"installed":null,"key_source":null,"connected":false,"active":false,"runtime":null,"sandbox":null}`. `1.0`'s
@@ -286,6 +312,48 @@ anything, and runs only once any other target on the machine has ended.
 
 A supervisor treats exit `2` of one of these as a Setup before `2.3`, which doesn't know the target, or the refusal the
 target names: the line says which, and the work fails with it.
+
+## `logs`
+
+Since `2.8` ([ADR-0097](../docs/architecture/0097-launcher-contract-2-8-adds-logs-read-only-and-beside-another-target.md)):
+`logs [--harness <id>] --latest --max-bytes <n>`.
+
+- **With `--harness`**, that harness's `gateway`, `runtime` and `sandbox` logs; **without**, the machine's `system`,
+  `updates` and `bootstrap` (cogito2 feature 0358 R1, R2). No other log, path, unit or command is ever read, and a
+  supervisor gives Setup nothing but these options.
+- **`--latest`** is required: the latest entries, each log of the scope given an equal share of `n`, and what one doesn't
+  use given to the others. It is the only mode a supervisor uses (Setup's own `--serve` is the gateway's, not a
+  supervisor's).
+- **`--max-bytes <n>`**, from 1,000 to 262,144: the last line's length, at most.
+- **It changes nothing**, and so **may run while another target runs**, whichever harness that names: it takes no lock
+  Setup's other targets take, and its own log lines go to its output alone.
+
+It prints log lines, then one last line, at most `n` bytes: the UTF-8 JSON below
+([`machine-logs`](schemas/machine-logs.schema.json)), compressed with Brotli, in standard base64 with padding.
+
+```json
+{"entries":[{"time":"2026-12-23T14:02:11.204Z","level":"error","source":"Cogito2.Gateway.Host","log":"gateway","text":"…","cut":false}],"missing":["sandbox"]}
+```
+
+| Field | |
+|---|---|
+| `entries` | In time order, oldest first, the logs interleaved. |
+| `entries[].time` | When the entry was written, RFC 3339; a `bootstrap` line takes its file's time. |
+| `entries[].level` | `fatal`, `error`, `warning`, `information` or `debug`; absent for `updates` and `bootstrap`. |
+| `entries[].source` | What wrote it, where the log says. Optional. |
+| `entries[].log` | `gateway`, `runtime`, `sandbox`, `system`, `updates` or `bootstrap`. |
+| `entries[].text` | What it says. |
+| `entries[].cut` | Whether Setup shortened it. |
+| `missing` | The logs of the scope that aren't on the machine. |
+
+**Exit codes**: `0` read, even with every log missing; `2` refused: the usage, a harness id of another form, and a Setup
+before `2.8`, which doesn't know the target; `1` any other failure, its last line saying what.
+
+**What a supervisor gives `n`**: what its channel carries, less room for the line's newline and the lines before it:
+`azure` 4,000 (Run Command keeps the last 4 KB of a stream); `aws`, `gcp` and `local` 23,000. It decodes the **last line
+of the output that is base64**, decompresses it, and reads it as above, ignoring a field it doesn't know; a line that
+doesn't decode is a failed read. Exit `2` with a last line starting `cogito-launcher:` is `local`'s launcher refusing
+(no bundle has been run through it yet), a failed read; any other exit `2` is a Setup too old for the target.
 
 ## Exit codes
 

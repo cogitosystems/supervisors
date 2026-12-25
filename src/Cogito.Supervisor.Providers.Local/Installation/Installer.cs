@@ -65,6 +65,13 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
     /// <summary>The folders a unit with <c>ProtectHome=yes</c> cannot see, and so cannot be started from.</summary>
     private static readonly string[] Homes = ["/home/", "/root/", "/run/user/"];
 
+    private ITerminal? terminal;
+
+    private bool terminalOpened;
+
+    // the controllers this run enabled in /boot/firmware/cmdline.txt (ADR-0102), which need a reboot
+    private IReadOnlyList<string>? edited;
+
     public async Task<int> InstallAsync(InstallOptions options)
     {
         try
@@ -75,7 +82,16 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         catch (InstallException ex)
         {
             output.WriteLine(ex.Message);
+            if (this.edited is not null)
+            {
+                output.WriteLine($"{SandboxControllers.PiCommandLinePath} was changed and is kept: reboot this machine before a harness is deployed.");
+            }
+
             return ex.ExitCode;
+        }
+        finally
+        {
+            this.terminal?.Dispose();
         }
     }
 
@@ -138,6 +154,7 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
         }
 
         await this.RequireLocalAsync(binary);
+        this.RequireSandboxControllers();
 
         var service = SystemdUnit.ServiceName(name);
         var unitPath = SystemdUnit.UnitPath(name);
@@ -236,6 +253,135 @@ internal sealed class Installer(IHostCommands host, TextWriter output, Func<Http
 
         output.WriteLine($"It is started, and starts with the machine. See it with 'systemctl status {service}'.");
         output.WriteLine($"It deploys this machine's harness with the provider local: {service} may run {Launcher.DefaultPath} as root, and nothing else ({SystemdUnit.SudoersPath(name)}).");
+
+        // 10. A controller enabled in this run is enabled at the next boot (ADR-0102).
+        if (this.edited is not null)
+        {
+            await this.AskToRebootAsync();
+        }
+    }
+
+    // ADR-0101: refused before anything is made unless the machine has the cpu, memory and pids controllers, or the fix is
+    // made now (ADR-0102). Setup holds the rule (cogito2 ADR-0695); this is its earlier warning.
+    private void RequireSandboxControllers()
+    {
+        var controllers = this.ReadOrNull(SandboxControllers.ControllersPath) ?? throw Refuse(SandboxControllers.NoCgroupsV2);
+        var missing = SandboxControllers.Missing(controllers);
+        if (missing.Count == 0)
+        {
+            return;
+        }
+
+        var cmdline = this.ReadOrNull(SandboxControllers.CommandLinePath) ?? string.Empty;
+        var model = (this.ReadOrNull(SandboxControllers.ModelPath) ?? string.Empty).TrimEnd('\0');
+        var diagnosis = SandboxControllers.Diagnose(missing, cmdline, model);
+        var piLine = SandboxControllers.IsPiFixable(missing, cmdline, model) && this.ReadOrNull(SandboxControllers.PiCommandLinePath) is { } contents
+            ? SandboxControllers.ReadPiLine(contents)
+            : null;
+        if (piLine is null)
+        {
+            throw Refuse(diagnosis);
+        }
+
+        // edited, and the machine not yet rebooted
+        if (missing.All(piLine.Enables))
+        {
+            throw Refuse($"{SandboxControllers.PiCommandLinePath} already enables the {SandboxControllers.List(missing)} {SandboxControllers.Controllers(missing)}: reboot, then install again.");
+        }
+
+        this.OfferPiFix(missing, piLine, diagnosis);
+    }
+
+    // ADR-0102: asked at the terminal, and made at once, written beside and renamed, the file as it was copied once
+    private void OfferPiFix(IReadOnlyList<string> missing, PiCommandLine piLine, string diagnosis)
+    {
+        var path = SandboxControllers.PiCommandLinePath;
+        var adding = missing.Where(controller => !piLine.Enables(controller)).ToList();
+        var enable = SandboxControllers.Enables(adding);
+        var terminal = this.Terminal()
+            ?? throw Refuse($"{diagnosis}{System.Environment.NewLine}Run the install at a terminal to have the installer make this change.");
+
+        terminal.Write($"{diagnosis}{System.Environment.NewLine}Add {enable} to {path} now? The machine must reboot before a harness is deployed. [y/N] ");
+        if (!IsYes(terminal.ReadLine()))
+        {
+            throw Refuse(diagnosis);
+        }
+
+        var copy = path + ".before-cogito";
+        var copied = false;
+        try
+        {
+            if (!host.FileExists(copy))
+            {
+                host.CopyFile(path, copy, UnitMode);
+                copied = true;
+            }
+
+            host.WriteFile(path + ".new", piLine.WithEnabled(adding), UnitMode);
+            host.MoveFile(path + ".new", path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new InstallException(Failed, $"Couldn't change {path} ({ex.Message}), which is as it was. Nothing else was made.");
+        }
+
+        this.edited = adding;
+        output.WriteLine(copied
+            ? $"Added {enable} to {path} (it was copied to cmdline.txt.before-cogito)."
+            : $"Added {enable} to {path} (the copy made before, cmdline.txt.before-cogito, is kept).");
+    }
+
+    // ADR-0102: after the closing summary, and only after an edit in this run
+    private async Task AskToRebootAsync()
+    {
+        var terminal = this.Terminal();
+        terminal?.Write("Reboot now, so that a harness can be deployed? [y/N] ");
+        if (terminal is not null && IsYes(terminal.ReadLine()))
+        {
+            output.WriteLine("Rebooting.");
+            var reboot = await host.RunAsync("systemctl", ["reboot"]);
+            if (reboot.Succeeded)
+            {
+                return;
+            }
+
+            output.WriteLine($"'systemctl reboot' failed with exit code {reboot.ExitCode}: {reboot.Output}");
+        }
+
+        output.WriteLine("Reboot this machine before a harness is deployed: until then Setup refuses it.");
+    }
+
+    private static bool IsYes(string? answer) =>
+        answer?.Trim() is { } given && (given.Equals("y", StringComparison.OrdinalIgnoreCase) || given.Equals("yes", StringComparison.OrdinalIgnoreCase));
+
+    // the terminal, opened once, when first needed
+    private ITerminal? Terminal()
+    {
+        if (!this.terminalOpened)
+        {
+            this.terminal = host.OpenTerminal();
+            this.terminalOpened = true;
+        }
+
+        return this.terminal;
+    }
+
+    // a file's contents, or null when it isn't there or can't be read
+    private string? ReadOrNull(string path)
+    {
+        if (!host.FileExists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            return host.ReadFile(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

@@ -12,7 +12,7 @@ namespace Cogito.Supervisor.Providers.Aws.Tests;
 /// instance, and fail on none or a stopped one, but remove, which forgets the key; the connection key, and a held store
 /// key, sealed to the install key Setup makes, so that no command carries a key (R10, R14, ADR-0056).
 /// </summary>
-public sealed class AwsProviderTests
+public sealed partial class AwsProviderTests
 {
     private static readonly AwsOptions Options = new(FakeAwsCloud.Group);
 

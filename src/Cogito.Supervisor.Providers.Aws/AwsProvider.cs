@@ -27,7 +27,7 @@ internal sealed class AwsProvider(
     AwsImages images,
     SecretsManagerHarnessKeys keys,
     ILogger logger,
-    TimeProvider? time = null) : IHarnessProvider, IMachineProvider
+    TimeProvider? time = null) : IHarnessProvider, IMachineProvider, IMachineLogs
 {
     public const string GroupTag = "cogito-group";
 
@@ -46,6 +46,10 @@ internal sealed class AwsProvider(
 
     // R9: how long the bootstrap is waited for.
     public static readonly TimeSpan BootstrapTimeout = TimeSpan.FromMinutes(15);
+
+    // What logs --latest is given (feature 0088, ADR-0097): the command keeps the last 24,000 bytes of its output
+    // (ADR-0094), less room for the line's newline and the lines before it.
+    public const int MaxLogBytes = 23_000;
 
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
@@ -132,6 +136,40 @@ internal sealed class AwsProvider(
         }, cancellationToken);
     }
 
+    // Feature 0088 R5, ADR-0096: the machine's latest logs, or a harness's on it, by an SSM command of their own, which runs
+    // beside any other, never under the machine's lock. An instance not there, not running or whose agent isn't online is
+    // unreachable, with nothing run; one that can't be found for another reason is failed.
+    public async Task<MachineLogs> LatestAsync(Machine machine, string? harness, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        MachineInstance? instance;
+        try
+        {
+            instance = await this.LocateAsync(machine.Id, await this.RegionOfAsync(machine, cancellationToken), cancellationToken);
+        }
+        catch (WorkFailedException failed)
+        {
+            return MachineLogs.Failed(failed.Message);
+        }
+
+        if (instance is null)
+        {
+            return MachineLogs.Unreachable($"There is no server for machine {machine.Id}.");
+        }
+
+        if (instance.State != InstanceState.Running)
+        {
+            return MachineLogs.Unreachable($"{NameOf(instance)} is {instance.State.ToString().ToLowerInvariant()}: it can't be read until it runs.");
+        }
+
+        if (!await cloud.AgentOnlineAsync(instance, null, cancellationToken))
+        {
+            return MachineLogs.Unreachable($"{NameOf(instance)}'s SSM Agent isn't online: nothing can be run on it.");
+        }
+
+        return await this.Actions(instance).LatestLogsAsync(harness, MaxLogBytes, cancellationToken);
+    }
+
     // R11, ADR-0077: provision. An instance there and tagged as the machine's is started if it must be, its agent and
     // bootstrap waited for, and is done; otherwise it is run at the provision's size in its environment's region,
     // bootstrapped with the bundle for its architecture, and waited for. A bootstrap that failed terminates an
@@ -199,7 +237,7 @@ internal sealed class AwsProvider(
                 }
 
                 await work.ReportAsync(MachinePhases.Stopping, $"Stopping {NameOf(instance)} ({instance.Id}).", ct);
-                await cloud.StopAsync(instance, ct);
+                await Steps.CloudAsync("aws stop", $"{NameOf(instance)} {instance.Id}", () => cloud.StopAsync(instance, ct));
                 logger.LogInformation(
                     "Stopped {Instance} ({InstanceId}) for machine {Machine}: {Type} in {Region}.", NameOf(instance), instance.Id, work.Machine.Id, instance.Type, instance.Region);
             },
@@ -242,7 +280,7 @@ internal sealed class AwsProvider(
             {
                 await work.ReportAsync(MachinePhases.Rebooting, $"Rebooting {NameOf(instance)} ({instance.Id}) through EC2; waiting up to {AgentTimeout.TotalMinutes:0} minutes for its agent.", ct);
                 var since = this.time.GetUtcNow();
-                await cloud.RebootAsync(instance, ct);
+                await Steps.CloudAsync("aws reboot", $"{NameOf(instance)} {instance.Id}", () => cloud.RebootAsync(instance, ct));
                 logger.LogInformation(
                     "Rebooted {Instance} ({InstanceId}) for machine {Machine}: {Type} in {Region}.", NameOf(instance), instance.Id, work.Machine.Id, instance.Type, instance.Region);
                 if (!await this.AgentAsync(instance, since, ct))
@@ -508,7 +546,8 @@ internal sealed class AwsProvider(
         }
 
         var image = await images.ForAsync(region, architecture, type, cancellationToken, work);
-        var instance = await cloud.RunAsync(new InstanceRequest(machine, region, type.Type.Type, architecture, image.ImageId, userData, network), cancellationToken);
+        var instance = await Steps.CloudAsync(
+            "aws make", $"{name} {type.Type.Type} {region}", () => cloud.RunAsync(new InstanceRequest(machine, region, type.Type.Type, architecture, image.ImageId, userData, network), cancellationToken));
         var tpm = image.Tpm ? "with NitroTPM" : "with no TPM";
         logger.LogInformation(
             "Made {Instance} ({InstanceId}) for machine {Machine}: {Type} in {Region}, from {Image}, {Tpm}.",
@@ -537,7 +576,7 @@ internal sealed class AwsProvider(
             throw new WorkFailedException($"{NameOf(instance)} ({instance.Id}) is {instance.State.ToString().ToLowerInvariant()}: it can't be started.");
         }
 
-        await cloud.StartAsync(instance, cancellationToken);
+        await Steps.CloudAsync("aws start", $"{NameOf(instance)} {instance.Id}", () => cloud.StartAsync(instance, cancellationToken));
         logger.LogInformation(
             "Started {Instance} ({InstanceId}) for machine {Machine}: {Type} in {Region}.", NameOf(instance), instance.Id, instance.Machine, instance.Type, instance.Region);
         return instance with { State = InstanceState.Running };
@@ -572,7 +611,9 @@ internal sealed class AwsProvider(
         logger.LogInformation("{Instance} ({InstanceId}) for machine {Machine}: {Message}", name, instance.Id, instance.Machine, online);
         await work.ReportAsync(MachinePhases.Provisioning, online, cancellationToken);
 
+        var waited = Steps.Now;
         var bootstrap = await cloud.SendAsync(instance, MachineBootstrap.ReadyScript, BootstrapTimeout, cancellationToken);
+        Steps.ScriptRan("aws bootstrap wait", null, waited, bootstrap.ExitCode, bootstrap.Output, bootstrap.TimedOut, bootstrap.Cut);
         if (bootstrap.TimedOut)
         {
             var log = await this.BootstrapLogAsync(instance, bootstrap, cancellationToken);
@@ -610,7 +651,7 @@ internal sealed class AwsProvider(
         string output;
         try
         {
-            output = await cloud.ConsoleOutputAsync(instance, cancellationToken);
+            output = await Steps.CloudReadAsync("aws console output", $"{NameOf(instance)} {instance.Id}", () => cloud.ConsoleOutputAsync(instance, cancellationToken));
         }
         catch (WorkFailedException failed)
         {
@@ -628,13 +669,16 @@ internal sealed class AwsProvider(
     private async Task<string> BootstrapLogAsync(MachineInstance instance, RunResult bootstrap, CancellationToken cancellationToken)
     {
         var log = string.Empty;
+        var started = Steps.Now;
         try
         {
             var read = await cloud.SendAsync(instance, MachineBootstrap.LogScript, SetupActions.ReadTimeout, cancellationToken);
+            Steps.ScriptRan("aws bootstrap log", null, started, read.ExitCode, read.Output, read.TimedOut, read.Cut);
             log = read.TimedOut ? string.Empty : read.Output;
         }
         catch (WorkFailedException failed)
         {
+            Steps.Threw(Steps.Script, "aws bootstrap log", null, started, failed);
             logger.LogWarning("{Instance} ({InstanceId})'s bootstrap log could not be read: {Reason}", NameOf(instance), instance.Id, failed.Message);
         }
 
@@ -667,7 +711,7 @@ internal sealed class AwsProvider(
 
     private async Task TerminateAsync(MachineInstance instance, CancellationToken cancellationToken)
     {
-        await cloud.TerminateAsync(instance, cancellationToken);
+        await Steps.CloudAsync("aws delete", $"{NameOf(instance)} {instance.Id}", () => cloud.TerminateAsync(instance, cancellationToken));
         logger.LogInformation(
             "Terminated {Instance} ({InstanceId}) for machine {Machine}: {Type} in {Region}.", NameOf(instance), instance.Id, instance.Machine, instance.Type, instance.Region);
     }

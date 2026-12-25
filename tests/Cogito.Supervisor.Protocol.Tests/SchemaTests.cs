@@ -25,9 +25,9 @@ public sealed class SchemaTests
     /// <summary>The bodies a supervisor sends and reads, one schema each (R2).</summary>
     private static readonly string[] Bodies =
     [
-        "catalogue", "connection-key-request", "enroll-request", "gateway-status", "install-key", "machine-report", "machine-status",
-        "machine-work-report", "preflight-report", "problem", "release-request", "release-response", "signed-beat",
-        "work-assignments", "work-report",
+        "catalogue", "connection-key-request", "enroll-request", "gateway-status", "install-key", "logs-answer", "logs-asks",
+        "machine-logs", "machine-report", "machine-status", "machine-work-report", "preflight-report", "problem",
+        "release-request", "release-response", "signed-beat", "step", "work-assignments", "work-report",
     ];
 
     public static IEnumerable<string> SchemaNames() => Protocol.SchemaNames();
@@ -306,6 +306,83 @@ public sealed class SchemaTests
         work = JsonNode.Parse(Protocol.Sample("work-assignments"))!.AsObject();
         work["machines"]![0]!["action"] = "configure";
         await Assert.That(Protocol.Errors("work-assignments", work.ToJsonString())).IsNotEmpty();
+    }
+
+    // Feature 0087 R1 (protocol 1.14): a step as the step sender sends it, a program's and a cloud call's
+    [Test]
+    [Arguments("program", "cogito-gateway-setup install", "--bundle /tmp/b --key - --harness a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d", "failed", 1, "E: Unable to locate package podman\n", true)]
+    [Arguments("script", "azure bootstrap wait", null, "timed_out", null, "waiting\n", false)]
+    [Arguments("cloud", "azure make", "machine-3f8e Standard_B2s westeurope", "done", null, null, false)]
+    public async Task AStepIsValid(string kind, string name, string? arguments, string outcome, int? exitCode, string? output, bool cut)
+    {
+        var platform = new Capturing();
+        var at = DateTimeOffset.Parse("2026-12-23T14:02:11Z", System.Globalization.CultureInfo.InvariantCulture);
+
+        await platform.Client(LocalRegistration.Instance.Connector).SendStepAsync(
+            NodeId, new Step("harness", Harness, 3, 1, kind, name, arguments, at, at.AddSeconds(89), outcome, exitCode, output, cut), CancellationToken.None);
+
+        await Assert.That(platform.Requests.Single().Path).IsEqualTo($"/supervisors/{NodeId}/steps");
+        await Assert.That(Protocol.Errors("step", platform.Body)).IsEmpty();
+    }
+
+    // Feature 0088 R1, R2 (protocol 1.15, launcher 2.8): an ask's scope is open, so a later one still parses; an answer's
+    // outcome and an entry's log are not
+    [Test]
+    public async Task AnAskOfAScopeNotYetKnownIsValid()
+    {
+        var asks = JsonNode.Parse(Protocol.Sample("logs-asks"))!.AsObject();
+        asks["asks"]![0]!["scope"] = "cluster";
+
+        await Assert.That(Protocol.Errors("logs-asks", asks.ToJsonString())).IsEmpty();
+    }
+
+    // Feature 0089 R7 (protocol 1.16, ADR-0100): the sample asks the scope supervisor, naming no harness or machine, and
+    // its answer's entries are of the log supervisor, with nothing missing
+    [Test]
+    public async Task TheScopeSupervisorIsAskedAndAnswered()
+    {
+        var asks = JsonNode.Parse(Protocol.Sample("logs-asks"))!["asks"]!.AsArray();
+        var ask = asks.Single(ask => (string?)ask!["scope"] == "supervisor")!.AsObject();
+        await Assert.That(ask.ContainsKey("harness") || ask.ContainsKey("machine")).IsFalse();
+
+        var answer = JsonNode.Parse(Protocol.Sample("logs-answer"))!.AsObject();
+        answer["id"] = (string)ask["id"]!;
+        answer["entries"]![0]!["log"] = "supervisor";
+        answer["entries"]![0]!["source"] = "Cogito.Supervisor.Host.Work.WorkService";
+        answer["missing"] = new JsonArray();
+        await Assert.That(Protocol.Errors("logs-answer", answer.ToJsonString())).IsEmpty();
+    }
+
+    [Test]
+    public async Task AnAnswerOfAnotherOutcomeOrLogIsInvalid()
+    {
+        var answer = JsonNode.Parse(Protocol.Sample("logs-answer"))!.AsObject();
+        answer["outcome"] = "partial";
+        await Assert.That(string.Join("\n", Protocol.Errors("logs-answer", answer.ToJsonString()))).Contains("outcome");
+
+        answer = JsonNode.Parse(Protocol.Sample("logs-answer"))!.AsObject();
+        answer["entries"]![0]!["log"] = "journal";
+        await Assert.That(Protocol.Errors("logs-answer", answer.ToJsonString())).IsNotEmpty();
+
+        var logs = JsonNode.Parse(Protocol.Sample("machine-logs"))!.AsObject();
+        logs["missing"] = new JsonArray("journal");
+        await Assert.That(Protocol.Errors("machine-logs", logs.ToJsonString())).IsNotEmpty();
+    }
+
+    [Test]
+    public async Task AStepNamingNoAttemptIsInvalid()
+    {
+        var step = JsonNode.Parse(Protocol.Sample("step"))!.AsObject();
+        step["subject"] = "harness-1";
+        await Assert.That(string.Join("\n", Protocol.Errors("step", step.ToJsonString()))).Contains("subject");
+
+        step = JsonNode.Parse(Protocol.Sample("step"))!.AsObject();
+        step["number"] = 0;
+        await Assert.That(string.Join("\n", Protocol.Errors("step", step.ToJsonString()))).Contains("number");
+
+        step = JsonNode.Parse(Protocol.Sample("step"))!.AsObject();
+        step["outcome"] = "cancelled";
+        await Assert.That(Protocol.Errors("step", step.ToJsonString())).IsNotEmpty();
     }
 
     [Test]

@@ -13,7 +13,7 @@ namespace Cogito.Supervisor.Providers.Gcp.Tests;
 /// deleting it; the connection key on SSH's standard input and a held store key sealed to the install key Setup makes
 /// (R14, ADR-0056).
 /// </summary>
-public sealed class GcpProviderTests
+public sealed partial class GcpProviderTests
 {
     internal static readonly CatalogueOptions Catalogue = new(
     [

@@ -127,6 +127,43 @@ public sealed class FakePlatform : HttpMessageHandler
     /// <summary>What a machine report is answered with instead of <c>204</c>, while it answers one.</summary>
     public Func<HttpResponseMessage?>? MachineReportRefusal { get; set; }
 
+    // the steps the node sent, in order: each step's body (protocol 1.14, feature 0087)
+    public ConcurrentQueue<JsonElement> Steps { get; } = new();
+
+    // what a step is answered with instead of 204, while it answers one
+    public Func<HttpResponseMessage?>? StepRefusal { get; set; }
+
+    // the asks for logs not yet taken, each given once (protocol 1.15, feature 0088)
+    public ConcurrentQueue<object> LogsAsks { get; } = new();
+
+    // how many times the node took its asks
+    public int LogsTakes => this.logsTakes;
+
+    private int logsTakes;
+
+    // what a take is answered with instead of the asks, while it answers one
+    public Func<HttpResponseMessage?>? TakeRefusal { get; set; }
+
+    // the answers the node sent, in order: each answer's body
+    public ConcurrentQueue<JsonElement> LogsAnswers { get; } = new();
+
+    // what an answer is answered with instead of 204, while it answers one
+    public Func<HttpResponseMessage?>? LogsRefusal { get; set; }
+
+    // Asks the node for logs: each ask is held until taken, and every open stream says logs.
+    public void AskForLogs(params object[] asks)
+    {
+        foreach (var ask in asks)
+        {
+            this.LogsAsks.Enqueue(ask);
+        }
+
+        foreach (var stream in this.streams)
+        {
+            stream.Write("logs");
+        }
+    }
+
     /// <summary>The node's live machine work, by machine id: what <c>/work</c> answers as <c>machines</c>.</summary>
     public ConcurrentDictionary<string, FakeMachineAssignment> MachineAssignments { get; } = new(StringComparer.Ordinal);
 
@@ -251,6 +288,12 @@ public sealed class FakePlatform : HttpMessageHandler
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
             }
 
+            // a supervisor takes the logs asked of it (protocol 1.15, feature 0088)
+            if (parts[2] == "logs" && parts[3] == "take" && Signed(request, Purposes.LogsTake))
+            {
+                return this.TakeLogs();
+            }
+
             // a supervisor reports one of its machines (feature 0029)
             if (parts[2] == "machines" && parts[3] == "report" && Signed(request, Purposes.MachineReport))
             {
@@ -292,6 +335,8 @@ public sealed class FakePlatform : HttpMessageHandler
             "configuration" when Signed(request, Purposes.Configuration) => this.FetchConfiguration(),
             "preflight" when Signed(request, Purposes.Preflight) => this.ReportPreflight(body),
             "catalogue" when Signed(request, Purposes.Catalogue) => this.ReportCatalogue(body),
+            "steps" when Signed(request, Purposes.Steps) => this.RecordStep(body),
+            "logs" when Signed(request, Purposes.Logs) => this.AnswerLogs(body),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
     }
@@ -399,6 +444,37 @@ public sealed class FakePlatform : HttpMessageHandler
         using var report = JsonDocument.Parse(body);
         this.Catalogues.Enqueue(report.RootElement.Clone());
         return new HttpResponseMessage(HttpStatusCode.NoContent);
+    }
+
+    private HttpResponseMessage RecordStep(byte[] body)
+    {
+        using var step = JsonDocument.Parse(body);
+        this.Steps.Enqueue(step.RootElement.Clone());
+        return this.StepRefusal?.Invoke() ?? new HttpResponseMessage(HttpStatusCode.NoContent);
+    }
+
+    private HttpResponseMessage TakeLogs()
+    {
+        Interlocked.Increment(ref this.logsTakes);
+        if (this.TakeRefusal?.Invoke() is { } refusal)
+        {
+            return refusal;
+        }
+
+        var asks = new List<object>();
+        while (this.LogsAsks.TryDequeue(out var ask))
+        {
+            asks.Add(ask);
+        }
+
+        return Json(new { asks });
+    }
+
+    private HttpResponseMessage AnswerLogs(byte[] body)
+    {
+        using var answer = JsonDocument.Parse(body);
+        this.LogsAnswers.Enqueue(answer.RootElement.Clone());
+        return this.LogsRefusal?.Invoke() ?? new HttpResponseMessage(HttpStatusCode.NoContent);
     }
 
     private HttpResponseMessage ReportMachine(byte[] body)

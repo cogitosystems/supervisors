@@ -166,8 +166,9 @@ internal enum SecretState
     ScheduledForDeletion,
 }
 
-// What a command did: its exit code, what it wrote (both streams), and whether it ran out of its time.
-internal sealed record RunResult(int ExitCode, string Output, bool TimedOut);
+// What a command did: its exit code, what it wrote (both streams), whether it ran out of its time, and whether some of its
+// output was left out (ADR-0094).
+internal sealed record RunResult(int ExitCode, string Output, bool TimedOut, bool Cut = false);
 
 // An action the role must be allowed, on an example of the resource the policy scopes it to: an ARN in which the cloud
 // puts {partition}, {account}, {region} (the supervisor's own) and {group}, or * for an action no resource scopes. It is

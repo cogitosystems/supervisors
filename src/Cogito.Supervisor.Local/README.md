@@ -26,8 +26,9 @@ gets by adding a supervisor on the account's Supervisors page, in a new environm
 `Connection:InitialKey` (`Connection__InitialKey` in the environment) gives it one only while it holds none, and is
 ignored once it does: for a runtime that starts it with the same settings every time, as a container's does (ADR-0023,
 [deploy/container/](../../deploy/container/README.md)). `--key` wins over it.
-The key, the supervisor's private key and its logs (`logs/supervisor-YYYYMMDD.log`, kept for 14 days) stay in the
-data folder, so later runs need nothing but `--data` and the key source, and each supervisor on one machine needs a
+The key, the supervisor's private key and its logs (`logs/supervisor-YYYYMMDD.log`, kept for 14 days, and
+`logs/recent/`, the same lines as JSON, at most 10 MiB, which it sends when the platform asks for its log, ADR-0099)
+stay in the data folder, so later runs need nothing but `--data` and the key source, and each supervisor on one machine needs a
 folder of its own. Its connection settings bind from the configuration section `Connection` (it was `Platform` before cogito2 ADR-0261): the heartbeat interval,
 and `Connection:Key`, which `--key` sets.
 
@@ -51,7 +52,7 @@ released with every harness version (cogito2's `gateway/README.md`, *Setting up 
 (`cogito-gateway-<harness>`), user, data folder (`/var/lib/cogito/gateway/<harness>`), sealed credential and loopback
 ports. The supervisor reaches root only by running its **launcher**, `/usr/local/sbin/cogito-launcher`, with
 `sudo -n`, through the one sudoers rule its install writes, and names the assignment's harness to every target
-(`--harness <id>`, 32 hexadecimal digits; [launcher contract `2.6`](../../protocol/launcher.md)). The launcher is the
+(`--harness <id>`, 32 hexadecimal digits; [launcher contract `2.8`](../../protocol/launcher.md)). The launcher is the
 supervisor's own, not a gateway's Setup
 ([ADR-0061](../../docs/architecture/0061-local-runs-bundles-through-a-launcher-of-its-own.md)): given a bundle, it
 verifies its signature against the supervisor's bundle keys and runs that bundle's own Setup, and it keeps the newest
@@ -222,6 +223,19 @@ first.
 Without `--key` it asks for the connection key. It first refuses (exit 2, nothing written) a machine without `sudo`,
 `visudo` or `/etc/sudoers.d`, a folder without `cogito-launcher` beside `cogito-supervisor`, and a machine set up by
 local 0.1.x ([above](#the-provider-local)).
+
+**A machine that can't sandbox an agent is refused too**
+([ADR-0101](../../docs/architecture/0101-the-local-installer-refuses-a-machine-without-the-sandboxs-controllers.md)):
+one without cgroups v2, or whose `/sys/fs/cgroup/cgroup.controllers` lacks `cpu`, `memory` or `pids`, which a harness's
+sandbox needs to limit each agent ([launcher contract](../../protocol/launcher.md#the-sandboxs-controllers)). It says
+why, from `/proc/cmdline` and `/proc/device-tree/model`: a controller the kernel doesn't offer, or one the kernel
+command line disables (`cgroup_disable=<c>`), with the fix. On a **Raspberry Pi**, whose firmware disables the memory
+controller, it offers at the terminal (`/dev/tty`, even under `curl … | sh`) to add `cgroup_enable=<c>` to the one line
+of `/boot/firmware/cmdline.txt`, copying the file first to `cmdline.txt.before-cogito`
+([ADR-0102](../../docs/architecture/0102-on-a-raspberry-pi-the-installer-offers-to-enable-the-controller-and-then-to-reboot.md)).
+Accepted, it makes the change, installs, and at the end asks whether to reboot now; a harness can be deployed only
+after the reboot. With no terminal, or declined, it is refused with the line to add by hand. Setup holds the same rule,
+and refuses a deployment on such a machine (cogito2 ADR-0695).
 
 **The key source is `cogito2` unless you name `systemd`**
 ([ADR-0045](../../docs/architecture/0045-a-weak-hosts-identity-is-sealed-and-cogito2-is-the-default.md), superseding
@@ -443,6 +457,29 @@ none starts until it ends. A machine that can't be read now (a stopped harness's
 `machine-status` (one older than launcher contract `2.2`, which is too old to report the machine, or a machine with
 neither `apt` nor `dnf`), is logged and not reported, and is read again at its next read. A platform that doesn't know
 the route answers `404`, which is logged as a warning; the machine is reported again at its next read.
+
+### Its machines' logs
+
+When the platform asks for a machine's latest logs, or a harness's on it (feature 0088, protocol `1.15`,
+[logs.md](../../protocol/logs.md)), it says `logs` on the supervisor's stream; the supervisor takes the asks,
+`POST /supervisors/{id}/logs/take` (signed for `cogito2-logs-take`), and also takes any at each `ready`. Each ask is
+answered once, `POST /supervisors/{id}/logs` (signed for `cogito2-logs`), with what Setup's `logs --latest`
+([launcher contract `2.8`](../../protocol/launcher.md#logs)) read: the newest entries of the gateway's, runtime's and
+sandbox's journals and the machine's own, each with its time, level, source and log. A read is not work: it holds no
+slot, sends no step and no report, and runs **beside** an action or machine work on the same machine, so a stuck install
+can still be diagnosed; one read runs at a time a machine. Each entry is redacted of the supervisor's own keys and of a
+password in an address before it leaves, and the oldest are left out until the answer is at most 256 KiB. Each answer is
+logged, never its entries:
+
+```text
+Logs 5d4c3b2a19084f7e8d6c5b4a39281706 of harness a1b2c3d4e5f64a5b9c8d7e6f5a4b3c2d on machine 3f8e7d6c5b4a49388271605f4e3d2c1b: done in 412 ms, 87 entries, 1 missing.
+```
+
+A machine it doesn't hold, or ids not of the protocol's form, is answered `failed` with nothing run; a scope it doesn't
+know, `unknown`; a machine that can't be reached (a stopped VM), `unreachable`; a Setup older than launcher contract
+`2.8`, `too_old`. `local` reads its own machine; `azure` reads on a second run command, `cogito-logs`, so a read never
+waits for or cancels `cogito-setup`, and with 4,000 bytes of the output it allows; `aws` and `gcp` read through SSM and
+SSH with 23,000.
 
 ### Its machines' work
 

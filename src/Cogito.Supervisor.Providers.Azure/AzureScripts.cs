@@ -8,7 +8,7 @@ internal sealed class AzureScripts(IAzureCloud cloud, string vm) : IMachineScrip
 
     public async Task<ScriptResult> RunAsync(string script, IReadOnlyDictionary<string, string> environment, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        var result = await cloud.RunAsync(vm, script, environment, new Dictionary<string, string>(), timeout, cancellationToken);
-        return new ScriptResult(result.ExitCode, result.Output, result.TimedOut);
+        var result = await cloud.RunAsync(vm, ArmAzureCloud.RunCommandName, script, environment, new Dictionary<string, string>(), timeout, cancellationToken);
+        return new ScriptResult(result.ExitCode, result.Output, result.TimedOut, result.Cut);
     }
 }

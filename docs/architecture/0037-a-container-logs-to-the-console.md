@@ -8,6 +8,8 @@
 | Supersedes    | —          |
 | Superseded by | —          |
 
+Amended by ADR-0099: whatever `Log` says, a supervisor also writes its recent log as JSON lines.
+
 ## Context
 
 The supervisor logs only to files, `<data>/logs/supervisor-<date>.log`, a file a day for two weeks, and never to the
